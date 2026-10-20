@@ -10,11 +10,24 @@
 
         <!-- Expanded Sidebar Header -->
         <div class="sidebar-header-row">
-          <span class="sidebar-header-title">PROGRAMS</span>
+          <span class="sidebar-header-title" id="sidebar-title">PROGRAMS</span>
           <button class="sidebar-collapse-btn" onclick="toggleSidebar(false)" title="Collapse Program List">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>
           </button>
         </div>
+
+        {% if manifest.jobs and manifest.jobs | length > 0 %}
+        <div class="sidebar-scope-selector" style="padding: 6px 12px 2px 12px;">
+          <div class="segmented-control" style="width:100%;">
+            <button class="segmented-btn active" id="btn-scope-programs" onclick="switchScope('programs')" style="flex:1; text-align:center;">
+              Programs ({{ manifest.programs | length }})
+            </button>
+            <button class="segmented-btn" id="btn-scope-jobs" onclick="switchScope('jobs')" style="flex:1; text-align:center;">
+              JCL Jobs ({{ manifest.jobs | length }})
+            </button>
+          </div>
+        </div>
+        {% endif %}
 
         <div class="sidebar-search-box">
           <div class="search-input-wrapper">

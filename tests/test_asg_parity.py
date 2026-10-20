@@ -53,7 +53,7 @@ def audit_program(cobol_file: str, model: Optional[ProgramModel] = None):
     print(f"[PASSED] ASG Semantic Parity Verified for {cobol_file}")
 
 
-test_program_asg_semantic_parity = audit_program
+
 
 
 def test_all_programs():
@@ -67,7 +67,7 @@ def test_all_programs():
     ]
 
     for tf in test_files:
-        test_program_asg_semantic_parity(tf)
+        audit_program(tf)
 
     print("\n========================================================")
     print("ALL NATIVE PROLEAP ASG SEMANTIC AUDITS PASSED 100%!")

@@ -103,6 +103,7 @@ def parse(
     runner_cp: Optional[Union[str, Path]] = None,
     java_exe: str = "java",
     extra_java_args: Optional[List[str]] = None,
+    cache_manager: Optional[Any] = None,
 ) -> Dict[str, Any]:
     """
     Parse a COBOL source file and return the Canonical IR representation as a Python dict.
@@ -117,6 +118,7 @@ def parse(
         runner_cp: Optional path to compiled ProLeapCliRunner directory.
         java_exe: Java executable name/path.
         extra_java_args: Optional list of JVM options (e.g. ['-Xmx2g']).
+        cache_manager: Optional CacheManager instance to check/store cached IR.
 
     Returns:
         Dict containing programId, dataDictionary, sections, and paragraphs.
@@ -128,6 +130,22 @@ def parse(
     fmt = format.upper()
     if fmt not in VALID_FORMATS:
         raise ValueError(f"Invalid format '{format}'. Must be one of {VALID_FORMATS}")
+
+    config = {
+        "format": fmt,
+        "copybook_dirs": [str(Path(d).resolve()) for d in copybook_dirs] if copybook_dirs else [],
+        "copybook_exts": list(copybook_exts) if copybook_exts else [],
+        "ignore_syntax_errors": ignore_syntax_errors,
+    }
+
+    if cache_manager and getattr(cache_manager, "enabled", False):
+        cached_file = cache_manager.get_cached_ir(file_path, config)
+        if cached_file and cached_file.is_file():
+            try:
+                with open(cached_file, "r", encoding="utf-8") as f:
+                    return json.load(f)
+            except Exception:
+                pass
 
     check_java_available(java_exe)
     resolved_jar = find_jar(jar_path)
@@ -165,6 +183,9 @@ def parse(
 
         with open(tmp_output_path, "r", encoding="utf-8") as f:
             data = json.load(f)
+
+        if cache_manager and getattr(cache_manager, "enabled", False):
+            cache_manager.store_cached_ir(file_path, tmp_output_path, config)
 
         return data
 

@@ -42,6 +42,11 @@ from .cloning import (
     identify_clone_candidates,
     apply_node_cloning,
 )
+from .jcl_graph import (
+    render_jcl_cytoscape_elements,
+    render_jcl_graph_json,
+    render_jcl_html,
+)
 
 __all__ = [
     "GraphNodeType",
@@ -78,4 +83,8 @@ __all__ = [
     "calculate_layout_heuristics",
     "identify_clone_candidates",
     "apply_node_cloning",
+    "render_jcl_cytoscape_elements",
+    "render_jcl_graph_json",
+    "render_jcl_html",
 ]
+

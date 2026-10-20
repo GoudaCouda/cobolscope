@@ -1,0 +1,635 @@
+"""
+cobolscope.parser.jcl_parser
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Deterministic, compiler-grade Job Control Language (JCL) parser.
+Parses mainframe batch streams, JOBS, EXEC steps, DD statements, inline data,
+and dataset parameter structures into canonical JclJobModel representations.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple, Union
+
+from cobolscope.models.base import SourceLocation
+from cobolscope.models.jcl import (
+    DatasetIOType,
+    JclDdStatementNode,
+    JclJobModel,
+    JclStepNode,
+)
+
+
+def _split_operands(operand_str: str) -> List[str]:
+    """
+    Splits comma-separated JCL operands while respecting quoted strings
+    (with doubled quotes '' / "") and nested parentheses.
+    Examples:
+      - "PGM=INQCUST,PARM='MODE=BATCH,TEST=1',COND=(4,LT)"
+        -> ["PGM=INQCUST", "PARM='MODE=BATCH,TEST=1'", "COND=(4,LT)"]
+    """
+    tokens: List[str] = []
+    current: List[str] = []
+    in_quote = False
+    quote_char = ""
+    paren_depth = 0
+
+    i = 0
+    n = len(operand_str)
+    while i < n:
+        ch = operand_str[i]
+        if in_quote:
+            current.append(ch)
+            if ch == quote_char:
+                # Check for doubled quote escape
+                if i + 1 < n and operand_str[i + 1] == quote_char:
+                    current.append(operand_str[i + 1])
+                    i += 1
+                else:
+                    in_quote = False
+                    quote_char = ""
+        else:
+            if ch in ("'", '"'):
+                in_quote = True
+                quote_char = ch
+                current.append(ch)
+            elif ch == "(":
+                paren_depth += 1
+                current.append(ch)
+            elif ch == ")":
+                if paren_depth > 0:
+                    paren_depth -= 1
+                current.append(ch)
+            elif ch == "," and paren_depth == 0:
+                token = "".join(current).strip()
+                if token:
+                    tokens.append(token)
+                current = []
+            else:
+                current.append(ch)
+        i += 1
+
+    token = "".join(current).strip()
+    if token:
+        tokens.append(token)
+
+    return tokens
+
+
+def _parse_key_value(token: str) -> Tuple[str, str]:
+    """Splits a KEY=VALUE token, or returns (token, "") if positional."""
+    idx = token.find("=")
+    if idx >= 0:
+        k = token[:idx].strip().upper()
+        v = token[idx + 1:].strip()
+        # Clean enclosing quotes if simple value
+        if len(v) >= 2 and v[0] == v[-1] and v[0] in ("'", '"'):
+            v = v[1:-1]
+        v = v.replace("''", "'")
+        return k, v
+    return token.strip().upper(), ""
+
+
+def _parse_disp(val: str) -> List[str]:
+    """Parses DISP operand preserving positional entries e.g. '(NEW,CATLG,DELETE)' or '(,CATLG)'."""
+    val = val.strip()
+    if val.startswith("(") and val.endswith(")"):
+        val = val[1:-1]
+    return [p.strip().upper() for p in val.split(",")]
+
+
+def _infer_io_type(
+    dd_name: str,
+    dsn: Optional[str],
+    disp: List[str],
+    is_inline: bool,
+    is_sysout: bool,
+    is_dummy: bool,
+) -> DatasetIOType:
+    """
+    Classifies dataset I/O direction according to standard JCL 3-positional
+    DISP semantics (status, normal, abnormal), DSN naming, and DD conventions.
+    """
+    if is_sysout:
+        return DatasetIOType.SYSOUT
+    if is_dummy or (dsn and dsn.upper() == "NULLFILE"):
+        return DatasetIOType.DUMMY
+    if is_inline:
+        return DatasetIOType.INLINE
+
+    clean_disp = [d.upper().strip() for d in disp]
+    status_disp = clean_disp[0] if len(clean_disp) > 0 and clean_disp[0] else ""
+    normal_disp = clean_disp[1] if len(clean_disp) > 1 and clean_disp[1] else ""
+    abnormal_disp = clean_disp[2] if len(clean_disp) > 2 and clean_disp[2] else ""
+
+    # Default missing status to NEW
+    if not status_disp:
+        status_disp = "NEW"
+    # If status is NEW and normal disp is omitted, default normal disp to DELETE
+    if status_disp == "NEW" and not normal_disp:
+        normal_disp = "DELETE"
+
+    # Evaluate normal termination disposition
+    if normal_disp in ("DELETE", "UNCATLG"):
+        if status_disp == "NEW":
+            return DatasetIOType.SCRATCH
+        return DatasetIOType.DELETE
+
+    if normal_disp == "PASS" or (dsn and dsn.startswith("&&")):
+        return DatasetIOType.TEMPORARY
+
+    if status_disp == "NEW":
+        return DatasetIOType.OUTPUT
+    if status_disp == "MOD":
+        return DatasetIOType.INOUT
+    if status_disp in ("SHR", "OLD"):
+        return DatasetIOType.INPUT
+
+    # Standard convention fallbacks based on DD name
+    name_up = dd_name.upper()
+    if name_up in ("SYSIN", "INPUT", "INFILE", "RAWIN") or name_up.endswith("IN"):
+        return DatasetIOType.INPUT
+    if name_up in ("SYSOUT", "OUTPUT", "OUTFILE", "REPORT") or name_up.endswith("OUT"):
+        return DatasetIOType.OUTPUT
+
+    return DatasetIOType.INPUT
+
+
+def _extract_tso_systsin(sysin_text: str) -> Tuple[Optional[str], Optional[str]]:
+    """
+    Inspects TSO / DB2 SYSTSIN cards to resolve the underlying COBOL program and DB2 plan.
+    Matches:
+      - DSN SYSTEM(...) RUN PROGRAM(prog) PLAN(plan)
+      - CALL *(prog) or CALL '...(prog)' or CALL prog
+    """
+    if not sysin_text:
+        return None, None
+
+    prog_m = re.search(r"PROGRAM\s*\(\s*([A-Z0-9#@$]+)\s*\)", sysin_text, re.IGNORECASE)
+    actual_prog = prog_m.group(1).upper() if prog_m else None
+
+    plan_m = re.search(r"PLAN\s*\(\s*([A-Z0-9#@$]+)\s*\)", sysin_text, re.IGNORECASE)
+    plan_name = plan_m.group(1).upper() if plan_m else None
+
+    if not actual_prog:
+        call_m = re.search(
+            r"CALL\s+(?:(?:\*|[A-Z0-9.#@$]+)\s*\(\s*([A-Z0-9#@$]+)\s*\)|'[^']*\(([A-Z0-9#@$]+)\)'|([A-Z0-9#@$]+))",
+            sysin_text,
+            re.IGNORECASE,
+        )
+        if call_m:
+            actual_prog = (call_m.group(1) or call_m.group(2) or call_m.group(3)).upper()
+
+    return actual_prog, plan_name
+
+
+def _extract_card_operands_and_comment(
+    text: str,
+    in_open_quote: bool = False,
+    open_quote_char: str = "",
+) -> Tuple[str, str, bool, str]:
+    """
+    Extracts operands and trailing inline comment from text.
+    Tracks quotes (and escaped quotes '') and paren depth.
+    Returns: (operands, inline_comment, still_in_quote, quote_char)
+    """
+    in_quote = in_open_quote
+    quote_char = open_quote_char
+    paren_depth = 0
+    operand_chars: List[str] = []
+    comment_chars: List[str] = []
+    is_in_comment = False
+
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if is_in_comment:
+            comment_chars.append(ch)
+            i += 1
+            continue
+
+        if in_quote:
+            operand_chars.append(ch)
+            if ch == quote_char:
+                if i + 1 < n and text[i + 1] == quote_char:
+                    operand_chars.append(text[i + 1])
+                    i += 1
+                else:
+                    in_quote = False
+                    quote_char = ""
+        else:
+            if ch in ("'", '"'):
+                in_quote = True
+                quote_char = ch
+                operand_chars.append(ch)
+            elif ch == "(":
+                paren_depth += 1
+                operand_chars.append(ch)
+            elif ch == ")":
+                if paren_depth > 0:
+                    paren_depth -= 1
+                operand_chars.append(ch)
+            elif ch.isspace() and paren_depth == 0:
+                # Look at preceding and next non-space characters
+                prev_non_space = ""
+                for p_idx in range(len(operand_chars) - 1, -1, -1):
+                    if not operand_chars[p_idx].isspace():
+                        prev_non_space = operand_chars[p_idx]
+                        break
+                next_non_space = ""
+                for n_idx in range(i + 1, n):
+                    if not text[n_idx].isspace():
+                        next_non_space = text[n_idx]
+                        break
+
+                if prev_non_space == "=" or next_non_space == "=":
+                    # Whitespace around '=' in KEY = VALUE assignment
+                    operand_chars.append(ch)
+                else:
+                    # Delimiter between operands and comment field
+                    is_in_comment = True
+            else:
+                operand_chars.append(ch)
+        i += 1
+
+    operands = "".join(operand_chars).strip()
+    inline_comment = "".join(comment_chars).strip()
+    return operands, inline_comment, in_quote, quote_char
+
+
+class JclLogicalStatement:
+    """Represents a pre-processed multi-line JCL statement."""
+    def __init__(
+        self,
+        name: str,
+        op: str,
+        operands_raw: str,
+        start_line: int,
+        end_line: int,
+        raw_lines: List[str],
+        comments: Optional[List[str]] = None,
+    ):
+        self.name = name.strip()
+        self.operation = op.strip().upper()
+        self.operands_raw = operands_raw.strip()
+        self.start_line = start_line
+        self.end_line = end_line
+        self.raw_lines = raw_lines
+        self.comments: List[str] = comments or []
+        self.inline_data: Optional[str] = None
+
+
+class JclParser:
+    """
+    Parser for IBM z/OS Job Control Language (JCL).
+    Constructs JclJobModel instances with complete step, DD graphs, comments, and program linkages.
+    """
+
+    def __init__(self, source_text: str, filename: Optional[str] = None):
+        self.source_text = source_text
+        self.filename = filename or "UNKNOWN.jcl"
+        self.lines = source_text.splitlines()
+
+    def parse(self) -> JclJobModel:
+        """Parses the source text and returns a JclJobModel."""
+        logical_stmts = self._preprocess_logical_statements()
+        return self._build_job_model(logical_stmts)
+
+    def _preprocess_logical_statements(self) -> List[JclLogicalStatement]:
+        """
+        Processes JCL cards into logical statements, correctly merging continuation
+        lines (even across intervening //* comment lines and inside unclosed quotes)
+        and capturing inline streams (DD * / DD DATA).
+        """
+        logical_stmts: List[JclLogicalStatement] = []
+        pending_comments: List[str] = []
+        active_stmt: Optional[JclLogicalStatement] = None
+        in_open_quote = False
+        open_quote_char = ""
+
+        JCL_VERBS = {
+            "JOB", "EXEC", "DD", "PROC", "PEND", "SET", "JCLLIB", "INCLUDE",
+            "IF", "THEN", "ELSE", "ENDIF", "CNTL", "ENDCNTL", "OUTPUT"
+        }
+
+        i = 0
+        n = len(self.lines)
+        while i < n:
+            raw_line = self.lines[i]
+            line_num = i + 1
+            clean_line = raw_line.rstrip()
+
+            # Skip blank lines
+            if not clean_line:
+                i += 1
+                continue
+
+            # Comment card: //*
+            if clean_line.startswith("//*"):
+                cm = clean_line[3:].strip()
+                if cm:
+                    pending_comments.append(cm)
+                    if active_stmt is not None:
+                        active_stmt.comments.append(cm)
+                i += 1
+                continue
+
+            # Delimiter card: /*
+            if clean_line.startswith("/*"):
+                if active_stmt is not None:
+                    logical_stmts.append(active_stmt)
+                    active_stmt = None
+                    in_open_quote = False
+                    open_quote_char = ""
+                i += 1
+                continue
+
+            # Non-JCL card (not starting with //)
+            if not clean_line.startswith("//"):
+                i += 1
+                continue
+
+            content = clean_line[2:]
+
+            # Check if this card is a continuation of active_stmt:
+            is_continuation = False
+            if active_stmt is not None:
+                if in_open_quote:
+                    is_continuation = True
+                elif active_stmt.operands_raw.endswith(","):
+                    is_continuation = True
+                elif content and content[0].isspace():
+                    parts = content.split(None, 1)
+                    first_word = parts[0].upper() if parts else ""
+                    if first_word not in JCL_VERBS:
+                        is_continuation = True
+
+            if is_continuation and active_stmt is not None:
+                was_in_open_quote = in_open_quote
+                cont_text = content.strip()
+                cont_ops, cont_comm, in_open_quote, open_quote_char = _extract_card_operands_and_comment(
+                    cont_text, in_open_quote=in_open_quote, open_quote_char=open_quote_char
+                )
+                if was_in_open_quote:
+                    sep = " " if not active_stmt.operands_raw.endswith(" ") else ""
+                    active_stmt.operands_raw += sep + cont_ops
+                else:
+                    active_stmt.operands_raw += cont_ops
+
+                active_stmt.raw_lines.append(raw_line)
+                active_stmt.end_line = line_num
+                if cont_comm:
+                    active_stmt.comments.append(cont_comm)
+                i += 1
+                continue
+
+            # Not a continuation -> commit previous active_stmt
+            if active_stmt is not None:
+                logical_stmts.append(active_stmt)
+                active_stmt = None
+                in_open_quote = False
+                open_quote_char = ""
+
+            # Parse new statement
+            name = ""
+            rest = ""
+            if content and not content[0].isspace():
+                parts = content.split(None, 1)
+                name = parts[0]
+                rest = parts[1] if len(parts) > 1 else ""
+            else:
+                rest = content.strip()
+
+            rest_parts = rest.split(None, 1)
+            operation = rest_parts[0].upper() if rest_parts else ""
+            rest_operands = rest_parts[1] if len(rest_parts) > 1 else ""
+
+            ops, inline_comm, in_open_quote, open_quote_char = _extract_card_operands_and_comment(
+                rest_operands, False, ""
+            )
+
+            stmt = JclLogicalStatement(
+                name=name,
+                op=operation,
+                operands_raw=ops,
+                start_line=line_num,
+                end_line=line_num,
+                raw_lines=[raw_line],
+                comments=list(pending_comments),
+            )
+            if inline_comm:
+                stmt.comments.append(inline_comm)
+            pending_comments.clear()
+
+            # Handle instream data stream for DD * or DD DATA
+            if operation == "DD" and (ops.startswith("*") or ops.startswith("DATA")):
+                inline_lines: List[str] = []
+                i += 1
+                while i < n:
+                    dl = self.lines[i]
+                    if dl.startswith("/*") or dl.startswith("//"):
+                        i -= 1
+                        break
+                    inline_lines.append(dl)
+                    i += 1
+                stmt.inline_data = "\n".join(inline_lines)
+                logical_stmts.append(stmt)
+                active_stmt = None
+                in_open_quote = False
+                open_quote_char = ""
+            else:
+                active_stmt = stmt
+
+            i += 1
+
+        if active_stmt is not None:
+            logical_stmts.append(active_stmt)
+
+        return logical_stmts
+
+    def _build_job_model(self, logical_stmts: List[JclLogicalStatement]) -> JclJobModel:
+        """Constructs JclJobModel hierarchy from logical statements."""
+        job_name = Path(self.filename).stem.upper()
+        job_card: Dict[str, Any] = {}
+        job_comments: List[str] = []
+        joblib: List[str] = []
+        steps: List[JclStepNode] = []
+        current_step: Optional[JclStepNode] = None
+
+        job_start_line = 1
+        job_end_line = len(self.lines)
+
+        def _finalize_step(step: Optional[JclStepNode]) -> None:
+            if not step:
+                return
+            # Extract STEPLIB datasets
+            for dd in step.dd_statements:
+                if dd.dd_name.upper() == "STEPLIB" or (dd.is_concatenation and step.steplib):
+                    if dd.dsn:
+                        step.steplib.append(dd.dsn)
+
+            # Check if executing TSO monitor program (IKJEFT01/1A/1B) and resolve underlying COBOL
+            if step.target in ("IKJEFT01", "IKJEFT1A", "IKJEFT1B", "IKJEFT1C"):
+                sysin_dd = step.get_dd("SYSTSIN")
+                if sysin_dd and sysin_dd.sysin_data:
+                    act_prog, plan = _extract_tso_systsin(sysin_dd.sysin_data)
+                    if act_prog:
+                        step.actual_program = act_prog
+                        step.db2_plan = plan
+
+        for stmt in logical_stmts:
+            op = stmt.operation
+
+            if op == "JOB":
+                if stmt.name:
+                    job_name = stmt.name
+                job_start_line = stmt.start_line
+                tokens = _split_operands(stmt.operands_raw)
+                for tok in tokens:
+                    k, v = _parse_key_value(tok)
+                    if v:
+                        job_card[k] = v
+                    elif not job_card.get("account"):
+                        job_card["account"] = k
+                job_comments.extend(stmt.comments)
+
+            elif op == "EXEC":
+                _finalize_step(current_step)
+
+                step_name = stmt.name or f"STEP{len(steps)+1:02d}"
+                step_type = "PGM"
+                target = ""
+                parm: Optional[str] = None
+                cond: Optional[str] = None
+
+                tokens = _split_operands(stmt.operands_raw)
+                for tok in tokens:
+                    k, v = _parse_key_value(tok)
+                    if k in ("PGM", "PROGRAM"):
+                        step_type = "PGM"
+                        target = v.upper()
+                    elif k in ("PROC", "PROCEDURE"):
+                        step_type = "PROC"
+                        target = v.upper()
+                    elif k == "PARM":
+                        parm = v
+                    elif k == "COND":
+                        cond = v
+                    elif not target and not k.startswith("&"):
+                        step_type = "PROC"
+                        target = k.upper()
+
+                current_step = JclStepNode(
+                    name=step_name,
+                    step_type=step_type,
+                    target=target,
+                    parm=parm,
+                    cond=cond,
+                    comments=list(stmt.comments),
+                    raw_text="\n".join(stmt.raw_lines),
+                    location=SourceLocation(
+                        start_line=stmt.start_line,
+                        end_line=stmt.end_line,
+                        source_file=self.filename,
+                    ),
+                )
+                steps.append(current_step)
+
+            elif op == "DD":
+                dd_name = stmt.name
+                is_concatenation = not bool(dd_name)
+                dsn: Optional[str] = None
+                disp: List[str] = []
+                unit: Optional[str] = None
+                space: Optional[str] = None
+                sysout: Optional[str] = None
+                is_dummy = False
+                is_inline = bool(stmt.inline_data is not None)
+
+                tokens = _split_operands(stmt.operands_raw)
+                for tok in tokens:
+                    tok_clean = tok.strip()
+                    if tok_clean.upper() == "DUMMY":
+                        is_dummy = True
+                        continue
+                    if tok_clean == "*":
+                        is_inline = True
+                        continue
+
+                    k, v = _parse_key_value(tok)
+                    if k in ("DSN", "DSNAME"):
+                        dsn = v.upper()
+                    elif k == "DISP":
+                        disp = _parse_disp(v)
+                    elif k == "UNIT":
+                        unit = v.upper()
+                    elif k == "SPACE":
+                        space = v
+                    elif k == "SYSOUT":
+                        sysout = v
+
+                io_type = _infer_io_type(
+                    dd_name=dd_name,
+                    dsn=dsn,
+                    disp=disp,
+                    is_inline=is_inline,
+                    is_sysout=bool(sysout),
+                    is_dummy=is_dummy,
+                )
+
+                dd_node = JclDdStatementNode(
+                    dd_name=dd_name if dd_name else "CONCAT",
+                    dsn=dsn,
+                    disp=disp,
+                    io_type=io_type,
+                    unit=unit,
+                    space=space,
+                    sysout=sysout,
+                    sysin_data=stmt.inline_data,
+                    is_concatenation=is_concatenation,
+                    raw_text="\n".join(stmt.raw_lines),
+                    location=SourceLocation(
+                        start_line=stmt.start_line,
+                        end_line=stmt.end_line,
+                        source_file=self.filename,
+                    ),
+                )
+
+                if current_step:
+                    current_step.dd_statements.append(dd_node)
+                else:
+                    # Job-level DD (e.g. JOBLIB)
+                    if dd_name.upper() == "JOBLIB" or is_concatenation:
+                        if dsn:
+                            joblib.append(dsn)
+
+        # Finalize the last step
+        _finalize_step(current_step)
+
+        return JclJobModel(
+            job_name=job_name,
+            job_card=job_card,
+            joblib=joblib,
+            comments=job_comments,
+            steps=steps,
+            source_file=self.filename,
+            raw_source=self.source_text,
+            location=SourceLocation(
+                start_line=job_start_line,
+                end_line=job_end_line,
+                source_file=self.filename,
+            ),
+        )
+
+
+def parse_jcl_file(file_path: Union[str, Path]) -> JclJobModel:
+    """Parses a JCL source file into a canonical JclJobModel."""
+    p = Path(file_path).resolve()
+    if not p.is_file():
+        raise FileNotFoundError(f"JCL file not found: {p}")
+    text = p.read_text(encoding="utf-8", errors="replace")
+    parser = JclParser(text, filename=p.name)
+    return parser.parse()

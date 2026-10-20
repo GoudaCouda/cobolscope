@@ -59,6 +59,7 @@ from .statements import (
 )
 from .procedure import SectionNode, ParagraphNode, AsgAuditSummary
 from .program import ProgramModel
+from .jcl import DatasetIOType, JclDdStatementNode, JclStepNode, JclJobModel
 
 __all__ = [
     "SourceLocation",
@@ -115,4 +116,8 @@ __all__ = [
     "ParagraphNode",
     "AsgAuditSummary",
     "ProgramModel",
+    "DatasetIOType",
+    "JclDdStatementNode",
+    "JclStepNode",
+    "JclJobModel",
 ]

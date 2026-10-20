@@ -201,7 +201,15 @@ class ProgramModel(BaseModel):
             p = self.get_paragraph(name)
             if p:
                 paras.append(p)
-        return paras
+    @property
+    def file_controls(self) -> List[Any]:
+        """Returns the file control entries declared in data dictionary."""
+        return self.data_dictionary.file_controls if self.data_dictionary else []
+
+    @property
+    def file_control(self) -> List[Any]:
+        """Alias for file_controls."""
+        return self.file_controls
 
     def find_fields(self, name: str) -> List[DataField]:
         """Find all field definitions matching the given simple name in O(1) time."""

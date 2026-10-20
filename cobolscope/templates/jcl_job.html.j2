@@ -1,0 +1,815 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>JCL Batch Job - {{ job.job_name }}</title>
+  <style>
+    :root {
+      --bg-primary: #F8FAFC;
+      --bg-surface: #FFFFFF;
+      --border-color: #E2E8F0;
+      --border-subtle: #F1F5F9;
+      --text-primary: #0F172A;
+      --text-secondary: #475569;
+      --text-muted: #64748B;
+      --primary: #0284C7;
+      --primary-hover: #0369A1;
+      --primary-light: #F0F9FF;
+      --primary-border: #BAE6FD;
+      --success: #16A34A;
+      --success-light: #F0FDF4;
+      --purple: #7C3AED;
+      --purple-light: #F5F3FF;
+      --amber: #D97706;
+      --amber-light: #FFFBEB;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg-primary);
+      color: var(--text-primary);
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    /* Header Toolbar */
+    .job-header {
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border-color);
+      padding: 10px 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+      gap: 12px;
+    }
+
+    .header-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .brand-badge {
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      color: var(--primary);
+      text-transform: uppercase;
+      padding: 2px 6px;
+      background: var(--primary-light);
+      border-radius: 4px;
+      border: 1px solid var(--primary-border);
+    }
+
+    .job-title {
+      font-size: 16px;
+      font-weight: 700;
+      font-family: monospace;
+      color: var(--text-primary);
+    }
+
+    .job-meta-badges {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .badge {
+      font-size: 11px;
+      font-weight: 500;
+      padding: 3px 8px;
+      border-radius: 4px;
+      border: 1px solid var(--border-color);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+    }
+
+    .badge-primary {
+      background: var(--primary-light);
+      color: var(--primary);
+      border-color: var(--primary-border);
+      font-weight: 600;
+    }
+
+    .badge-purple {
+      background: var(--purple-light);
+      color: var(--purple);
+      border-color: #DDD6FE;
+    }
+
+    .badge-success {
+      background: var(--success-light);
+      color: var(--success);
+      border-color: #BBF7D0;
+    }
+
+    .badge-amber {
+      background: var(--amber-light);
+      color: var(--amber);
+      border-color: #FDE68A;
+    }
+
+    /* Navigation Tabs */
+    .tab-group {
+      display: flex;
+      gap: 4px;
+      background: var(--bg-primary);
+      padding: 3px;
+      border-radius: 6px;
+      border: 1px solid var(--border-color);
+    }
+
+    .tab-btn {
+      border: none;
+      background: transparent;
+      padding: 5px 12px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      border-radius: 4px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .tab-btn:hover {
+      color: var(--text-primary);
+    }
+
+    .tab-btn.active {
+      background: var(--bg-surface);
+      color: var(--primary);
+      font-weight: 600;
+      box-shadow: 0 1px 2px rgba(0,0,0,0.05);
+    }
+
+    /* Workspace Content */
+    .workspace {
+      flex: 1;
+      display: flex;
+      overflow: hidden;
+      position: relative;
+    }
+
+    .view-pane {
+      width: 100%;
+      height: 100%;
+      display: none;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .view-pane.active {
+      display: flex;
+    }
+
+    /* Cytoscape Canvas & Inspector */
+    .graph-container {
+      flex: 1;
+      display: flex;
+      position: relative;
+      overflow: hidden;
+    }
+
+    #cy {
+      flex: 1;
+      height: 100%;
+      background: #FFFFFF;
+    }
+
+    .graph-controls {
+      position: absolute;
+      bottom: 16px;
+      left: 16px;
+      z-index: 10;
+      display: flex;
+      gap: 6px;
+      background: rgba(255, 255, 255, 0.95);
+      padding: 4px 6px;
+      border-radius: 6px;
+      border: 1px solid var(--border-color);
+      box-shadow: 0 2px 6px rgba(0,0,0,0.06);
+    }
+
+    .ctrl-btn {
+      border: 1px solid var(--border-color);
+      background: #FFFFFF;
+      border-radius: 4px;
+      padding: 4px 8px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      cursor: pointer;
+    }
+
+    .ctrl-btn:hover {
+      background: var(--bg-primary);
+      color: var(--text-primary);
+    }
+
+    .graph-inspector {
+      width: 360px;
+      background: var(--bg-surface);
+      border-left: 1px solid var(--border-color);
+      display: flex;
+      flex-direction: column;
+      overflow-y: auto;
+      padding: 16px;
+      flex-shrink: 0;
+    }
+
+    .inspector-empty {
+      color: var(--text-muted);
+      font-size: 12px;
+      text-align: center;
+      margin-top: 40px;
+      line-height: 1.6;
+    }
+
+    .inspector-title {
+      font-size: 15px;
+      font-weight: 700;
+      margin-bottom: 6px;
+      color: var(--text-primary);
+    }
+
+    .drill-down-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      background: var(--primary);
+      color: #FFFFFF;
+      font-size: 12px;
+      font-weight: 600;
+      border: none;
+      border-radius: 6px;
+      padding: 8px 12px;
+      cursor: pointer;
+      margin: 12px 0;
+      text-decoration: none;
+      transition: background 0.15s;
+    }
+
+    .drill-down-btn:hover {
+      background: var(--primary-hover);
+    }
+
+    /* Steps Table View */
+    .steps-view-content {
+      padding: 20px;
+      overflow-y: auto;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .step-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-color);
+      border-radius: 8px;
+      overflow: hidden;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.03);
+    }
+
+    .step-card-header {
+      background: #F8FAFC;
+      border-bottom: 1px solid var(--border-color);
+      padding: 10px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .step-card-title {
+      font-size: 13px;
+      font-weight: 700;
+      font-family: monospace;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .dd-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+
+    .dd-table th {
+      background: #FAFAFA;
+      padding: 8px 12px;
+      text-align: left;
+      font-weight: 600;
+      color: var(--text-secondary);
+      border-bottom: 1px solid var(--border-color);
+    }
+
+    .dd-table td {
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .dd-name-col {
+      font-family: monospace;
+      font-weight: 600;
+      color: var(--primary);
+      width: 120px;
+    }
+
+    .dsn-col {
+      font-family: monospace;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    /* Source View */
+    .source-view-content {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      background: #FFFFFF;
+    }
+
+    .source-scroll-container {
+      flex: 1;
+      overflow-y: auto;
+      font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+      font-size: 12px;
+      line-height: 1.5;
+    }
+
+    .source-line {
+      display: flex;
+      padding: 1px 12px;
+    }
+
+    .source-line:hover {
+      background: #F1F5F9;
+    }
+
+    .line-no {
+      width: 48px;
+      text-align: right;
+      padding-right: 14px;
+      color: var(--text-muted);
+      user-select: none;
+      flex-shrink: 0;
+    }
+
+    .line-text {
+      white-space: pre;
+      color: var(--text-primary);
+    }
+
+    .jcl-comment {
+      color: #059669;
+      font-style: italic;
+    }
+  </style>
+
+  <!-- Bundled Vendor Library (Cytoscape + Dagre) -->
+  <script src="{{ assets_rel_path }}/vendor.bundle.js"></script>
+</head>
+<body>
+
+  <!-- Header -->
+  <header class="job-header">
+    <div class="header-left">
+      <span class="brand-badge">COBOLSCOPE JCL</span>
+      <span class="job-title">{{ job.job_name }}</span>
+      <div class="job-meta-badges">
+        <span class="badge badge-primary">{{ job.steps | length }} Steps</span>
+        {% if job.job_card.get('account') %}
+        <span class="badge">Acct: {{ job.job_card.get('account') }}</span>
+        {% endif %}
+        {% if job.job_card.get('CLASS') %}
+        <span class="badge">Class: {{ job.job_card.get('CLASS') }}</span>
+        {% endif %}
+      </div>
+    </div>
+
+    <!-- Tabs -->
+    <div class="tab-group">
+      <button class="tab-btn active" id="tab-btn-graph" onclick="switchView('graph')">Pipeline Graph</button>
+      <button class="tab-btn" id="tab-btn-steps" onclick="switchView('steps')">Steps &amp; Datasets</button>
+      <button class="tab-btn" id="tab-btn-source" onclick="switchView('source')">JCL Source</button>
+    </div>
+  </header>
+
+  <!-- Workspace -->
+  <main class="workspace">
+
+    <!-- Tab 1: Cytoscape Graph -->
+    <div class="view-pane active" id="pane-graph">
+      <div class="graph-container">
+        <div id="cy"></div>
+
+        <div class="graph-controls">
+          <button class="ctrl-btn" onclick="cy.fit(40)">Fit</button>
+          <button class="ctrl-btn" onclick="cy.zoom(cy.zoom() * 1.25)">Zoom +</button>
+          <button class="ctrl-btn" onclick="cy.zoom(cy.zoom() * 0.8)">Zoom -</button>
+          <button class="ctrl-btn" onclick="runLayout()">Relayout</button>
+        </div>
+
+        <aside class="graph-inspector" id="graph-inspector">
+          <div class="inspector-empty" id="inspector-empty">
+            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" style="margin-bottom:8px; opacity:0.6;"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+            <div>Click a Job Step or Dataset node in the execution graph to view details and bindings.</div>
+          </div>
+          <div id="inspector-content" style="display:none;"></div>
+        </aside>
+      </div>
+    </div>
+
+    <!-- Tab 2: Steps & Datasets Table -->
+    <div class="view-pane" id="pane-steps">
+      <div class="steps-view-content">
+        {% for step in job.steps %}
+        <div class="step-card" id="card-step-{{ step.name }}">
+          <div class="step-card-header">
+            <div class="step-card-title">
+              <span>{{ "%02d" | format(loop.index) }}. {{ step.name }}</span>
+              <span class="badge {% if step.step_type == 'PGM' %}badge-primary{% else %}badge-purple{% endif %}">
+                {{ step.step_type }}={{ step.target }}
+              </span>
+              {% if step.cond %}
+              <span class="badge badge-amber">COND={{ step.cond }}</span>
+              {% endif %}
+              {% if step.parm %}
+              <span class="badge">PARM='{{ step.parm }}'</span>
+              {% endif %}
+            </div>
+
+            {% if step.step_type == 'PGM' and step.target in manifest_program_ids %}
+            <button class="drill-down-btn" style="margin:0; padding:4px 10px; font-size:11px;" onclick="drillDownProgram('{{ step.target }}')">
+              Open COBOL Program {{ step.target }}
+            </button>
+            {% endif %}
+          </div>
+
+          {% if step.dd_statements %}
+          <table class="dd-table">
+            <thead>
+              <tr>
+                <th>DD Name</th>
+                <th>Dataset Name (DSN)</th>
+                <th>Disposition (DISP)</th>
+                <th>Direction</th>
+                <th>Unit / Space</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for dd in step.dd_statements %}
+              <tr>
+                <td class="dd-name-col">
+                  {% if dd.is_concatenation %}
+                  <span style="color:var(--text-muted); font-style:italic;">+ concat</span>
+                  {% else %}
+                  {{ dd.dd_name }}
+                  {% endif %}
+                </td>
+                <td class="dsn-col">
+                  {% if dd.dsn %}
+                    {{ dd.dsn }}
+                  {% elif dd.sysout %}
+                    <span style="color:var(--purple);">SYSOUT={{ dd.sysout }}</span>
+                  {% elif dd.sysin_data %}
+                    <span style="color:var(--text-secondary);">SYSIN (inline data)</span>
+                  {% elif dd.io_type == 'DUMMY' %}
+                    <span style="color:var(--text-muted);">DUMMY</span>
+                  {% else %}
+                    —
+                  {% endif %}
+                </td>
+                <td>
+                  {% if dd.disp %}
+                    ({{ dd.disp | join(',') }})
+                  {% else %}
+                    —
+                  {% endif %}
+                </td>
+                <td>
+                  <span class="badge {% if dd.io_type == 'INPUT' %}badge-success{% elif dd.io_type == 'OUTPUT' %}badge-primary{% elif dd.io_type == 'INOUT' %}badge-amber{% elif dd.io_type == 'TEMPORARY' %}badge-amber{% else %}badge{% endif %}">
+                    {{ dd.io_type }}
+                  </span>
+                </td>
+                <td style="color:var(--text-secondary); font-family:monospace;">
+                  {{ dd.unit or '' }}{% if dd.unit and dd.space %} | {% endif %}{{ dd.space or '—' }}
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+          {% else %}
+          <div style="padding:12px 16px; font-size:12px; color:var(--text-muted);">
+            No explicit DD statements defined in this step.
+          </div>
+          {% endif %}
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+
+    <!-- Tab 3: JCL Source View -->
+    <div class="view-pane" id="pane-source">
+      <div class="source-view-content">
+        <div class="source-scroll-container">
+          {% for line in jcl_source_lines %}
+          <div class="source-line">
+            <span class="line-no">{{ loop.index }}</span>
+            <span class="line-text {% if line.strip().startswith('//*') %}jcl-comment{% endif %}">{{ line }}</span>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+
+  </main>
+
+  <!-- Embedded Cytoscape JSON Elements -->
+  <script id="jcl-graph-data" type="application/json">
+    {{ cytoscape_elements_json | safe }}
+  </script>
+
+  <!-- Embedded JCL Job JSON -->
+  <script id="jcl-job-data" type="application/json">
+    {{ job_json | safe }}
+  </script>
+
+  <script>
+    let cy = null;
+    let jobData = {};
+    let elementsData = [];
+    const knownPrograms = {{ manifest_program_ids | tojson }};
+
+    try {
+      jobData = JSON.parse(document.getElementById("jcl-job-data").textContent.trim());
+      elementsData = JSON.parse(document.getElementById("jcl-graph-data").textContent.trim());
+    } catch(e) {
+      console.error("Failed to parse JCL graph payload", e);
+    }
+
+    function switchView(tabKey) {
+      document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+      document.querySelectorAll(".view-pane").forEach(p => p.classList.remove("active"));
+
+      const btn = document.getElementById("tab-btn-" + tabKey);
+      const pane = document.getElementById("pane-" + tabKey);
+      if (btn) btn.classList.add("active");
+      if (pane) pane.classList.add("active");
+
+      if (tabKey === "graph" && cy) {
+        setTimeout(() => cy.resize(), 50);
+      }
+    }
+
+    function drillDownProgram(progId) {
+      // If embedded in CobolScope Portal iframe
+      if (window.parent && window.parent !== window && typeof window.parent.selectProgram === "function") {
+        window.parent.selectProgram(progId);
+      } else {
+        // Standalone fallback: navigate to call graph or index
+        window.location.href = `${progId}_call_graph.html`;
+      }
+    }
+
+    function initCytoscape() {
+      const container = document.getElementById("cy");
+      if (!container || typeof cytoscape === "undefined") return;
+
+      cy = cytoscape({
+        container: container,
+        elements: elementsData,
+        boxSelectionEnabled: false,
+        autounselectify: false,
+        style: [
+          {
+            selector: "node[type = 'job_container']",
+            style: {
+              "background-color": "#F8FAFC",
+              "border-color": "#CBD5E1",
+              "border-width": 1,
+              "border-style": "dashed",
+              "label": "data(label)",
+              "text-valign": "top",
+              "text-halign": "center",
+              "font-size": "11px",
+              "font-weight": "700",
+              "color": "#64748B",
+              "padding": 16,
+            }
+          },
+          {
+            selector: "node[type = 'step']",
+            style: {
+              "shape": "round-rectangle",
+              "background-color": "#FFFFFF",
+              "border-width": 2,
+              "border-color": "#0284C7",
+              "label": "data(label)",
+              "text-wrap": "wrap",
+              "text-valign": "center",
+              "text-halign": "center",
+              "font-size": "11px",
+              "font-weight": "600",
+              "font-family": "monospace",
+              "color": "#0F172A",
+              "width": "label",
+              "height": "label",
+              "padding": 12,
+            }
+          },
+          {
+            selector: "node.jcl-step-proc",
+            style: {
+              "border-color": "#7C3AED",
+            }
+          },
+          {
+            selector: "node[type = 'dataset']",
+            style: {
+              "shape": "tag",
+              "background-color": "#F1F5F9",
+              "border-width": 1.5,
+              "border-color": "#64748B",
+              "label": "data(label)",
+              "font-size": "10px",
+              "font-family": "monospace",
+              "font-weight": "600",
+              "color": "#334155",
+              "text-valign": "center",
+              "text-halign": "center",
+              "width": "label",
+              "height": "label",
+              "padding": 8,
+            }
+          },
+          {
+            selector: "node.jcl-dsn-output",
+            style: {
+              "background-color": "#F0F9FF",
+              "border-color": "#0284C7",
+              "color": "#0369A1",
+            }
+          },
+          {
+            selector: "node.jcl-dsn-input",
+            style: {
+              "background-color": "#F0FDF4",
+              "border-color": "#16A34A",
+              "color": "#15803D",
+            }
+          },
+          {
+            selector: "node.jcl-dsn-temp",
+            style: {
+              "background-color": "#FFFBEB",
+              "border-color": "#D97706",
+              "color": "#B45309",
+            }
+          },
+          {
+            selector: "edge.jcl-step-flow",
+            style: {
+              "width": 3,
+              "line-color": "#0284C7",
+              "target-arrow-color": "#0284C7",
+              "target-arrow-shape": "triangle",
+              "curve-style": "bezier",
+              "label": "data(label)",
+              "font-size": "9px",
+              "color": "#D97706",
+              "font-weight": "bold",
+              "text-background-opacity": 0.9,
+              "text-background-color": "#FFFFFF",
+              "text-background-padding": 2,
+            }
+          },
+          {
+            selector: "edge.jcl-data-edge-read",
+            style: {
+              "width": 1.5,
+              "line-color": "#16A34A",
+              "line-style": "dashed",
+              "target-arrow-color": "#16A34A",
+              "target-arrow-shape": "vee",
+              "curve-style": "bezier",
+              "label": "data(label)",
+              "font-size": "9px",
+              "color": "#16A34A",
+            }
+          },
+          {
+            selector: "edge.jcl-data-edge-write",
+            style: {
+              "width": 1.5,
+              "line-color": "#0284C7",
+              "target-arrow-color": "#0284C7",
+              "target-arrow-shape": "vee",
+              "curve-style": "bezier",
+              "label": "data(label)",
+              "font-size": "9px",
+              "color": "#0284C7",
+            }
+          },
+          {
+            selector: "node:selected",
+            style: {
+              "border-width": 3,
+              "border-color": "#F59E0B",
+            }
+          }
+        ]
+      });
+
+      runLayout();
+
+      cy.on("tap", "node", evt => {
+        const node = evt.target;
+        showInspector(node.data());
+      });
+
+      cy.on("tap", evt => {
+        if (evt.target === cy) {
+          document.getElementById("inspector-empty").style.display = "block";
+          document.getElementById("inspector-content").style.display = "none";
+        }
+      });
+    }
+
+    function runLayout() {
+      if (!cy) return;
+      cy.layout({
+        name: "breadthfirst",
+        directed: true,
+        padding: 40,
+        spacingFactor: 1.4,
+      }).run();
+    }
+
+    function showInspector(data) {
+      const emptyEl = document.getElementById("inspector-empty");
+      const contentEl = document.getElementById("inspector-content");
+      emptyEl.style.display = "none";
+      contentEl.style.display = "block";
+
+      if (data.type === "step") {
+        const step = (jobData.steps || []).find(s => s.name === data.step_name);
+        const isLinkedCobol = data.step_type === "PGM" && knownPrograms.includes(data.target);
+
+        let html = `
+          <div class="inspector-title">Step: ${data.step_name}</div>
+          <div style="font-size:12px; margin-bottom:12px;">
+            <span class="badge ${data.step_type === 'PGM' ? 'badge-primary' : 'badge-purple'}">${data.step_type}=${data.target}</span>
+            ${data.cond ? `<span class="badge badge-amber">COND=${data.cond}</span>` : ''}
+          </div>
+        `;
+
+        if (isLinkedCobol) {
+          html += `
+            <button class="drill-down-btn" onclick="drillDownProgram('${data.target}')">
+              Open COBOL Program ${data.target}
+            </button>
+          `;
+        }
+
+        if (step && step.dd_statements && step.dd_statements.length > 0) {
+          html += `<div style="font-size:12px; font-weight:700; margin-top:14px; margin-bottom:6px;">DD Statements (${step.dd_statements.length}):</div>`;
+          step.dd_statements.forEach(dd => {
+            html += `
+              <div style="padding:6px 8px; border:1px solid var(--border-color); border-radius:4px; margin-bottom:6px; font-size:11px; background:#FAFAFA;">
+                <div style="display:flex; justify-content:space-between;">
+                  <b style="color:var(--primary);">${dd.dd_name}</b>
+                  <span class="badge">${dd.io_type}</span>
+                </div>
+                ${dd.dsn ? `<div style="font-family:monospace; margin-top:2px;">${dd.dsn}</div>` : ''}
+                ${dd.disp && dd.disp.length ? `<div style="color:var(--text-muted); font-size:10px;">DISP=(${dd.disp.join(',')})</div>` : ''}
+              </div>
+            `;
+          });
+        }
+
+        contentEl.innerHTML = html;
+      } else if (data.type === "dataset") {
+        contentEl.innerHTML = `
+          <div class="inspector-title">Dataset: ${data.dsn}</div>
+          <div style="font-size:12px; color:var(--text-secondary); margin-bottom:12px;">
+            ${data.dsn.startsWith('&&') ? '<span class="badge badge-amber">Temporary Dataset</span>' : '<span class="badge badge-primary">Cataloged Physical Dataset</span>'}
+          </div>
+        `;
+      }
+    }
+
+    window.addEventListener("DOMContentLoaded", () => {
+      initCytoscape();
+    });
+  </script>
+</body>
+</html>

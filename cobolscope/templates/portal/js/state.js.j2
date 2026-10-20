@@ -8,8 +8,11 @@
     }
 
     const programs = manifestData.programs || [];
+    const jobs = manifestData.jobs || [];
+    let currentScope = "programs"; // "programs" | "jobs"
     let selectedProgramId = null;
-    let activeArtifactType = "call_graph"; // "call_graph" | "source" | "data_dictionary"
+    let selectedJobName = null;
+    let activeArtifactType = "call_graph"; // "call_graph" | "source" | "data_dictionary" | "jcl_graph" | "jcl_steps"
     let currentStatusFilter = "all";
     let searchQuery = "";
 
@@ -37,6 +40,9 @@
     const sourceContainer = document.getElementById("source-container");
     const portalSourceTbody = document.getElementById("portal-source-tbody");
     const portalSourceSearch = document.getElementById("portal-source-search");
+    const sidebarTitle = document.getElementById("sidebar-title");
+    const btnScopePrograms = document.getElementById("btn-scope-programs");
+    const btnScopeJobs = document.getElementById("btn-scope-jobs");
 
     // HTML Entity Escaping Utility
     function escapeHtml(str) {
@@ -51,8 +57,10 @@
 
     // URL Hash Deep Linking
     function updateUrlHash() {
-      if (selectedProgramId) {
+      if (currentScope === "programs" && selectedProgramId) {
         location.hash = `program=${encodeURIComponent(selectedProgramId)}&tab=${encodeURIComponent(activeArtifactType)}`;
+      } else if (currentScope === "jobs" && selectedJobName) {
+        location.hash = `job=${encodeURIComponent(selectedJobName)}&tab=${encodeURIComponent(activeArtifactType)}`;
       }
     }
 
@@ -62,15 +70,21 @@
 
       const params = new URLSearchParams(hash);
       const progId = params.get("program");
+      const jobName = params.get("job");
       const tab = params.get("tab");
 
-      if (progId) {
+      if (jobName && jobs.length > 0) {
+        switchScope("jobs");
+        selectJob(jobName, tab);
+      } else if (progId) {
+        switchScope("programs");
         selectProgram(progId, tab);
       }
     }
 
     function showBlankState() {
       selectedProgramId = null;
+      selectedJobName = null;
       document.querySelectorAll(".program-item").forEach(el => el.classList.remove("active"));
       if (tabGraph) {
         tabGraph.disabled = true;

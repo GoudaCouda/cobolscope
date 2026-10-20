@@ -77,6 +77,24 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Ignore minor syntax errors during ASG construction.",
     )
     core_group.add_argument(
+        "--cache-dir",
+        dest="cache_dir",
+        metavar="DIR",
+        help="Custom directory for AST and artifact cache (default: <output>/.cache).",
+    )
+    core_group.add_argument(
+        "--no-cache",
+        action="store_true",
+        dest="no_cache",
+        help="Disable cache reading and writing, forcing fresh parsing.",
+    )
+    core_group.add_argument(
+        "--clear-cache",
+        action="store_true",
+        dest="clear_cache",
+        help="Purge cache before execution.",
+    )
+    core_group.add_argument(
         "-v",
         "--verbose",
         action="store_true",
@@ -507,6 +525,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return _run_batch_directory(input_path, args, rules, log_info, log_verbose, overall_start)
 
     log_info(f"Target: {input_path.name} (format: {args.format})")
+
+    from cobolscope.cache import CacheManager
+    cache_dir = getattr(args, "cache_dir", None)
+    if not cache_dir:
+        out_p = Path(args.output).resolve() if args.output else Path(".cache")
+        cache_dir = (out_p.parent / ".cache") if out_p.is_file() else (out_p / ".cache")
+    cache_manager = CacheManager(cache_dir=cache_dir, enabled=not getattr(args, "no_cache", False))
+    if getattr(args, "clear_cache", False):
+        cache_manager.clear_cache()
+        log_verbose(f"Purged cache directory: {cache_dir}")
+
     log_info("Parsing AST via Java ProLeap bridge...")
 
     # 1. Parse COBOL source via Java parser bridge
@@ -522,6 +551,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             runner_cp=args.runner_cp,
             java_exe=args.java_exe,
             extra_java_args=args.java_args,
+            cache_manager=cache_manager,
         )
     except (FileNotFoundError, EnvironmentError) as e:
         print(f"ERROR: Environment setup error: {e}", file=sys.stderr)

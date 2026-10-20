@@ -18,3 +18,9 @@ lib/
 mini_test/
 site/
 new_site/
+
+*.log
+*.jfr
+*.patch
+/demo_portal/
+

@@ -1,10 +1,19 @@
     function selectProgram(progId, preferredArtifact = null) {
+      if (currentScope !== "programs") {
+        switchScope("programs");
+      }
       selectedProgramId = progId;
+      selectedJobName = null;
       const prog = programs.find(p => p.program_id === progId);
       if (!prog) return;
 
       const blankStateEl = document.getElementById("blank-state-container");
       if (blankStateEl) blankStateEl.style.display = "none";
+
+      // Configure Tab Labels for COBOL Program
+      tabGraph.textContent = "Call Graph";
+      tabDict.textContent = "Data Dictionary";
+      tabSource.textContent = "Source Code";
 
       // Update sidebar active selection
       document.querySelectorAll(".program-item").forEach(el => {
@@ -51,13 +60,83 @@
       collapseSidebar();
     }
 
+    function selectJob(jobName, preferredArtifact = null) {
+      if (currentScope !== "jobs") {
+        switchScope("jobs");
+      }
+      selectedJobName = jobName;
+      selectedProgramId = null;
+      const job = jobs.find(j => j.job_name === jobName);
+      if (!job) return;
+
+      const blankStateEl = document.getElementById("blank-state-container");
+      if (blankStateEl) blankStateEl.style.display = "none";
+
+      // Configure Tab Labels for JCL Job
+      tabGraph.textContent = "Pipeline Graph";
+      tabDict.textContent = "Steps & Datasets";
+      tabSource.textContent = "JCL Source";
+
+      // Update sidebar active selection
+      document.querySelectorAll(".program-item").forEach(el => {
+        el.classList.toggle("active", el.dataset.id === jobName);
+      });
+
+      // Update Source Toolbar Title
+      const sourceProgTitle = document.getElementById("sourceProgTitle");
+      if (sourceProgTitle) sourceProgTitle.textContent = job.job_name || "";
+
+      // Check available artifacts
+      const artifacts = job.artifacts || {};
+      const hasGraph = !!(artifacts.html || artifacts.graph);
+      const hasSource = !!artifacts.source;
+
+      tabGraph.disabled = !hasGraph;
+      tabDict.disabled = !hasGraph;
+      tabSource.disabled = !hasSource;
+
+      // Pick active artifact
+      if (preferredArtifact && ["jcl_graph", "jcl_steps", "source"].includes(preferredArtifact)) {
+        activeArtifactType = preferredArtifact;
+      } else {
+        activeArtifactType = "jcl_graph";
+      }
+
+      updateArtifactTabsUI();
+
+      loadActiveJobArtifact(job);
+      updateUrlHash();
+
+      collapseSidebar();
+    }
+
     function updateArtifactTabsUI() {
-      tabGraph.classList.toggle("active", activeArtifactType === "call_graph");
-      tabSource.classList.toggle("active", activeArtifactType === "source");
-      tabDict.classList.toggle("active", activeArtifactType === "data_dictionary");
+      if (currentScope === "jobs") {
+        tabGraph.classList.toggle("active", activeArtifactType === "jcl_graph");
+        tabDict.classList.toggle("active", activeArtifactType === "jcl_steps");
+        tabSource.classList.toggle("active", activeArtifactType === "source");
+      } else {
+        tabGraph.classList.toggle("active", activeArtifactType === "call_graph");
+        tabSource.classList.toggle("active", activeArtifactType === "source");
+        tabDict.classList.toggle("active", activeArtifactType === "data_dictionary");
+      }
     }
 
     function switchArtifact(type) {
+      if (currentScope === "jobs") {
+        if (type === "call_graph") activeArtifactType = "jcl_graph";
+        else if (type === "data_dictionary") activeArtifactType = "jcl_steps";
+        else activeArtifactType = "source";
+
+        updateArtifactTabsUI();
+        const job = jobs.find(j => j.job_name === selectedJobName);
+        if (job) {
+          loadActiveJobArtifact(job);
+          updateUrlHash();
+        }
+        return;
+      }
+
       activeArtifactType = type;
       updateArtifactTabsUI();
       const prog = programs.find(p => p.program_id === selectedProgramId);
@@ -65,6 +144,43 @@
         loadActiveArtifact(prog);
         updateUrlHash();
       }
+    }
+
+    function loadActiveJobArtifact(job) {
+      if (!job) return;
+      const artifacts = job.artifacts || {};
+      let targetUrl = null;
+
+      if (activeArtifactType === "jcl_graph") {
+        targetUrl = artifacts.html || artifacts.graph;
+      } else if (activeArtifactType === "jcl_steps") {
+        targetUrl = artifacts.html ? `${artifacts.html}#pane-steps` : artifacts.graph;
+      } else if (activeArtifactType === "source") {
+        targetUrl = artifacts.source;
+      }
+
+      if (!targetUrl) {
+        showErrorMessage(
+          "Artifact Not Generated",
+          `No artifact available for job ${job.job_name}.`,
+          null
+        );
+        openTabBtn.style.display = "none";
+        return;
+      }
+
+      openTabBtn.style.display = "inline-flex";
+      openTabBtn.href = targetUrl;
+
+      if (activeArtifactType === "source") {
+        renderPortalSource(targetUrl);
+        return;
+      }
+
+      sourceContainer.style.display = "none";
+      messageContainer.style.display = "none";
+      contentFrame.style.display = "block";
+      contentFrame.src = targetUrl;
     }
 
     function loadActiveArtifact(prog) {

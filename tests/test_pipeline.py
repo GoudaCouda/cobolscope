@@ -22,7 +22,7 @@ from cobolscope.models import (
 from typing import Optional
 from tests.harness.test_cache import get_test_model
 
-def test_program(file_path_str: str, model: Optional[ProgramModel] = None):
+def _verify_program(file_path_str: str, model: Optional[ProgramModel] = None):
     print(f"\n==========================================")
     print(f"Testing: {file_path_str}")
     print(f"==========================================")
@@ -66,7 +66,7 @@ def test_program(file_path_str: str, model: Optional[ProgramModel] = None):
     print(f"Total Statements: {stmt_count}, Total DFG Source Refs: {dfg_sources}, Total DFG Target Refs: {dfg_targets}")
     print(f"[PASSED] {file_path_str}")
 
-if __name__ == "__main__":
+def test_pipeline_all_fixtures():
     test_files = [
         "tests/fixtures/TEST-DATA-DICT.cbl",
         "tests/fixtures/TEST-GRAPH-EDGE-CASES.cbl",
@@ -76,5 +76,9 @@ if __name__ == "__main__":
         "tests/fixtures/bank_of_z/cobol/XFRFUN.cbl",
     ]
     for tf in test_files:
-        test_program(tf)
+        _verify_program(tf)
+
+if __name__ == "__main__":
+    test_pipeline_all_fixtures()
     print("\nALL VERIFICATION TESTS PASSED SUCCESSFULLY!")
+

@@ -295,9 +295,16 @@ def get_jinja_env() -> jinja2.Environment:
 class DataDictionaryGenerator:
     """Generates comprehensive multi-format data dictionaries from a ProgramModel."""
 
-    def __init__(self, program: ProgramModel, hide_fillers: bool = False, source_code: Optional[str] = None):
+    def __init__(
+        self,
+        program: ProgramModel,
+        hide_fillers: bool = False,
+        source_code: Optional[str] = None,
+        file_mappings: Optional[List[Any]] = None,
+    ):
         self.program = program
         self.hide_fillers = hide_fillers
+        self.file_mappings = file_mappings or []
         if source_code is not None:
             self.source_code = source_code
         else:
@@ -418,6 +425,7 @@ class DataDictionaryGenerator:
                 "ws_bytes": ws_bytes,
             },
             "file_controls": self.program.data_dictionary.file_controls if hasattr(self.program.data_dictionary, 'file_controls') else [],
+            "file_mappings": self.file_mappings,
             "sections": sections,
             "rows": self.rows,
             "available_sections": available_sections,
@@ -503,6 +511,7 @@ def generate_data_dictionary(
     hide_fillers: bool = False,
     output_path: Optional[str | Path] = None,
     source_code: Optional[str] = None,
+    file_mappings: Optional[List[Any]] = None,
 ) -> str:
     """
     High-level entry point to generate a data dictionary in any format.
@@ -519,7 +528,12 @@ def generate_data_dictionary(
             data = parse(str(path))
             model = ProgramModel.from_dict(data)
 
-    gen = DataDictionaryGenerator(model, hide_fillers=hide_fillers, source_code=source_code)
+    gen = DataDictionaryGenerator(
+        model,
+        hide_fillers=hide_fillers,
+        source_code=source_code,
+        file_mappings=file_mappings,
+    )
     fmt = format.lower().strip()
 
     if fmt in ("md", "markdown"):
