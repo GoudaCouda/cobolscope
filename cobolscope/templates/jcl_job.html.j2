@@ -396,6 +396,9 @@
 
   <!-- Bundled Vendor Library (Cytoscape + Dagre) -->
   <script src="{{ assets_rel_path }}/vendor.bundle.js"></script>
+  <!-- Optional Standalone ELK Layout Bundles (if available) -->
+  <script src="{{ assets_rel_path }}/elk.bundled.js" onerror="/* optional */"></script>
+  <script src="{{ assets_rel_path }}/cytoscape-elk.min.js" onerror="/* optional */"></script>
 </head>
 <body>
 
@@ -432,6 +435,15 @@
         <div id="cy"></div>
 
         <div class="graph-controls">
+          <div style="display:flex; align-items:center; gap:6px; margin-right:4px;">
+            <label for="engine-select" style="font-size:11px; font-weight:700; color:var(--text-secondary);">Layout:</label>
+            <select id="engine-select" class="ctrl-btn" onchange="changeEngine(this.value)" style="padding:3px 6px; font-weight:600; cursor:pointer;">
+              <option value="elk" selected>ELK (Layered)</option>
+              <option value="dagre">Dagre</option>
+              <option value="breadthfirst">Breadthfirst</option>
+              <option value="cose">CoSE (Force)</option>
+            </select>
+          </div>
           <button class="ctrl-btn" onclick="cy.fit(40)">Fit</button>
           <button class="ctrl-btn" onclick="cy.zoom(cy.zoom() * 1.25)">Zoom +</button>
           <button class="ctrl-btn" onclick="cy.zoom(cy.zoom() * 0.8)">Zoom -</button>
@@ -603,6 +615,15 @@
     function initCytoscape() {
       const container = document.getElementById("cy");
       if (!container || typeof cytoscape === "undefined") return;
+
+      if (typeof cytoscapeDagre !== "undefined") {
+        cytoscape.use(cytoscapeDagre);
+      }
+      if (typeof cytoscapeElk !== "undefined") {
+        cytoscape.use(cytoscapeElk);
+      } else if (typeof window !== "undefined" && typeof window.cytoscapeElk !== "undefined") {
+        cytoscape.use(window.cytoscapeElk);
+      }
 
       cy = cytoscape({
         container: container,
@@ -823,23 +844,83 @@
       connectedNodes.addClass("node-highlighted");
     }
 
+    let currentEngine = "elk";
+
+    function changeEngine(engine) {
+      currentEngine = engine;
+      runLayout();
+    }
+
     function runLayout() {
       if (!cy) return;
 
-      // Try dagre layout first, fallback to breadthfirst
-      const hasDagre = typeof cy.layout({ name: "dagre" })?.run === "function";
-      const layoutConfig = hasDagre ? {
-        name: "dagre",
-        rankDir: "TB",
-        nodeSep: 40,
-        rankSep: 60,
-        padding: 30,
-      } : {
-        name: "breadthfirst",
-        directed: true,
-        padding: 40,
-        spacingFactor: 1.4,
-      };
+      const engine = currentEngine || "elk";
+      let layoutConfig = null;
+
+      if (engine === "elk") {
+        const canElk = typeof cy.layout({ name: "elk" })?.run === "function";
+        if (canElk) {
+          layoutConfig = {
+            name: "elk",
+            elk: {
+              "algorithm": "layered",
+              "elk.direction": "DOWN",
+              "elk.spacing.nodeNodeBetweenLayers": 60,
+              "elk.spacing.nodeNode": 45,
+              "elk.layered.crossingMinimization.strategy": "LAYER_SWEEP",
+              "elk.layered.nodePlacement.strategy": "BRANDES_KOEPF",
+              "elk.layered.cycleBreaking.strategy": "GREEDY",
+              "elk.layered.spacing.edgeEdgeBetweenLayers": 16,
+              "elk.edgeRouting": "ORTHOGONAL"
+            },
+            padding: 40,
+            animate: true,
+            animationDuration: 300
+          };
+        }
+      }
+
+      if (!layoutConfig && (engine === "dagre" || engine === "elk")) {
+        const canDagre = typeof cy.layout({ name: "dagre" })?.run === "function";
+        if (canDagre) {
+          layoutConfig = {
+            name: "dagre",
+            rankDir: "TB",
+            nodeSep: 45,
+            rankSep: 65,
+            padding: 40,
+            animate: true,
+            animationDuration: 300
+          };
+        }
+      }
+
+      if (!layoutConfig && engine === "cose") {
+        layoutConfig = {
+          name: "cose",
+          idealEdgeLength: 100,
+          nodeOverlap: 25,
+          refresh: 20,
+          fit: true,
+          padding: 40,
+          randomize: false,
+          componentSpacing: 80,
+          nodeRepulsion: 450000,
+          edgeElasticity: 100,
+          gravity: 80,
+          animate: true
+        };
+      }
+
+      if (!layoutConfig) {
+        layoutConfig = {
+          name: "breadthfirst",
+          directed: true,
+          padding: 40,
+          spacingFactor: 1.3,
+          animate: true
+        };
+      }
 
       cy.layout(layoutConfig).run();
     }
