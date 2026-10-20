@@ -14,117 +14,6 @@ from typing import Any, Dict, List, Optional
 from cobolscope.models.jcl import DatasetIOType, JclJobModel
 
 
-def _format_step_card_labels(
-    step_name: str,
-    step_type: str,
-    target: str,
-    actual_program: Optional[str],
-    cond: Optional[str],
-    steplib: List[str],
-    reads: List[Dict[str, Any]],
-    writes: List[Dict[str, Any]],
-    instream_cards: List[Dict[str, Any]],
-    deletes: List[Dict[str, Any]],
-    comments: List[str],
-    max_items_per_section: int = 3,
-) -> Tuple[str, str]:
-    """
-    Constructs both a detailed multi-section card label and a compact badge label.
-    Automatically caps large sections to prevent visual bloat while allowing
-    nodes to be shrunk/expanded.
-    """
-    # 1. Compact Label (2-3 lines)
-    compact_lines = [step_name]
-    if actual_program:
-        compact_lines.append(f"[{step_type}: {target} \u2192 {actual_program}]")
-    else:
-        compact_lines.append(f"[{step_type}: {target}]")
-
-    badges = []
-    if reads:
-        badges.append(f"\u21e5 {len(reads)} In")
-    if writes:
-        badges.append(f"\u21e8 {len(writes)} Out")
-    if instream_cards:
-        badges.append(f"\ud83d\udcc4 {len(instream_cards)} Sysin")
-    if badges:
-        compact_lines.append(" | ".join(badges))
-    if cond:
-        compact_lines.append(f"COND={cond}")
-
-    compact_label = "\n".join(compact_lines)
-
-    # 2. Detailed Card Label (Structured, capped sections)
-    detailed_lines = [f"\u2500\u2500 {step_name} \u2500\u2500"]
-    if actual_program:
-        detailed_lines.append(f"[ PGM: {target} \u2192 {actual_program} ]")
-    else:
-        detailed_lines.append(f"[ {step_type}: {target} ]")
-
-    if steplib:
-        lib_str = steplib[0]
-        if len(steplib) > 1:
-            lib_str += f" (+{len(steplib)-1})"
-        detailed_lines.append(f"LIB: {lib_str}")
-
-    if cond:
-        detailed_lines.append(f"COND: {cond}")
-
-    has_body = reads or writes or instream_cards or deletes or comments
-    if has_body:
-        detailed_lines.append("\u2500" * 24)
-
-    # In-stream Cards (SYSIN, etc.)
-    if instream_cards:
-        for card in instream_cards[:2]:
-            c_name = card.get("dd_name", "SYSIN")
-            preview = card.get("preview", "").splitlines()
-            first_line = preview[0][:22] if preview else ""
-            detailed_lines.append(f"\ud83d\udcc4 {c_name}: {first_line}")
-        if len(instream_cards) > 2:
-            detailed_lines.append(f"   (+{len(instream_cards)-2} more sysin)")
-
-    # External Inputs (reads)
-    if reads:
-        detailed_lines.append("\u21e5 Inputs:")
-        for r in reads[:max_items_per_section]:
-            dd_name = r["dd_name"]
-            dsn_short = r["dsn"].split(".")[-1] if len(r["dsn"]) > 22 else r["dsn"]
-            disp_part = f"({r['disp'][0]})" if r.get("disp") and r["disp"][0] else ""
-            detailed_lines.append(f"  \u2022 {dd_name}: {dsn_short} {disp_part}".rstrip())
-        if len(reads) > max_items_per_section:
-            detailed_lines.append(f"  \u2022 (+{len(reads) - max_items_per_section} more inputs)")
-
-    # Outputs (writes)
-    if writes:
-        detailed_lines.append("\u21e8 Outputs:")
-        for w in writes[:max_items_per_section]:
-            dd_name = w["dd_name"]
-            dsn_short = w["dsn"].split(".")[-1] if len(w["dsn"]) > 22 else w["dsn"]
-            disp_part = f"({w['disp'][0]})" if w.get("disp") and w["disp"][0] else ""
-            detailed_lines.append(f"  \u2022 {dd_name}: {dsn_short} {disp_part}".rstrip())
-        if len(writes) > max_items_per_section:
-            detailed_lines.append(f"  \u2022 (+{len(writes) - max_items_per_section} more outputs)")
-
-    # Deletes
-    if deletes:
-        for d in deletes[:2]:
-            detailed_lines.append(f"\u2717 Del: {d['dd_name']}")
-        if len(deletes) > 2:
-            detailed_lines.append(f"   (+{len(deletes)-2} more deletes)")
-
-    # Comments
-    if comments:
-        clean_c = comments[0].lstrip("/*=- ").strip()
-        if clean_c:
-            if len(clean_c) > 26:
-                clean_c = clean_c[:24] + ".."
-            detailed_lines.append(f"\u2022 {clean_c}")
-
-    detailed_label = "\n".join(detailed_lines)
-    return detailed_label, compact_label
-
-
 def render_jcl_cytoscape_elements(
     job: JclJobModel,
     only_handoff_datasets: bool = True,
@@ -224,19 +113,16 @@ def render_jcl_cytoscape_elements(
             else:
                 reads.append(dd_info)
 
-        detailed_label, compact_label = _format_step_card_labels(
-            step_name=step.name,
-            step_type=step.step_type,
-            target=step.target,
-            actual_program=step.actual_program,
-            cond=step.cond,
-            steplib=step.steplib,
-            reads=reads,
-            writes=writes,
-            instream_cards=instream_cards,
-            deletes=deletes,
-            comments=step.comments,
-        )
+        # Build clean, high-clarity step card label
+        # Step Name & Program are prioritized as the primary visual anchors
+        label_lines = [step.name]
+        if step.actual_program:
+            label_lines.append(f"{step.step_type}: {step.target} \u2192 {step.actual_program}")
+        else:
+            label_lines.append(f"{step.step_type}: {step.target}")
+
+        if step.cond:
+            label_lines.append(f"COND={step.cond}")
 
         step_classes = ["jcl-step-node"]
         if step.step_type == "PGM":
@@ -247,10 +133,7 @@ def render_jcl_cytoscape_elements(
         elements.append({
             "data": {
                 "id": step_id,
-                "label": detailed_label,
-                "label_detailed": detailed_label,
-                "label_compact": compact_label,
-                "is_compact": False,
+                "label": "\n".join(label_lines),
                 "parent": job_node_id,
                 "step_name": step.name,
                 "step_type": step.step_type,
@@ -310,17 +193,11 @@ def render_jcl_cytoscape_elements(
                 elif dd.io_type == DatasetIOType.INPUT:
                     dsn_classes.append("jcl-dsn-input")
 
-                disp_str = f"({', '.join(dd.disp)})" if dd.disp else ""
-                dsn_display_label = f"[{dd.dd_name}]\n{clean_dsn}" if dd.dd_name else clean_dsn
-                if disp_str:
-                    dsn_display_label += f"\n{disp_str}"
-
                 elements.append({
                     "data": {
                         "id": dsn_node_id,
-                        "label": dsn_display_label,
+                        "label": clean_dsn,
                         "dsn": clean_dsn,
-                        "dd_name": dd.dd_name,
                         "disp": ", ".join(dd.disp) if dd.disp else "",
                         "type": "dataset",
                     },
@@ -328,7 +205,6 @@ def render_jcl_cytoscape_elements(
                 })
 
             # Connect data flow edges
-            edge_badge = f"DD: {dd.dd_name}"
             if dd.io_type in (DatasetIOType.OUTPUT, DatasetIOType.INOUT):
                 edge_id = f"write_{step_id}_{dsn_node_id}_{dd.dd_name}"
                 elements.append({
@@ -336,8 +212,7 @@ def render_jcl_cytoscape_elements(
                         "id": edge_id,
                         "source": step_id,
                         "target": dsn_node_id,
-                        "label": "",  # Blank by default to keep canvas uncluttered
-                        "edge_label": edge_badge,
+                        "label": dd.dd_name,
                         "type": "data_write",
                     },
                     "classes": "jcl-data-edge-write",
@@ -349,8 +224,7 @@ def render_jcl_cytoscape_elements(
                         "id": edge_id,
                         "source": dsn_node_id,
                         "target": step_id,
-                        "label": "",  # Blank by default to keep canvas uncluttered
-                        "edge_label": edge_badge,
+                        "label": dd.dd_name,
                         "type": "data_read",
                     },
                     "classes": "jcl-data-edge-read",
