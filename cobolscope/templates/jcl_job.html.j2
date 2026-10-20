@@ -435,6 +435,8 @@
           <button class="ctrl-btn" onclick="cy.fit(40)">Fit</button>
           <button class="ctrl-btn" onclick="cy.zoom(cy.zoom() * 1.25)">Zoom +</button>
           <button class="ctrl-btn" onclick="cy.zoom(cy.zoom() * 0.8)">Zoom -</button>
+          <button class="ctrl-btn" id="btn-toggle-density" onclick="toggleCardDensity()">Cards: Detailed</button>
+          <button class="ctrl-btn" id="btn-toggle-edges" onclick="toggleEdgeLabels()">Edge Labels: Off</button>
           <button class="ctrl-btn" id="btn-toggle-filter" onclick="toggleDatasetFilter()">Filter: Handoffs Only</button>
           <button class="ctrl-btn" onclick="runLayout()">Relayout</button>
         </div>
@@ -568,6 +570,8 @@
     let cy = null;
     let jobData = {};
     let elementsData = [];
+    let isDetailedMode = true;
+    let showEdgeLabels = false;
     let showOnlyHandoffs = true;
     const knownPrograms = {{ manifest_program_ids | tojson }};
 
@@ -635,22 +639,24 @@
               "border-color": "#64748B",
               "label": "data(label)",
               "text-wrap": "wrap",
+              "text-max-width": "260px",
               "text-valign": "center",
               "text-halign": "center",
-              "font-size": "11px",
-              "font-weight": "600",
-              "font-family": "monospace",
+              "font-size": "10px",
+              "font-weight": "500",
+              "font-family": "Consolas, Menlo, Monaco, monospace",
               "color": "#0F172A",
+              "line-height": 1.35,
               "width": "label",
               "height": "label",
-              "padding": 12,
+              "padding": 14,
             }
           },
           {
             selector: "node.jcl-step-pgm",
             style: {
               "border-color": "#0284C7",
-              "background-color": "#F8FAFC",
+              "background-color": "#FFFFFF",
             }
           },
           {
@@ -668,15 +674,16 @@
               "border-width": 1.5,
               "border-color": "#059669",
               "label": "data(label)",
+              "text-wrap": "wrap",
               "font-size": "10px",
-              "font-family": "monospace",
+              "font-family": "Consolas, Menlo, Monaco, monospace",
               "font-weight": "600",
               "color": "#064E3B",
               "text-valign": "center",
               "text-halign": "center",
               "width": "label",
               "height": "label",
-              "padding": 8,
+              "padding": 10,
             }
           },
           {
@@ -707,44 +714,77 @@
             selector: "edge.jcl-step-flow",
             style: {
               "width": 2.5,
-              "line-color": "#64748B",
+              "line-color": "#475569",
               "line-style": "dashed",
-              "target-arrow-color": "#64748B",
+              "target-arrow-color": "#475569",
               "target-arrow-shape": "triangle",
+              "arrow-scale": 1.1,
               "curve-style": "bezier",
               "label": "data(label)",
               "font-size": "9px",
-              "color": "#475569",
+              "color": "#334155",
               "font-weight": "600",
-              "text-background-opacity": 0.9,
+              "text-background-opacity": 0.95,
               "text-background-color": "#FFFFFF",
-              "text-background-padding": 2,
+              "text-background-padding": 3,
+              "text-background-shape": "roundrectangle",
+              "text-border-width": 1,
+              "text-border-color": "#CBD5E1",
+              "text-rotation": "autorotate",
             }
           },
           {
             selector: "edge.jcl-data-edge-read",
             style: {
-              "width": 1.5,
+              "width": 1.8,
               "line-color": "#059669",
               "target-arrow-color": "#059669",
-              "target-arrow-shape": "vee",
+              "target-arrow-shape": "triangle",
+              "arrow-scale": 0.9,
               "curve-style": "bezier",
-              "label": "data(label)",
+              "control-point-step-size": 40,
+              "label": "",
               "font-size": "9px",
-              "color": "#059669",
+              "color": "#047857",
+              "font-weight": "bold",
+              "font-family": "monospace",
+              "text-background-opacity": 0.96,
+              "text-background-color": "#FFFFFF",
+              "text-background-padding": 3,
+              "text-background-shape": "roundrectangle",
+              "text-border-width": 1,
+              "text-border-color": "#059669",
+              "text-rotation": "autorotate",
             }
           },
           {
             selector: "edge.jcl-data-edge-write",
             style: {
-              "width": 1.5,
+              "width": 1.8,
               "line-color": "#0284C7",
               "target-arrow-color": "#0284C7",
-              "target-arrow-shape": "vee",
+              "target-arrow-shape": "triangle",
+              "arrow-scale": 0.9,
               "curve-style": "bezier",
-              "label": "data(label)",
+              "control-point-step-size": 40,
+              "label": "",
               "font-size": "9px",
-              "color": "#0284C7",
+              "color": "#0369A1",
+              "font-weight": "bold",
+              "font-family": "monospace",
+              "text-background-opacity": 0.96,
+              "text-background-color": "#FFFFFF",
+              "text-background-padding": 3,
+              "text-background-shape": "roundrectangle",
+              "text-border-width": 1,
+              "text-border-color": "#0284C7",
+              "text-rotation": "autorotate",
+            }
+          },
+          {
+            selector: "edge.show-labels",
+            style: {
+              "label": "data(edge_label)",
             }
           },
           {
@@ -818,6 +858,40 @@
       };
 
       cy.layout(layoutConfig).run();
+    }
+
+    function toggleCardDensity() {
+      isDetailedMode = !isDetailedMode;
+      const btn = document.getElementById("btn-toggle-density");
+      if (btn) {
+        btn.textContent = isDetailedMode ? "Cards: Detailed" : "Cards: Compact";
+        btn.classList.toggle("badge-primary", !isDetailedMode);
+      }
+
+      cy.nodes("[type = 'step']").forEach(node => {
+        const d = node.data();
+        const targetLabel = isDetailedMode ? d.label_detailed : d.label_compact;
+        node.data("label", targetLabel);
+        node.data("is_compact", !isDetailedMode);
+      });
+
+      runLayout();
+    }
+
+    function toggleEdgeLabels() {
+      showEdgeLabels = !showEdgeLabels;
+      const btn = document.getElementById("btn-toggle-edges");
+      if (btn) {
+        btn.textContent = showEdgeLabels ? "Edge Labels: On" : "Edge Labels: Off";
+        btn.classList.toggle("badge-primary", showEdgeLabels);
+      }
+
+      const edges = cy.edges(".jcl-data-edge-read, .jcl-data-edge-write");
+      if (showEdgeLabels) {
+        edges.addClass("show-labels");
+      } else {
+        edges.removeClass("show-labels");
+      }
     }
 
     function toggleDatasetFilter() {
