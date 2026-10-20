@@ -134,10 +134,17 @@ def test_jcl_graph_elements():
     assert flow_edge["data"]["source"] == "step_TESTJOB_STEP1"
     assert flow_edge["data"]["target"] == "step_TESTJOB_STEP2"
 
-    # Dataset nodes
+    # Dataset nodes: By default (only_handoff_datasets=True), DATA.OUT is a pipeline handoff
+    # while DATA.IN is an external read embedded directly in STEP1's card metadata
     dataset_nodes = [el for el in elements if el["data"].get("type") == "dataset"]
-    assert len(dataset_nodes) == 2  # DATA.IN and DATA.OUT
-    dsn_ids = {d["data"]["dsn"] for d in dataset_nodes}
+    assert len(dataset_nodes) == 1
+    assert dataset_nodes[0]["data"]["dsn"] == "DATA.OUT"
+
+    # When all datasets requested, both DATA.IN and DATA.OUT are rendered
+    all_elements = render_jcl_cytoscape_elements(job, only_handoff_datasets=False)
+    all_dataset_nodes = [el for el in all_elements if el["data"].get("type") == "dataset"]
+    assert len(all_dataset_nodes) == 2
+    dsn_ids = {d["data"]["dsn"] for d in all_dataset_nodes}
     assert "DATA.IN" in dsn_ids
     assert "DATA.OUT" in dsn_ids
 
@@ -145,7 +152,7 @@ def test_jcl_graph_elements():
     write_edges = [el for el in elements if el["data"].get("type") == "data_write"]
     read_edges = [el for el in elements if el["data"].get("type") == "data_read"]
     assert len(write_edges) == 1
-    assert len(read_edges) == 2
+    assert len(read_edges) == 1
 
     # JSON export
     json_str = render_jcl_graph_json(job)

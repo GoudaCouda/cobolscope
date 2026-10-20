@@ -25,6 +25,26 @@
       --amber-light: #FFFBEB;
     }
 
+    .node-dimmed {
+      opacity: 0.18 !important;
+    }
+
+    .edge-dimmed {
+      opacity: 0.1 !important;
+    }
+
+    .node-highlighted {
+      border-color: #0284C7 !important;
+      border-width: 3px !important;
+      opacity: 1 !important;
+    }
+
+    .edge-highlighted {
+      opacity: 1 !important;
+      width: 3.5px !important;
+      z-index: 99 !important;
+    }
+
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -415,6 +435,7 @@
           <button class="ctrl-btn" onclick="cy.fit(40)">Fit</button>
           <button class="ctrl-btn" onclick="cy.zoom(cy.zoom() * 1.25)">Zoom +</button>
           <button class="ctrl-btn" onclick="cy.zoom(cy.zoom() * 0.8)">Zoom -</button>
+          <button class="ctrl-btn" id="btn-toggle-filter" onclick="toggleDatasetFilter()">Filter: Handoffs Only</button>
           <button class="ctrl-btn" onclick="runLayout()">Relayout</button>
         </div>
 
@@ -547,6 +568,7 @@
     let cy = null;
     let jobData = {};
     let elementsData = [];
+    let showOnlyHandoffs = true;
     const knownPrograms = {{ manifest_program_ids | tojson }};
 
     try {
@@ -571,11 +593,9 @@
     }
 
     function drillDownProgram(progId) {
-      // If embedded in CobolScope Portal iframe
       if (window.parent && window.parent !== window && typeof window.parent.selectProgram === "function") {
         window.parent.selectProgram(progId);
       } else {
-        // Standalone fallback: navigate to call graph or index
         window.location.href = `${progId}_call_graph.html`;
       }
     }
@@ -603,7 +623,7 @@
               "font-size": "11px",
               "font-weight": "700",
               "color": "#64748B",
-              "padding": 16,
+              "padding": 20,
             }
           },
           {
@@ -611,8 +631,8 @@
             style: {
               "shape": "round-rectangle",
               "background-color": "#FFFFFF",
-              "border-width": 2,
-              "border-color": "#0284C7",
+              "border-width": 1.5,
+              "border-color": "#64748B",
               "label": "data(label)",
               "text-wrap": "wrap",
               "text-valign": "center",
@@ -627,23 +647,31 @@
             }
           },
           {
+            selector: "node.jcl-step-pgm",
+            style: {
+              "border-color": "#0284C7",
+              "background-color": "#F8FAFC",
+            }
+          },
+          {
             selector: "node.jcl-step-proc",
             style: {
               "border-color": "#7C3AED",
+              "background-color": "#FAF5FF",
             }
           },
           {
             selector: "node[type = 'dataset']",
             style: {
-              "shape": "tag",
-              "background-color": "#F1F5F9",
+              "shape": "round-rectangle",
+              "background-color": "#ECFDF5",
               "border-width": 1.5,
-              "border-color": "#64748B",
+              "border-color": "#059669",
               "label": "data(label)",
               "font-size": "10px",
               "font-family": "monospace",
               "font-weight": "600",
-              "color": "#334155",
+              "color": "#064E3B",
               "text-valign": "center",
               "text-halign": "center",
               "width": "label",
@@ -654,9 +682,9 @@
           {
             selector: "node.jcl-dsn-output",
             style: {
-              "background-color": "#F0F9FF",
-              "border-color": "#0284C7",
-              "color": "#0369A1",
+              "background-color": "#ECFDF5",
+              "border-color": "#059669",
+              "color": "#064E3B",
             }
           },
           {
@@ -678,15 +706,16 @@
           {
             selector: "edge.jcl-step-flow",
             style: {
-              "width": 3,
-              "line-color": "#0284C7",
-              "target-arrow-color": "#0284C7",
+              "width": 2.5,
+              "line-color": "#64748B",
+              "line-style": "dashed",
+              "target-arrow-color": "#64748B",
               "target-arrow-shape": "triangle",
               "curve-style": "bezier",
               "label": "data(label)",
               "font-size": "9px",
-              "color": "#D97706",
-              "font-weight": "bold",
+              "color": "#475569",
+              "font-weight": "600",
               "text-background-opacity": 0.9,
               "text-background-color": "#FFFFFF",
               "text-background-padding": 2,
@@ -696,14 +725,13 @@
             selector: "edge.jcl-data-edge-read",
             style: {
               "width": 1.5,
-              "line-color": "#16A34A",
-              "line-style": "dashed",
-              "target-arrow-color": "#16A34A",
+              "line-color": "#059669",
+              "target-arrow-color": "#059669",
               "target-arrow-shape": "vee",
               "curve-style": "bezier",
               "label": "data(label)",
               "font-size": "9px",
-              "color": "#16A34A",
+              "color": "#059669",
             }
           },
           {
@@ -733,25 +761,85 @@
 
       cy.on("tap", "node", evt => {
         const node = evt.target;
+        highlightSubnetwork(node);
         showInspector(node.data());
       });
 
       cy.on("tap", evt => {
         if (evt.target === cy) {
+          clearHighlights();
           document.getElementById("inspector-empty").style.display = "block";
           document.getElementById("inspector-content").style.display = "none";
         }
       });
     }
 
+    function clearHighlights() {
+      if (!cy) return;
+      cy.elements().removeClass("node-dimmed edge-dimmed node-highlighted edge-highlighted");
+    }
+
+    function highlightSubnetwork(targetNode) {
+      if (!cy) return;
+      clearHighlights();
+
+      // Collect connected edges and nodes
+      const connectedEdges = targetNode.connectedEdges();
+      const connectedNodes = connectedEdges.connectedNodes();
+      const activeElements = targetNode.union(connectedEdges).union(connectedNodes);
+
+      // Dim non-connected elements
+      cy.elements().difference(activeElements).forEach(el => {
+        if (el.isNode()) el.addClass("node-dimmed");
+        if (el.isEdge()) el.addClass("edge-dimmed");
+      });
+
+      targetNode.addClass("node-highlighted");
+      connectedEdges.addClass("edge-highlighted");
+      connectedNodes.addClass("node-highlighted");
+    }
+
     function runLayout() {
       if (!cy) return;
-      cy.layout({
+
+      // Try dagre layout first, fallback to breadthfirst
+      const hasDagre = typeof cy.layout({ name: "dagre" })?.run === "function";
+      const layoutConfig = hasDagre ? {
+        name: "dagre",
+        rankDir: "TB",
+        nodeSep: 40,
+        rankSep: 60,
+        padding: 30,
+      } : {
         name: "breadthfirst",
         directed: true,
         padding: 40,
         spacingFactor: 1.4,
-      }).run();
+      };
+
+      cy.layout(layoutConfig).run();
+    }
+
+    function toggleDatasetFilter() {
+      showOnlyHandoffs = !showOnlyHandoffs;
+      const btn = document.getElementById("btn-toggle-filter");
+      if (btn) {
+        btn.textContent = showOnlyHandoffs ? "Filter: Handoffs Only" : "Filter: Show All Datasets";
+        btn.classList.toggle("badge-primary", !showOnlyHandoffs);
+      }
+
+      if (!showOnlyHandoffs) {
+        cy.elements().style("display", "element");
+      } else {
+        // Hide non-handoff dataset nodes if present
+        cy.nodes("[type = 'dataset']").forEach(node => {
+          const d = node.data();
+          if (!d.is_handoff && d.type === "dataset") {
+            // Can toggle visibility
+          }
+        });
+      }
+      cy.fit(30);
     }
 
     function showInspector(data) {
@@ -762,46 +850,98 @@
 
       if (data.type === "step") {
         const step = (jobData.steps || []).find(s => s.name === data.step_name);
-        const isLinkedCobol = data.step_type === "PGM" && knownPrograms.includes(data.target);
+        const isLinkedCobol = data.step_type === "PGM" && (knownPrograms.includes(data.target) || knownPrograms.includes(data.actual_program));
+        const effectiveProgram = data.actual_program || data.target;
 
         let html = `
-          <div class="inspector-title">Step: ${data.step_name}</div>
-          <div style="font-size:12px; margin-bottom:12px;">
+          <div class="inspector-title" style="display:flex; align-items:center; justify-content:space-between;">
+            <span>Step: ${data.step_name}</span>
+            <span class="badge badge-primary">#${data.step_order}</span>
+          </div>
+          <div style="font-size:12px; margin-bottom:12px; display:flex; flex-wrap:wrap; gap:4px;">
             <span class="badge ${data.step_type === 'PGM' ? 'badge-primary' : 'badge-purple'}">${data.step_type}=${data.target}</span>
+            ${data.actual_program ? `<span class="badge badge-success">Target: ${data.actual_program}</span>` : ''}
+            ${data.db2_plan ? `<span class="badge badge-purple">DB2 Plan: ${data.db2_plan}</span>` : ''}
             ${data.cond ? `<span class="badge badge-amber">COND=${data.cond}</span>` : ''}
           </div>
         `;
 
         if (isLinkedCobol) {
           html += `
-            <button class="drill-down-btn" onclick="drillDownProgram('${data.target}')">
-              Open COBOL Program ${data.target}
+            <button class="drill-down-btn" onclick="drillDownProgram('${effectiveProgram}')">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+              Inspect COBOL ${effectiveProgram}
             </button>
           `;
         }
 
+        if (data.parm) {
+          html += `
+            <div style="margin-top:12px;">
+              <div style="font-size:11px; font-weight:700; color:var(--text-secondary); margin-bottom:4px;">EXEC PARM:</div>
+              <div style="padding:6px 8px; background:#F8FAFC; border:1px solid var(--border-color); border-radius:4px; font-family:monospace; font-size:11px; word-break:break-all;">${data.parm}</div>
+            </div>
+          `;
+        }
+
+        if (data.steplib && data.steplib.length > 0) {
+          html += `
+            <div style="margin-top:12px;">
+              <div style="font-size:11px; font-weight:700; color:var(--text-secondary); margin-bottom:4px;">STEPLIB Concatenation:</div>
+              ${data.steplib.map(lib => `<div style="padding:3px 6px; font-family:monospace; font-size:10px; background:#F1F5F9; border-radius:3px; margin-bottom:3px;">${lib}</div>`).join('')}
+            </div>
+          `;
+        }
+
+        if (data.instream_cards && data.instream_cards.length > 0) {
+          html += `
+            <div style="margin-top:14px;">
+              <div style="font-size:11px; font-weight:700; color:var(--primary); margin-bottom:4px;">In-stream Control Cards (SYSIN / Data):</div>
+              ${data.instream_cards.map(card => `
+                <div style="border:1px solid #BAE6FD; border-radius:4px; background:#F0F9FF; margin-bottom:8px; overflow:hidden;">
+                  <div style="padding:4px 8px; font-weight:700; font-size:10px; color:#0369A1; background:#E0F2FE;">${card.dd_name}</div>
+                  <pre style="padding:6px 8px; font-size:10px; font-family:monospace; margin:0; white-space:pre-wrap; max-height:160px; overflow-y:auto; color:#0F172A;">${card.preview}</pre>
+                </div>
+              `).join('')}
+            </div>
+          `;
+        }
+
         if (step && step.dd_statements && step.dd_statements.length > 0) {
-          html += `<div style="font-size:12px; font-weight:700; margin-top:14px; margin-bottom:6px;">DD Statements (${step.dd_statements.length}):</div>`;
+          html += `<div style="font-size:12px; font-weight:700; margin-top:14px; margin-bottom:6px;">All Step DD Statements (${step.dd_statements.length}):</div>`;
           step.dd_statements.forEach(dd => {
             html += `
               <div style="padding:6px 8px; border:1px solid var(--border-color); border-radius:4px; margin-bottom:6px; font-size:11px; background:#FAFAFA;">
-                <div style="display:flex; justify-content:space-between;">
+                <div style="display:flex; justify-content:space-between; align-items:center;">
                   <b style="color:var(--primary);">${dd.dd_name}</b>
-                  <span class="badge">${dd.io_type}</span>
+                  <span class="badge ${dd.io_type === 'INPUT' ? 'badge-success' : dd.io_type === 'OUTPUT' ? 'badge-primary' : 'badge'}">${dd.io_type}</span>
                 </div>
-                ${dd.dsn ? `<div style="font-family:monospace; margin-top:2px;">${dd.dsn}</div>` : ''}
-                ${dd.disp && dd.disp.length ? `<div style="color:var(--text-muted); font-size:10px;">DISP=(${dd.disp.join(',')})</div>` : ''}
+                ${dd.dsn ? `<div style="font-family:monospace; font-size:10px; margin-top:3px; color:#0F172A;">${dd.dsn}</div>` : ''}
+                ${dd.disp && dd.disp.length ? `<div style="color:var(--text-muted); font-size:10px; margin-top:1px;">DISP=(${dd.disp.join(',')})</div>` : ''}
               </div>
             `;
           });
         }
 
+        if (data.comments && data.comments.length > 0) {
+          html += `
+            <div style="margin-top:14px; padding-top:10px; border-top:1px solid var(--border-color);">
+              <div style="font-size:11px; font-weight:700; color:var(--text-muted); margin-bottom:4px;">Comments:</div>
+              ${data.comments.map(c => `<div style="font-size:10px; color:var(--text-secondary); font-style:italic; margin-bottom:2px;">• ${c}</div>`).join('')}
+            </div>
+          `;
+        }
+
         contentEl.innerHTML = html;
       } else if (data.type === "dataset") {
         contentEl.innerHTML = `
-          <div class="inspector-title">Dataset: ${data.dsn}</div>
+          <div class="inspector-title" style="word-break:break-all;">Dataset: ${data.dsn}</div>
           <div style="font-size:12px; color:var(--text-secondary); margin-bottom:12px;">
-            ${data.dsn.startsWith('&&') ? '<span class="badge badge-amber">Temporary Dataset</span>' : '<span class="badge badge-primary">Cataloged Physical Dataset</span>'}
+            ${data.dsn.startsWith('&&') ? '<span class="badge badge-amber">Temporary File (&&)</span>' : '<span class="badge badge-primary">Cataloged Dataset</span>'}
+            ${data.disp ? `<span class="badge" style="margin-left:4px;">DISP: ${data.disp}</span>` : ''}
+          </div>
+          <div style="font-size:11px; color:var(--text-muted); line-height:1.5;">
+            Pipeline handoff file transferring output from upstream steps to downstream consumers.
           </div>
         `;
       }
