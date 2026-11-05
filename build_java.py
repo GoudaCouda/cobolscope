@@ -13,6 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 JAVA_SOURCES = sorted((ROOT / "java").rglob("*.java"))
 JAR_PATH = ROOT / "cobolscope" / "lib" / "proleap-cobol-parser.jar"
+MAVEN_PROLEAP_JAR = ROOT / "proleap-cobol-parser" / "target" / "proleap-cobol-parser-4.0.0.jar"
 
 
 def require_javac() -> str:
@@ -20,6 +21,32 @@ def require_javac() -> str:
     if executable is None:
         raise SystemExit("Required JDK tool 'javac' was not found on PATH.")
     return executable
+
+
+def sync_grammar_classes() -> None:
+    if not MAVEN_PROLEAP_JAR.exists():
+        print(f"Maven ProLeap JAR not found at {MAVEN_PROLEAP_JAR}; skipping grammar sync.")
+        return
+
+    print(f"Syncing ANTLR grammar and ASG classes from {MAVEN_PROLEAP_JAR}...")
+    maven_entries: dict[str, bytes] = {}
+    with zipfile.ZipFile(MAVEN_PROLEAP_JAR, "r") as mz:
+        for name in mz.namelist():
+            if name.startswith("io/proleap/") or name.endswith(".tokens"):
+                maven_entries[name] = mz.read(name)
+
+    temp_jar = JAR_PATH.with_suffix(".jar.sync.tmp")
+    seen: set[str] = set()
+    with zipfile.ZipFile(JAR_PATH, "r") as source, zipfile.ZipFile(temp_jar, "w") as destination:
+        for info in source.infolist():
+            if info.filename in maven_entries or info.filename in seen:
+                continue
+            seen.add(info.filename)
+            destination.writestr(info, source.read(info.filename))
+        for name, data in maven_entries.items():
+            destination.writestr(name, data, compress_type=zipfile.ZIP_DEFLATED)
+    os.replace(temp_jar, JAR_PATH)
+    print(f"Successfully synced {len(maven_entries)} grammar/ASG entries into {JAR_PATH}")
 
 
 def update_jar(classes_dir: Path) -> None:
@@ -48,10 +75,15 @@ def update_jar(classes_dir: Path) -> None:
 
 
 def main() -> int:
+    import sys
     if not JAR_PATH.exists():
         raise SystemExit(f"Bundled ProLeap JAR not found: {JAR_PATH}")
     if not JAVA_SOURCES:
         raise SystemExit(f"No Java sources found under {ROOT / 'java'}")
+
+    sync_requested = "--sync-grammar" in sys.argv or os.environ.get("COBOLSCOPE_SYNC_GRAMMAR") == "1"
+    if sync_requested:
+        sync_grammar_classes()
 
     javac = require_javac()
     with tempfile.TemporaryDirectory(prefix="cobolscope-java-") as temp_dir:

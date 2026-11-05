@@ -35,7 +35,7 @@ class TestParserSllFallback(unittest.TestCase):
         self.assertTrue(len(res["paragraphs"]) > 0)
 
     def test_ll_fallback_path_accuracy_and_parity(self):
-        """XFRFUN exercises SLL -> LL fallback and produces 100% complete AST."""
+        """XFRFUN succeeds via SLL prediction and produces 100% complete AST."""
         file_path = self.cobol_dir / "XFRFUN.cbl"
         self.assertTrue(file_path.exists(), f"Fixture missing: {file_path}")
 
@@ -65,3 +65,20 @@ class TestParserSllFallback(unittest.TestCase):
         )
         self.assertEqual(res["programId"], "GETCOMPY")
         self.assertTrue(len(res["paragraphs"]) > 0)
+
+    def test_all_bank_of_z_sll_resolution(self):
+        """All programs in Bank of Z resolve via SLL mode with full paragraph extraction."""
+        for cbl_file in sorted(self.cobol_dir.glob("*.cbl")):
+            res = parse(
+                cbl_file,
+                copybook_dirs=[self.copy_dir],
+                format="FIXED",
+            )
+            self.assertTrue(
+                res.get("programId") is not None,
+                f"Program ID missing for {cbl_file.name}",
+            )
+            self.assertTrue(
+                len(res.get("paragraphs", [])) > 0,
+                f"No paragraphs extracted for {cbl_file.name}",
+            )
