@@ -13,6 +13,12 @@ import org.antlr.v4.runtime.CharStreams;
 import org.antlr.v4.runtime.CommonTokenStream;
 import org.antlr.v4.runtime.tree.ParseTreeWalker;
 
+import org.antlr.v4.runtime.BailErrorStrategy;
+import org.antlr.v4.runtime.DefaultErrorStrategy;
+import org.antlr.v4.runtime.RecognitionException;
+import org.antlr.v4.runtime.atn.PredictionMode;
+import org.antlr.v4.runtime.misc.ParseCancellationException;
+
 import io.proleap.cobol.CobolPreprocessorLexer;
 import io.proleap.cobol.CobolPreprocessorParser;
 import io.proleap.cobol.CobolPreprocessorParser.StartRuleContext;
@@ -118,14 +124,42 @@ public class CobolDocumentParserImpl implements CobolDocumentParser {
 		// pass the tokens to the parser
 		final CobolPreprocessorParser parser = new CobolPreprocessorParser(tokens);
 
-		if (!params.getIgnoreSyntaxErrors()) {
-			// register an error listener, so that preprocessing stops on errors
+		// Two-Stage SLL -> LL prediction fast-path
+		StartRuleContext startRule = null;
+		try {
+			parser.getInterpreter().setPredictionMode(PredictionMode.SLL);
 			parser.removeErrorListeners();
-			parser.addErrorListener(new ThrowingErrorListener());
-		}
+			parser.setErrorHandler(new BailErrorStrategy());
 
-		// specify our entry point
-		final StartRuleContext startRule = parser.startRule();
+			startRule = parser.startRule();
+		} catch (final ParseCancellationException | RecognitionException ex) {
+			// Fast path failed on ambiguous or invalid rule: rewind and fall back to full LL
+			tokens.seek(0);
+			parser.reset();
+			parser.getInterpreter().setPredictionMode(PredictionMode.LL);
+
+			if (!params.getIgnoreSyntaxErrors()) {
+				parser.removeErrorListeners();
+				parser.addErrorListener(new ThrowingErrorListener());
+			} else {
+				parser.setErrorHandler(new DefaultErrorStrategy());
+			}
+
+			startRule = parser.startRule();
+		} catch (final Exception ex) {
+			tokens.seek(0);
+			parser.reset();
+			parser.getInterpreter().setPredictionMode(PredictionMode.LL);
+
+			if (!params.getIgnoreSyntaxErrors()) {
+				parser.removeErrorListeners();
+				parser.addErrorListener(new ThrowingErrorListener());
+			} else {
+				parser.setErrorHandler(new DefaultErrorStrategy());
+			}
+
+			startRule = parser.startRule();
+		}
 
 		// analyze contained copy books
 		final CobolDocumentParserListener listener = createDocumentParserListener(params, tokens, sourceFileName, sourceMap, lineMap);

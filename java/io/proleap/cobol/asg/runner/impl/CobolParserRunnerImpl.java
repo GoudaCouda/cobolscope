@@ -278,6 +278,10 @@ public class CobolParserRunnerImpl implements CobolParserRunner {
 
 		final long tParse0 = System.nanoTime();
 		StartRuleContext ctx = null;
+		boolean sllSucceeded = false;
+		long tSll = 0;
+		long tLl = 0;
+		String fallbackReason = null;
 
 		// Stage 1: Fast SLL prediction mode with BailErrorStrategy
 		try {
@@ -285,8 +289,17 @@ public class CobolParserRunnerImpl implements CobolParserRunner {
 			parser.removeErrorListeners();
 			parser.setErrorHandler(new BailErrorStrategy());
 
+			final long sllStart = System.nanoTime();
 			ctx = parser.startRule();
+			tSll = System.nanoTime() - sllStart;
+			sllSucceeded = true;
 		} catch (final ParseCancellationException | RecognitionException ex) {
+			tSll = System.nanoTime() - tParse0;
+			if (profile) {
+				Throwable cause = (ex.getCause() != null) ? ex.getCause() : ex;
+				fallbackReason = cause.getClass().getSimpleName() + ": " + cause.getMessage();
+			}
+			final long llStart = System.nanoTime();
 			// Fast path failed on ambiguous or invalid rule: rewind and fall back to full LL
 			tokens.seek(0);
 			parser.reset();
@@ -300,7 +313,13 @@ public class CobolParserRunnerImpl implements CobolParserRunner {
 			}
 
 			ctx = parser.startRule();
+			tLl = System.nanoTime() - llStart;
 		} catch (final Exception ex) {
+			tSll = System.nanoTime() - tParse0;
+			if (profile) {
+				fallbackReason = ex.getClass().getSimpleName() + ": " + ex.getMessage();
+			}
+			final long llStart = System.nanoTime();
 			// Any unexpected parser exception during SLL: rewind and fall back to LL
 			tokens.seek(0);
 			parser.reset();
@@ -314,9 +333,18 @@ public class CobolParserRunnerImpl implements CobolParserRunner {
 			}
 
 			ctx = parser.startRule();
+			tLl = System.nanoTime() - llStart;
 		}
 
 		final long tParse = System.nanoTime() - tParse0;
+		if (profile) {
+			if (sllSucceeded) {
+				System.err.printf("[PREDICTION-MODE] CU: %s -> SLL SUCCESS (%.2f ms)%n", compilationUnitName, tSll / 1e6);
+			} else {
+				System.err.printf("[PREDICTION-MODE] CU: %s -> SLL FAILED (%.2f ms, %s) -> LL FALLBACK (%.2f ms)%n",
+						compilationUnitName, tSll / 1e6, fallbackReason, tLl / 1e6);
+			}
+		}
 
 		final long tSplit0 = System.nanoTime();
 		final List<String> lines = splitLines(preProcessedInput);
