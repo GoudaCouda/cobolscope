@@ -200,7 +200,7 @@ You can also use CobolScope programmatically as a Python library:
 ```python
 from cobolscope.parser import parse
 from cobolscope.models import ProgramModel
-from cobolscope.data_dictionary import generate_data_dictionary
+from cobolscope.dictionary import generate_data_dictionary
 from cobolscope.graph import generate_call_graph
 from cobolscope.reachability import PushdownReachabilityAnalyzer
 

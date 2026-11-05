@@ -371,27 +371,6 @@ def _write_output(content: str, output_path: Optional[str]) -> None:
             pass
 
 
-def _run_batch_directory(
-    input_path: Path,
-    args: argparse.Namespace,
-    rules: Any,
-    log_info: Any,
-    log_verbose: Any,
-    overall_start: float,
-) -> int:
-    """Execute CobolScope in batch mode on a directory of COBOL programs using a single JVM run."""
-    from cobolscope.batch.runner import run_batch_directory
-
-    return run_batch_directory(
-        input_path=input_path,
-        args=args,
-        rules=rules,
-        log_info=log_info,
-        log_verbose=log_verbose,
-        overall_start=overall_start,
-    )
-
-
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """Main CLI entry point."""
     args = parse_args(argv)
@@ -511,48 +490,80 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if not getattr(args, "graph_format", None):
             args.graph_format = "html"
 
+    from cobolscope.pipeline import AnalysisPipeline, PipelineConfig, ProgressEvent
+
+    config = PipelineConfig.from_args(args, rules=rules)
+    has_explicit_mode = (
+        config.generate_graph
+        or config.generate_dictionary
+        or config.generate_reachability
+        or bool(config.save_transitions)
+        or bool(config.cfg_target)
+    )
+
     if input_path.is_dir():
-        has_explicit_mode = (
-            args.generate_graph
-            or args.generate_dictionary
-            or args.generate_reachability
-            or bool(getattr(args, "save_transitions", None))
-            or bool(args.cfg_target)
-        )
         if not has_explicit_mode:
-            args.generate_graph = True
-            args.generate_dictionary = True
-        return _run_batch_directory(input_path, args, rules, log_info, log_verbose, overall_start)
+            config.generate_graph = True
+            config.generate_dictionary = True
 
-    log_info(f"Target: {input_path.name} (format: {args.format})")
+    def on_progress(evt: ProgressEvent) -> None:
+        if evt.level == "VERBOSE":
+            log_verbose(evt.message)
+        else:
+            log_info(evt.message)
 
-    from cobolscope.cache import CacheManager
-    cache_dir = getattr(args, "cache_dir", None)
-    if not cache_dir:
-        out_p = Path(args.output).resolve() if args.output else Path(".cache")
-        cache_dir = (out_p.parent / ".cache") if out_p.is_file() else (out_p / ".cache")
-    cache_manager = CacheManager(cache_dir=cache_dir, enabled=not getattr(args, "no_cache", False))
-    if getattr(args, "clear_cache", False):
-        cache_manager.clear_cache()
-        log_verbose(f"Purged cache directory: {cache_dir}")
-
-    log_info("Parsing AST via Java ProLeap bridge...")
-
-    # 1. Parse COBOL source via Java parser bridge
-    parse_start = time.perf_counter()
     try:
-        raw_dict = parse(
-            input_file=input_path,
-            format=args.format,
-            copybook_dirs=args.copybook_dirs,
-            copybook_exts=args.copybook_exts,
-            ignore_syntax_errors=args.ignore_syntax_errors,
-            jar_path=args.jar,
-            runner_cp=args.runner_cp,
-            java_exe=args.java_exe,
-            extra_java_args=args.java_args,
-            cache_manager=cache_manager,
+        result = AnalysisPipeline.run(
+            target=input_path,
+            config=config,
+            output_dir=args.output,
+            on_progress=on_progress,
         )
+
+        # For single files without --output, print the requested artifact to stdout
+        if not input_path.is_dir() and not args.output:
+            prog_res = list(result.programs.values())[0] if result.programs else None
+            job_res = list(result.jobs.values())[0] if result.jobs else None
+            if prog_res and prog_res.model:
+                if config.generate_dictionary:
+                    from cobolscope.dictionary import generate_data_dictionary
+                    content = generate_data_dictionary(prog_res.model, format=config.dict_format, hide_fillers=config.hide_fillers)
+                    _write_output(content, None)
+                elif config.generate_graph:
+                    from cobolscope.graph import generate_call_graph
+                    content = generate_call_graph(prog_res.model, format=config.graph_format)
+                    _write_output(content, None)
+                elif config.generate_reachability:
+                    from cobolscope.reachability import PushdownReachabilityAnalyzer
+                    content = PushdownReachabilityAnalyzer(prog_res.model, rules=rules).analyze().model_dump_json(indent=2)
+                    _write_output(content, None)
+                elif config.cfg_target:
+                    from cobolscope.graph import build_procedure_cfg
+                    target_name = config.cfg_target.strip()
+                    para = prog_res.model.get_paragraph(target_name)
+                    if not para:
+                        for s in prog_res.model.sections:
+                            if s.name.upper().strip() == target_name.upper():
+                                from cobolscope.models import ParagraphNode
+                                para = ParagraphNode(name=s.name, location=s.location, statements=s.statements)
+                                break
+                    if para:
+                        p_cfg = build_procedure_cfg(prog_res.model.program_id, para, rules=rules)
+                        content = p_cfg.to_cytoscape_json() if getattr(args, "cfg_format", "cytoscape") == "cytoscape" else p_cfg.model_dump_json(indent=2)
+                        _write_output(content, None)
+                    else:
+                        print(f"ERROR: Procedure '{target_name}' not found in program '{prog_res.model.program_id}'.", file=sys.stderr)
+                        return 2
+                else:
+                    _write_output(prog_res.model.to_json(indent=2), None)
+            elif job_res and job_res.model:
+                _write_output(json.dumps(job_res.model.to_dict(), indent=2), None)
+
+        total_dur = (time.perf_counter() - overall_start) * 1000
+        out_desc = args.output if args.output else "stdout"
+        log_info(f"Execution completed in {total_dur:.2f} ms -> {out_desc}")
+        return result.exit_code
+
     except (FileNotFoundError, EnvironmentError) as e:
         print(f"ERROR: Environment setup error: {e}", file=sys.stderr)
         return 5
@@ -560,223 +571,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(f"ERROR: {e}", file=sys.stderr)
         return 4
     except Exception as e:
-        print(f"ERROR: Parsing failed: {e}", file=sys.stderr)
+        print(f"ERROR: Execution failed: {e}", file=sys.stderr)
         return 1
 
-    parse_dur = (time.perf_counter() - parse_start) * 1000
-    para_count = len(raw_dict.get("paragraphs", []))
-    log_info(f"AST parsed ({para_count} paragraphs) in {parse_dur:.2f} ms")
-
-    # 2. Dispatch to requested mode
-    try:
-        # A. Data Dictionary Generation
-        if args.generate_dictionary:
-            dict_start = time.perf_counter()
-            log_verbose("Hydrating canonical ProgramModel for Data Dictionary...")
-            from cobolscope.models import ProgramModel
-            from cobolscope.data_dictionary import generate_data_dictionary
-
-            model = ProgramModel.from_dict(raw_dict)
-            model_dur = (time.perf_counter() - dict_start) * 1000
-            log_verbose(f"ProgramModel hydrated in {model_dur:.2f} ms")
-
-            log_info(f"Generating Data Dictionary (format={args.dict_format}, hide_fillers={args.hide_fillers})...")
-            gen_start = time.perf_counter()
-            content = generate_data_dictionary(
-                model,
-                format=args.dict_format,
-                hide_fillers=args.hide_fillers,
-            )
-            gen_dur = (time.perf_counter() - gen_start) * 1000
-            log_verbose(f"Data Dictionary generated in {gen_dur:.2f} ms")
-
-            write_start = time.perf_counter()
-            _write_output(content, args.output)
-            write_dur = (time.perf_counter() - write_start) * 1000
-            log_verbose(f"Output written in {write_dur:.2f} ms")
-
-            total_dur = (time.perf_counter() - overall_start) * 1000
-            out_desc = args.output if args.output else "stdout"
-            log_info(f"Data Dictionary completed in {total_dur:.2f} ms -> {out_desc}")
-            return 0
-
-        # B. Call Graph Generation
-        if args.generate_graph:
-            graph_start = time.perf_counter()
-            log_verbose("Hydrating canonical ProgramModel for Call Graph...")
-            from cobolscope.models import ProgramModel
-            from cobolscope.graph import generate_call_graph
-
-            model = ProgramModel.from_dict(raw_dict)
-            source_text = None
-            if args.input_file:
-                try:
-                    src_p = Path(args.input_file)
-                    if src_p.is_file() and src_p.suffix.lower() not in (".json",):
-                        source_text = src_p.read_text(encoding="utf-8", errors="replace")
-                        model.source_code = source_text
-                except Exception:
-                    pass
-            if not source_text and hasattr(model, "get_source_text"):
-                source_text = model.get_source_text()
-
-            model_dur = (time.perf_counter() - graph_start) * 1000
-            log_verbose(f"ProgramModel hydrated in {model_dur:.2f} ms")
-
-            log_info(f"Rendering Call Graph (format={args.graph_format})...")
-            gen_start = time.perf_counter()
-
-            from cobolscope.assets import resolve_asset_mode, copy_static_assets, AssetMode
-            effective_asset_mode = resolve_asset_mode(args.asset_mode, is_batch=False, output_path=args.output)
-            assets_rel_path = "assets"
-            if effective_asset_mode == AssetMode.EXTERNAL and args.output:
-                out_p = Path(args.output).resolve()
-                assets_dir = out_p.parent / "assets"
-                copy_static_assets(assets_dir)
-                log_verbose(f"Copied static assets to {assets_dir}")
-
-            content = generate_call_graph(
-                model,
-                format=args.graph_format,
-                hide_fallthrough=not args.show_fallthrough,
-                collapse_exits=args.collapse_exits,
-                enable_clustering=args.enable_clustering,
-                cluster_mode=args.cluster_mode,
-                compact_nodes=not args.detailed_nodes,
-                concentrate=args.concentrate,
-                splines=args.splines,
-                initial_engine=args.graph_engine,
-                rules=rules,
-                hide_error_traps=not args.show_error_traps,
-                source_code=source_text,
-                enable_cloning=args.enable_cloning,
-                clone_mode=args.clone_mode,
-                clone_threshold=args.clone_threshold,
-                ranker=args.ranker,
-                nodesep=args.nodesep,
-                ranksep=args.ranksep,
-                dynamic_heuristics=args.dynamic_heuristics,
-                asset_mode=effective_asset_mode.value,
-                assets_rel_path=assets_rel_path,
-            )
-
-
-            gen_dur = (time.perf_counter() - gen_start) * 1000
-            log_verbose(f"Call Graph rendered in {gen_dur:.2f} ms")
-
-            write_start = time.perf_counter()
-            _write_output(content, args.output)
-            write_dur = (time.perf_counter() - write_start) * 1000
-            log_verbose(f"Output written in {write_dur:.2f} ms")
-
-            total_dur = (time.perf_counter() - overall_start) * 1000
-            out_desc = args.output if args.output else "stdout"
-            log_info(f"Call Graph completed in {total_dur:.2f} ms -> {out_desc}")
-            return 0
-
-        # C. Pushdown Reachability Analysis
-        if args.generate_reachability or args.save_transitions:
-            reach_start = time.perf_counter()
-            log_verbose("Hydrating canonical ProgramModel for Pushdown Reachability...")
-            from cobolscope.models import ProgramModel
-            from cobolscope.reachability import PushdownReachabilityAnalyzer
-
-            model = ProgramModel.from_dict(raw_dict)
-            model_dur = (time.perf_counter() - reach_start) * 1000
-            log_verbose(f"ProgramModel hydrated in {model_dur:.2f} ms")
-
-            log_info("Running Pushdown Reachability Analysis...")
-            an_start = time.perf_counter()
-            analyzer = PushdownReachabilityAnalyzer(model, rules=rules)
-            reachability_model = analyzer.analyze()
-            an_dur = (time.perf_counter() - an_start) * 1000
-            log_verbose(f"Pushdown Reachability Analysis completed in {an_dur:.2f} ms")
-
-            if args.save_transitions:
-                save_start = time.perf_counter()
-                log_verbose(f"Saving serialized transitions to: {args.save_transitions}")
-                reachability_model.to_json_file(args.save_transitions)
-                save_dur = (time.perf_counter() - save_start) * 1000
-                log_verbose(f"Transitions saved in {save_dur:.2f} ms")
-                log_info(f"Transitions saved -> {args.save_transitions}")
-
-            if args.generate_reachability:
-                content = reachability_model.model_dump_json(indent=2)
-                _write_output(content, args.output)
-
-            total_dur = (time.perf_counter() - overall_start) * 1000
-            out_desc = args.output if args.output else "stdout"
-            log_info(f"Reachability analysis completed in {total_dur:.2f} ms -> {out_desc}")
-            return 0
-
-        # D. Level 3 Intra-Procedural CFG Generation
-        if args.cfg_target:
-            cfg_start = time.perf_counter()
-            log_verbose("Hydrating canonical ProgramModel for Level 3 CFG...")
-            from cobolscope.models import ProgramModel, ParagraphNode
-            from cobolscope.graph import build_procedure_cfg
-
-            model = ProgramModel.from_dict(raw_dict)
-            model_dur = (time.perf_counter() - cfg_start) * 1000
-            log_verbose(f"ProgramModel hydrated in {model_dur:.2f} ms")
-
-            target_name = args.cfg_target.strip()
-            log_info(f"Generating Level 3 CFG (target='{target_name}', format={args.cfg_format})...")
-            if target_name.lower() == "all":
-                all_cfgs = {}
-                for p in model.paragraphs:
-                    p_cfg = build_procedure_cfg(model.program_id, p, rules=rules)
-                    if args.cfg_format == "cytoscape":
-                        all_cfgs[p.name] = p_cfg.to_cytoscape_elements()
-                    else:
-                        all_cfgs[p.name] = p_cfg.model_dump()
-                content = json.dumps(all_cfgs, indent=2)
-            else:
-                para = model.get_paragraph(target_name)
-                if not para:
-                    for s in model.sections:
-                        if s.name.upper().strip() == target_name.upper():
-                            para = ParagraphNode(name=s.name, location=s.location, statements=s.statements)
-                            break
-                if not para:
-                    print(f"ERROR: Procedure '{target_name}' not found in program '{model.program_id}'.", file=sys.stderr)
-                    return 2
-
-                p_cfg = build_procedure_cfg(model.program_id, para, rules=rules)
-                if args.cfg_format == "cytoscape":
-                    content = p_cfg.to_cytoscape_json()
-                else:
-                    content = p_cfg.model_dump_json(indent=2)
-
-            write_start = time.perf_counter()
-            _write_output(content, args.output)
-            write_dur = (time.perf_counter() - write_start) * 1000
-            log_verbose(f"Output written in {write_dur:.2f} ms")
-            total_dur = (time.perf_counter() - overall_start) * 1000
-            out_desc = args.output if args.output else "stdout"
-            log_info(f"CFG generation completed in {total_dur:.2f} ms -> {out_desc}")
-            return 0
-
-        # E. Default Mode: Output Canonical IR JSON
-        log_info("Serializing Canonical IR to JSON...")
-        json_start = time.perf_counter()
-        content = json.dumps(raw_dict, indent=2)
-        json_dur = (time.perf_counter() - json_start) * 1000
-        log_verbose(f"JSON serialization completed in {json_dur:.2f} ms")
-
-        write_start = time.perf_counter()
-        _write_output(content, args.output)
-        write_dur = (time.perf_counter() - write_start) * 1000
-        log_verbose(f"Output written in {write_dur:.2f} ms")
-
-        total_dur = (time.perf_counter() - overall_start) * 1000
-        out_desc = args.output if args.output else "stdout"
-        log_info(f"Canonical IR JSON generated in {total_dur:.2f} ms -> {out_desc}")
-        return 0
-
-    except Exception as e:
-        print(f"ERROR: Pipeline generation failed: {e}", file=sys.stderr)
-        return 1
 
 
 if __name__ == "__main__":

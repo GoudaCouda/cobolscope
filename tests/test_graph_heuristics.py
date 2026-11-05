@@ -33,13 +33,11 @@ from cobolscope.graph.models import (
     GraphNodeType,
     GraphEdgeType,
 )
-from cobolscope.graph.heuristics import (
+from cobolscope.graph import (
     compute_graph_metrics,
     calculate_layout_heuristics,
     GraphMetrics,
     LayoutHeuristics,
-)
-from cobolscope.graph.cloning import (
     identify_clone_candidates,
     apply_node_cloning,
 )

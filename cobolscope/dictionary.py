@@ -221,7 +221,7 @@ def _create_jinja_env() -> jinja2.Environment:
     try:
         loader = jinja2.PackageLoader("cobolscope", "templates")
     except Exception:
-        loader = jinja2.FileSystemLoader(str(Path(__file__).resolve().parent.parent / "templates"))
+        loader = jinja2.FileSystemLoader(str(Path(__file__).resolve().parent / "templates"))
 
     env = jinja2.Environment(
         loader=loader,

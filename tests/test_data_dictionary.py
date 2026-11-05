@@ -19,7 +19,7 @@ from typing import List, Dict, Any, Set
 
 from cobolscope.parser import parse
 from cobolscope.models import ProgramModel, DataField
-from cobolscope.data_dictionary import (
+from cobolscope.dictionary import (
     DataDictionaryGenerator,
     generate_data_dictionary,
     infer_logical_type,

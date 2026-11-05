@@ -436,10 +436,18 @@
 
         <div class="graph-controls">
           <div style="display:flex; align-items:center; gap:6px; margin-right:4px;">
+            <label for="view-mode-select" style="font-size:11px; font-weight:700; color:var(--text-secondary);">View:</label>
+            <select id="view-mode-select" class="ctrl-btn" onchange="changeViewMode(this.value)" style="padding:3px 6px; font-weight:600; cursor:pointer;">
+              <option value="data-pipeline" selected>Data Pipeline (DAG)</option>
+              <option value="execution-flow">Execution Flow (Sequence)</option>
+              <option value="combined">Combined (Hybrid)</option>
+            </select>
+          </div>
+          <div style="display:flex; align-items:center; gap:6px; margin-right:4px;">
             <label for="engine-select" style="font-size:11px; font-weight:700; color:var(--text-secondary);">Layout:</label>
             <select id="engine-select" class="ctrl-btn" onchange="changeEngine(this.value)" style="padding:3px 6px; font-weight:600; cursor:pointer;">
-              <option value="elk" selected>ELK (Layered)</option>
-              <option value="dagre">Dagre</option>
+              <option value="dagre" selected>Dagre (Hierarchical)</option>
+              <option value="elk">ELK (Layered)</option>
               <option value="breadthfirst">Breadthfirst</option>
               <option value="cose">CoSE (Force)</option>
             </select>
@@ -634,17 +642,7 @@
           {
             selector: "node[type = 'job_container']",
             style: {
-              "background-color": "#F8FAFC",
-              "border-color": "#CBD5E1",
-              "border-width": 1,
-              "border-style": "dashed",
-              "label": "data(label)",
-              "text-valign": "top",
-              "text-halign": "center",
-              "font-size": "11px",
-              "font-weight": "700",
-              "color": "#64748B",
-              "padding": 20,
+              "display": "none",
             }
           },
           {
@@ -653,7 +651,7 @@
               "shape": "round-rectangle",
               "background-color": "#FFFFFF",
               "border-width": 2,
-              "border-color": "#475569",
+              "border-color": "#334155",
               "label": "data(label)",
               "text-wrap": "wrap",
               "text-max-width": "220px",
@@ -665,7 +663,7 @@
               "color": "#0F172A",
               "width": "label",
               "height": "label",
-              "padding": 16,
+              "padding": 14,
             }
           },
           {
@@ -694,15 +692,17 @@
               "font-family": "monospace",
               "font-weight": "600",
               "color": "#064E3B",
+              "text-wrap": "wrap",
+              "text-max-width": "180px",
               "text-valign": "center",
               "text-halign": "center",
               "width": "label",
               "height": "label",
-              "padding": 10,
+              "padding": 8,
             }
           },
           {
-            selector: "node.jcl-dsn-output",
+            selector: "node.jcl-dsn-output, node.jcl-dsn-handoff",
             style: {
               "background-color": "#ECFDF5",
               "border-color": "#059669",
@@ -710,11 +710,20 @@
             }
           },
           {
-            selector: "node.jcl-dsn-input",
+            selector: "node.jcl-dsn-input, node.jcl-dsn-external",
             style: {
-              "background-color": "#F0FDF4",
-              "border-color": "#16A34A",
-              "color": "#15803D",
+              "background-color": "#F0F9FF",
+              "border-color": "#0284C7",
+              "color": "#0369A1",
+            }
+          },
+          {
+            selector: "node.jcl-dsn-terminal",
+            style: {
+              "background-color": "#F8FAFC",
+              "border-color": "#64748B",
+              "border-width": 1,
+              "color": "#334155",
             }
           },
           {
@@ -722,74 +731,82 @@
             style: {
               "background-color": "#FFFBEB",
               "border-color": "#D97706",
+              "border-style": "dashed",
               "color": "#B45309",
             }
           },
           {
             selector: "edge.jcl-step-flow",
             style: {
-              "width": 2.5,
-              "line-color": "#64748B",
+              "width": 2,
+              "line-color": "#94A3B8",
               "line-style": "dashed",
-              "target-arrow-color": "#64748B",
+              "target-arrow-color": "#94A3B8",
               "target-arrow-shape": "triangle",
-              "curve-style": "bezier",
+              "curve-style": "taxi",
+              "taxi-direction": "downward",
+              "taxi-turn": 20,
+              "taxi-turn-min-distance": 8,
               "label": "data(label)",
               "font-size": "10px",
-              "color": "#475569",
-              "font-weight": "600",
+              "color": "#92400E",
+              "font-weight": "700",
+              "text-rotation": "none",
+            }
+          },
+          {
+            selector: "edge.jcl-step-flow[cond != '']",
+            style: {
               "text-background-opacity": 1,
-              "text-background-color": "#FFFFFF",
-              "text-background-padding": 5,
+              "text-background-color": "#FEF3C7",
+              "text-background-padding": 3,
               "text-background-shape": "roundrectangle",
-              "text-border-color": "#CBD5E1",
+              "text-border-color": "#F59E0B",
               "text-border-width": 1,
               "text-border-opacity": 0.9,
-              "text-rotation": "none",
+            }
+          },
+          {
+            selector: "edge.jcl-step-flow[cond = '']",
+            style: {
+              "text-background-opacity": 0,
+              "text-border-width": 0,
             }
           },
           {
             selector: "edge.jcl-data-edge-read",
             style: {
-              "width": 1.5,
+              "width": 1.75,
               "line-color": "#059669",
               "target-arrow-color": "#059669",
-              "target-arrow-shape": "vee",
-              "curve-style": "bezier",
-              "label": "data(label)",
-              "font-size": "10px",
-              "font-weight": "600",
-              "color": "#047857",
-              "text-background-opacity": 1,
-              "text-background-color": "#F0FDF4",
-              "text-background-padding": 4,
-              "text-background-shape": "roundrectangle",
-              "text-border-color": "#86EFAC",
-              "text-border-width": 1,
-              "text-border-opacity": 0.9,
-              "text-rotation": "none",
+              "target-arrow-shape": "triangle",
+              "curve-style": "taxi",
+              "taxi-direction": "downward",
+              "taxi-turn": 24,
+              "taxi-turn-min-distance": 8,
+              "text-background-opacity": 0,
             }
           },
           {
             selector: "edge.jcl-data-edge-write",
             style: {
-              "width": 1.5,
+              "width": 1.75,
               "line-color": "#0284C7",
               "target-arrow-color": "#0284C7",
-              "target-arrow-shape": "vee",
-              "curve-style": "bezier",
-              "label": "data(label)",
-              "font-size": "10px",
-              "font-weight": "600",
-              "color": "#0369A1",
-              "text-background-opacity": 1,
-              "text-background-color": "#F0F9FF",
-              "text-background-padding": 4,
-              "text-background-shape": "roundrectangle",
-              "text-border-color": "#BAE6FD",
-              "text-border-width": 1,
-              "text-border-opacity": 0.9,
-              "text-rotation": "none",
+              "target-arrow-shape": "triangle",
+              "curve-style": "taxi",
+              "taxi-direction": "downward",
+              "taxi-turn": 24,
+              "taxi-turn-min-distance": 8,
+              "text-background-opacity": 0,
+            }
+          },
+          {
+            selector: "edge.jcl-data-edge-temp",
+            style: {
+              "line-color": "#D97706",
+              "target-arrow-color": "#D97706",
+              "line-style": "dashed",
             }
           },
           {
@@ -802,12 +819,19 @@
         ]
       });
 
+      applyViewMode();
       runLayout();
 
       cy.on("tap", "node", evt => {
         const node = evt.target;
         highlightSubnetwork(node);
         showInspector(node.data());
+      });
+
+      cy.on("tap", "edge", evt => {
+        const edge = evt.target;
+        highlightEdge(edge);
+        showEdgeInspector(edge.data());
       });
 
       cy.on("tap", evt => {
@@ -844,17 +868,86 @@
       connectedNodes.addClass("node-highlighted");
     }
 
-    let currentEngine = "elk";
+    function highlightEdge(targetEdge) {
+      if (!cy) return;
+      clearHighlights();
+
+      const sourceNode = targetEdge.source();
+      const targetNode = targetEdge.target();
+      const activeElements = targetEdge.union(sourceNode).union(targetNode);
+
+      cy.elements().difference(activeElements).forEach(el => {
+        if (el.isNode()) el.addClass("node-dimmed");
+        if (el.isEdge()) el.addClass("edge-dimmed");
+      });
+
+      targetEdge.addClass("edge-highlighted");
+      sourceNode.addClass("node-highlighted");
+      targetNode.addClass("node-highlighted");
+    }
+
+    let currentEngine = "dagre";
+    let currentViewMode = "data-pipeline";
 
     function changeEngine(engine) {
       currentEngine = engine;
       runLayout();
     }
 
+    function changeViewMode(mode) {
+      currentViewMode = mode;
+      applyViewMode();
+      runLayout();
+    }
+
+    function applyViewMode() {
+      if (!cy) return;
+      // Reset all elements to visible
+      cy.elements().style("display", "element");
+      // Always hide virtual job_container
+      cy.nodes("[type = 'job_container']").style("display", "none");
+
+      if (currentViewMode === "data-pipeline") {
+        // Hide sequential step spine; display pure dataflow DAG
+        cy.edges(".jcl-step-flow").style("display", "none");
+        applyDatasetFilter();
+      } else if (currentViewMode === "execution-flow") {
+        // Pure execution flow: hide datasets and data edges
+        cy.nodes("[type = 'dataset']").style("display", "none");
+        cy.edges(".jcl-data-edge, .jcl-data-edge-read, .jcl-data-edge-write").style("display", "none");
+        cy.edges(".jcl-step-flow").style("display", "element");
+      } else {
+        // Combined mode
+        cy.edges(".jcl-step-flow").style("display", "element");
+        applyDatasetFilter();
+      }
+    }
+
+    function applyDatasetFilter() {
+      if (!cy || currentViewMode === "execution-flow") return;
+      if (showOnlyHandoffs) {
+        cy.nodes("[type = 'dataset']").forEach(node => {
+          const d = node.data();
+          if (!d.is_handoff && !d.is_temp) {
+            node.style("display", "none");
+            node.connectedEdges().style("display", "none");
+          } else {
+            node.style("display", "element");
+            node.connectedEdges().style("display", "element");
+          }
+        });
+      } else {
+        cy.nodes("[type = 'dataset']").forEach(node => {
+          node.style("display", "element");
+          node.connectedEdges().style("display", "element");
+        });
+      }
+    }
+
     function runLayout() {
       if (!cy) return;
 
-      const engine = currentEngine || "elk";
+      const engine = currentEngine || "dagre";
       let layoutConfig = null;
 
       if (engine === "elk") {
@@ -865,12 +958,12 @@
             elk: {
               "algorithm": "layered",
               "elk.direction": "DOWN",
-              "elk.spacing.nodeNodeBetweenLayers": 60,
-              "elk.spacing.nodeNode": 45,
+              "elk.spacing.nodeNodeBetweenLayers": 95,
+              "elk.spacing.nodeNode": 65,
               "elk.layered.crossingMinimization.strategy": "LAYER_SWEEP",
               "elk.layered.nodePlacement.strategy": "BRANDES_KOEPF",
               "elk.layered.cycleBreaking.strategy": "GREEDY",
-              "elk.layered.spacing.edgeEdgeBetweenLayers": 16,
+              "elk.layered.spacing.edgeEdgeBetweenLayers": 20,
               "elk.edgeRouting": "ORTHOGONAL"
             },
             padding: 40,
@@ -886,8 +979,9 @@
           layoutConfig = {
             name: "dagre",
             rankDir: "TB",
-            nodeSep: 45,
-            rankSep: 65,
+            nodeSep: 65,
+            rankSep: 95,
+            ranker: "network-simplex",
             padding: 40,
             animate: true,
             animationDuration: 300
@@ -929,22 +1023,11 @@
       showOnlyHandoffs = !showOnlyHandoffs;
       const btn = document.getElementById("btn-toggle-filter");
       if (btn) {
-        btn.textContent = showOnlyHandoffs ? "Filter: Handoffs Only" : "Filter: Show All Datasets";
+        btn.textContent = showOnlyHandoffs ? "Filter: Handoffs Only" : "Filter: All Datasets";
         btn.classList.toggle("badge-primary", !showOnlyHandoffs);
       }
-
-      if (!showOnlyHandoffs) {
-        cy.elements().style("display", "element");
-      } else {
-        // Hide non-handoff dataset nodes if present
-        cy.nodes("[type = 'dataset']").forEach(node => {
-          const d = node.data();
-          if (!d.is_handoff && d.type === "dataset") {
-            // Can toggle visibility
-          }
-        });
-      }
-      cy.fit(30);
+      applyDatasetFilter();
+      runLayout();
     }
 
     function showInspector(data) {
@@ -1044,9 +1127,54 @@
           <div style="font-size:12px; color:var(--text-secondary); margin-bottom:12px;">
             ${data.dsn.startsWith('&&') ? '<span class="badge badge-amber">Temporary File (&&)</span>' : '<span class="badge badge-primary">Cataloged Dataset</span>'}
             ${data.disp ? `<span class="badge" style="margin-left:4px;">DISP: ${data.disp}</span>` : ''}
+            ${data.is_handoff ? '<span class="badge badge-success" style="margin-left:4px;">Inter-Step Handoff</span>' : data.is_terminal ? '<span class="badge" style="margin-left:4px;">Terminal Output</span>' : '<span class="badge" style="margin-left:4px;">External Input</span>'}
           </div>
-          <div style="font-size:11px; color:var(--text-muted); line-height:1.5;">
-            Pipeline handoff file transferring output from upstream steps to downstream consumers.
+          <div style="font-size:11px; color:var(--text-muted); line-height:1.5; margin-bottom:12px;">
+            ${data.is_handoff ? 'Pipeline handoff dataset transferring intermediate output between job steps.' : data.is_terminal ? 'Persistent output dataset produced for external archiving, reporting, or downstream jobs.' : 'Input dataset ingested from an external catalog or system.'}
+          </div>
+          <div style="display:flex; gap:8px; font-size:11px; margin-top:8px;">
+            <div style="padding:6px 10px; background:#F8FAFC; border:1px solid var(--border-color); border-radius:4px; flex:1;">
+              <b style="color:var(--primary);">Producers:</b> ${data.producer_count || (data.is_terminal || data.is_handoff ? 1 : 0)}
+            </div>
+            <div style="padding:6px 10px; background:#F8FAFC; border:1px solid var(--border-color); border-radius:4px; flex:1;">
+              <b style="color:var(--success);">Consumers:</b> ${data.consumer_count || (data.is_handoff ? 1 : 0)}
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    function showEdgeInspector(data) {
+      const emptyEl = document.getElementById("inspector-empty");
+      const contentEl = document.getElementById("inspector-content");
+      emptyEl.style.display = "none";
+      contentEl.style.display = "block";
+
+      if (data.type === "step_flow") {
+        contentEl.innerHTML = `
+          <div class="inspector-title">Execution Sequence Flow</div>
+          <div style="font-size:12px; margin-bottom:12px;">
+            <span class="badge badge-primary">Control Spine</span>
+            ${data.cond ? `<span class="badge badge-amber" style="margin-left:4px;">COND: ${data.cond}</span>` : ''}
+          </div>
+          <div style="font-size:11px; color:var(--text-secondary); line-height:1.6;">
+            <div><b>Preceding Step:</b> <code>${data.source.replace('step_' + (jobData.job_name || '') + '_', '')}</code></div>
+            <div><b>Target Step:</b> <code>${data.target.replace('step_' + (jobData.job_name || '') + '_', '')}</code></div>
+            ${data.cond ? `<div style="margin-top:8px; padding:6px 8px; background:#FEF3C7; border:1px solid #F59E0B; border-radius:4px; color:#92400E;"><b>Condition Test:</b> Step executes conditionally based on <code>${data.cond}</code>.</div>` : '<div style="margin-top:6px; color:var(--text-muted);">Standard sequential batch execution (executes if prior steps return RC &lt; 4).</div>'}
+          </div>
+        `;
+      } else if (data.type === "data_write" || data.type === "data_read") {
+        const isWrite = data.type === "data_write";
+        contentEl.innerHTML = `
+          <div class="inspector-title">${isWrite ? 'Dataset Write (OUTPUT)' : 'Dataset Read (INPUT)'}</div>
+          <div style="font-size:12px; margin-bottom:12px;">
+            <span class="badge ${isWrite ? 'badge-primary' : 'badge-success'}">${data.dd_name ? 'DD: ' + data.dd_name : data.type}</span>
+            <span class="badge" style="margin-left:4px;">${isWrite ? 'Producing Edge' : 'Consuming Edge'}</span>
+          </div>
+          <div style="font-size:11px; color:var(--text-secondary); line-height:1.6;">
+            <div><b>Internal DD Name:</b> <code>${data.dd_name || '—'}</code></div>
+            <div><b>Origin:</b> <code>${data.source}</code></div>
+            <div><b>Destination:</b> <code>${data.target}</code></div>
           </div>
         `;
       }

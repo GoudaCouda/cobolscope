@@ -56,7 +56,7 @@ from cobolscope.models import (
     ProgramModel,
     parse_statement,
 )
-from cobolscope.data_dictionary import (
+from cobolscope.dictionary import (
     DataDictionaryGenerator,
     generate_data_dictionary,
     infer_logical_type,

@@ -10,7 +10,7 @@ import jinja2
 
 def get_portal_jinja_env() -> jinja2.Environment:
     """Returns a configured Jinja2 environment for portal rendering."""
-    template_dir = Path(__file__).resolve().parent.parent / "templates"
+    template_dir = Path(__file__).resolve().parent / "templates"
     try:
         loader = jinja2.PackageLoader("cobolscope", "templates")
     except Exception:

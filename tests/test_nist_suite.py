@@ -17,7 +17,7 @@ if str(repo_root) not in sys.path:
 
 from cobolscope.parser import parse
 from cobolscope.models import ProgramModel
-from cobolscope.data_dictionary import DataDictionaryGenerator
+from cobolscope.dictionary import DataDictionaryGenerator
 from tests.harness.invariants import DataDictionaryValidator
 from tests.harness.asg_auditor import AsgSemanticAuditor
 

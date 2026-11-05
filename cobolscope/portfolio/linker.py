@@ -120,9 +120,10 @@ def link_portfolio(
                     io_type=dd.io_type,
                 )
 
-                if dd.io_type in (DatasetIOType.OUTPUT, DatasetIOType.INOUT):
+                eff_dir = getattr(dd, "effective_direction", dd.io_type)
+                if eff_dir in (DatasetIOType.OUTPUT, DatasetIOType.INOUT):
                     lineage[dsn_clean].producers.append(ref)
-                elif dd.io_type == DatasetIOType.INPUT:
+                elif eff_dir == DatasetIOType.INPUT:
                     lineage[dsn_clean].consumers.append(ref)
 
                 # Match with COBOL file control entries

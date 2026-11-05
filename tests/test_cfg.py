@@ -29,7 +29,7 @@ from cobolscope.models import (
     AddStatementNode,
     ProgramModel,
 )
-from cobolscope.graph.cfg_models import (
+from cobolscope.graph.models import (
     IntraprocedureCfg,
     CfgNodeType,
     CfgEdgeType,

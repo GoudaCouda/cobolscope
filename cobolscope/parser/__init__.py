@@ -1,5 +1,5 @@
 """
-cobolscope.parser - Python bridge to the ProLeap Java COBOL parser.
+cobolscope.parser - Python bridge to the ProLeap Java COBOL parser and JCL parser.
 """
 
 from .runner import (
@@ -12,8 +12,7 @@ from .runner import (
     VALID_FORMATS,
     JAVA_MAIN_CLASS,
 )
-from .jcl_parser import JclParser, parse_jcl_file
-from .jcl_runner import parse_jcl, parse_jcl_batch
+from .jcl_parser import JclParser, parse_jcl_file, parse_jcl, parse_jcl_batch
 
 __all__ = [
     "parse",
@@ -29,4 +28,3 @@ __all__ = [
     "parse_jcl",
     "parse_jcl_batch",
 ]
-

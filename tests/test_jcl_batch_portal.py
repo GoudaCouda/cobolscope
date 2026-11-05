@@ -13,7 +13,7 @@ import json
 from pathlib import Path
 import pytest
 
-from cobolscope.batch.runner import run_batch_directory
+from cobolscope.pipeline import run_batch_directory
 
 
 SAMPLE_COBOL_1 = """       IDENTIFICATION DIVISION.

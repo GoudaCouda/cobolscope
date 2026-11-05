@@ -26,3 +26,4 @@ new_site/
 
 .cache/
 .scratch/
+*.db

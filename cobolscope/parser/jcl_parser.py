@@ -9,6 +9,7 @@ and dataset parameter structures into canonical JclJobModel representations.
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -458,6 +459,7 @@ class JclParser:
         joblib: List[str] = []
         steps: List[JclStepNode] = []
         current_step: Optional[JclStepNode] = None
+        active_passed_datasets: set[str] = set()
 
         job_start_line = 1
         job_end_line = len(self.lines)
@@ -571,6 +573,30 @@ class JclParser:
                     elif k == "SYSOUT":
                         sysout = v
 
+                dsn_clean = dsn.upper().strip() if dsn else None
+                clean_disp = [d.upper().strip() for d in disp]
+                normal_disp = clean_disp[1] if len(clean_disp) > 1 and clean_disp[1] else ""
+
+                is_temp = False
+                if dsn_clean:
+                    if dsn_clean.startswith("&&"):
+                        is_temp = True
+                    elif dsn_clean in active_passed_datasets:
+                        is_temp = True
+                    elif normal_disp == "PASS":
+                        is_temp = True
+
+                # If this DSN is an active passed dataset and DISP was omitted,
+                # default DISP to (OLD,PASS) according to standard JCL rules
+                if dsn_clean and dsn_clean in active_passed_datasets and not disp:
+                    disp = ["OLD", "PASS"]
+                    clean_disp = ["OLD", "PASS"]
+
+                if normal_disp == "PASS" and dsn_clean:
+                    active_passed_datasets.add(dsn_clean)
+                elif normal_disp in ("DELETE", "UNCATLG", "CATLG", "KEEP") and dsn_clean:
+                    active_passed_datasets.discard(dsn_clean)
+
                 io_type = _infer_io_type(
                     dd_name=dd_name,
                     dsn=dsn,
@@ -585,6 +611,7 @@ class JclParser:
                     dsn=dsn,
                     disp=disp,
                     io_type=io_type,
+                    is_temporary=is_temp,
                     unit=unit,
                     space=space,
                     sysout=sysout,
@@ -633,3 +660,54 @@ def parse_jcl_file(file_path: Union[str, Path]) -> JclJobModel:
     text = p.read_text(encoding="utf-8", errors="replace")
     parser = JclParser(text, filename=p.name)
     return parser.parse()
+
+
+def parse_jcl(
+    input_file: Union[str, Path],
+    cache_manager: Optional[Any] = None,
+) -> JclJobModel:
+    """
+    Parses a JCL source file, optionally utilizing CacheManager to bypass re-parsing.
+    """
+    p = Path(input_file).resolve()
+    if not p.is_file():
+        raise FileNotFoundError(f"JCL file not found: {p}")
+
+    if cache_manager and getattr(cache_manager, "enabled", False):
+        from cobolscope.cache import compute_file_sha256
+        content_sha = compute_file_sha256(p)
+        jcl_cache_dir = cache_manager.cache_dir / "jcl"
+        cas_file = jcl_cache_dir / f"{content_sha}.json"
+
+        if cas_file.is_file() and cas_file.stat().st_size > 0:
+            try:
+                data = json.loads(cas_file.read_text(encoding="utf-8"))
+                return JclJobModel.from_dict(data)
+            except Exception:
+                pass
+
+        # Parse freshly
+        model = parse_jcl_file(p)
+        try:
+            jcl_cache_dir.mkdir(parents=True, exist_ok=True)
+            cas_file.write_text(json.dumps(model.to_dict(), indent=2), encoding="utf-8")
+        except Exception:
+            pass
+        return model
+
+    return parse_jcl_file(p)
+
+
+def parse_jcl_batch(
+    jcl_files: List[Union[str, Path]],
+    cache_manager: Optional[Any] = None,
+) -> Dict[str, JclJobModel]:
+    """
+    Parses multiple JCL files and returns a dictionary mapping absolute file path strings
+    to JclJobModel instances.
+    """
+    results: Dict[str, JclJobModel] = {}
+    for f in jcl_files:
+        p = Path(f).resolve()
+        results[str(p)] = parse_jcl(p, cache_manager=cache_manager)
+    return results

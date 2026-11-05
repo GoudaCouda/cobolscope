@@ -9,7 +9,7 @@ import time
 import unittest
 from pathlib import Path
 
-from cobolscope.batch.runner import run_batch_directory
+from cobolscope.pipeline import run_batch_directory
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 FIXTURES_DIR = REPO_ROOT / "tests" / "fixtures"

@@ -14,7 +14,7 @@ import pytest
 from cobolscope.cache import CacheManager
 from cobolscope.models.jcl import DatasetIOType, JclJobModel
 from cobolscope.parser.jcl_parser import JclParser, parse_jcl_file
-from cobolscope.parser.jcl_runner import parse_jcl, parse_jcl_batch
+from cobolscope.parser import parse_jcl, parse_jcl_batch
 
 
 SAMPLE_JCL = """//CUSTJOB  JOB (ACCT999),'BANK OF Z - NIGHTLY',CLASS=A,MSGCLASS=X,NOTIFY=&SYSUID

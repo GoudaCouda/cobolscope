@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from enum import Enum
 from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .base import SourceLocation
 
@@ -40,6 +40,7 @@ class JclDdStatementNode(BaseModel):
     dsn: Optional[str] = None
     disp: List[str] = Field(default_factory=list)
     io_type: DatasetIOType = DatasetIOType.INPUT
+    is_temporary: bool = False
     unit: Optional[str] = None
     space: Optional[str] = None
     sysout: Optional[str] = None
@@ -47,6 +48,54 @@ class JclDdStatementNode(BaseModel):
     is_concatenation: bool = False
     raw_text: Optional[str] = None
     location: Optional[SourceLocation] = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _infer_temporary_flag(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            dsn = data.get("dsn")
+            disp = data.get("disp") or []
+            if "is_temporary" not in data or data.get("is_temporary") is None:
+                is_temp = False
+                if dsn and isinstance(dsn, str) and dsn.strip().startswith("&&"):
+                    is_temp = True
+                elif isinstance(disp, list) and any(str(d).upper().strip() == "PASS" for d in disp):
+                    is_temp = True
+                elif data.get("io_type") in (DatasetIOType.TEMPORARY, "TEMPORARY"):
+                    is_temp = True
+                data["is_temporary"] = is_temp
+        return data
+
+    @property
+    def effective_direction(self) -> DatasetIOType:
+        """
+        Resolves true dataflow direction (INPUT, OUTPUT, INOUT) even when
+        io_type is marked as TEMPORARY or DELETE.
+        """
+        clean_disp = [d.upper().strip() for d in self.disp]
+        status = clean_disp[0] if clean_disp and clean_disp[0] else ""
+
+        # For temporary/passed datasets, status determines read vs write:
+        if self.is_temporary or self.io_type == DatasetIOType.TEMPORARY:
+            if status in ("OLD", "SHR"):
+                return DatasetIOType.INPUT
+            if status == "MOD":
+                return DatasetIOType.INOUT
+            if status in ("NEW", ""):
+                return DatasetIOType.OUTPUT
+            return DatasetIOType.INPUT
+
+        if self.io_type != DatasetIOType.TEMPORARY:
+            return self.io_type
+
+        if status in ("NEW", ""):
+            return DatasetIOType.OUTPUT
+        if status == "MOD":
+            return DatasetIOType.INOUT
+        if status in ("OLD", "SHR"):
+            return DatasetIOType.INPUT
+
+        return DatasetIOType.OUTPUT
 
 
 class JclStepNode(BaseModel):

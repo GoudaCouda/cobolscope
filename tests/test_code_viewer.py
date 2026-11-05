@@ -21,7 +21,7 @@ from cobolscope.models import (
 )
 from cobolscope.graph import CallGraphGenerator, generate_call_graph
 from cobolscope.portal import generate_portal
-from cobolscope.dictionary.generator import generate_data_dictionary
+from cobolscope.dictionary import generate_data_dictionary
 
 
 SAMPLE_COBOL_SOURCE = """       IDENTIFICATION DIVISION.

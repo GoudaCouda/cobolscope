@@ -40,31 +40,44 @@ def render_jcl_cytoscape_elements(
                 continue
 
             clean_dsn = dd.dsn.upper().strip()
+            eff_dir = getattr(dd, "effective_direction", dd.io_type)
             entry = {
                 "step_name": step.name,
                 "dd_name": dd.dd_name,
-                "io_type": dd.io_type.value if hasattr(dd.io_type, "value") else str(dd.io_type),
+                "io_type": eff_dir.value if hasattr(eff_dir, "value") else str(eff_dir),
                 "disp": dd.disp,
             }
 
-            if dd.io_type in (DatasetIOType.OUTPUT, DatasetIOType.INOUT):
+            if eff_dir in (DatasetIOType.OUTPUT, DatasetIOType.INOUT):
                 producers_by_dsn.setdefault(clean_dsn, []).append(entry)
-            elif dd.io_type == DatasetIOType.INPUT:
+            elif eff_dir == DatasetIOType.INPUT:
                 consumers_by_dsn.setdefault(clean_dsn, []).append(entry)
 
-    # A dataset is a "pipeline handoff" if:
-    # 1. Produced by at least one step in this job, OR
-    # 2. It is a temporary passed file (&&TEMP), OR
-    # 3. `only_handoff_datasets` is False (all non-scratch datasets shown)
-    is_handoff_dsn = set()
+    # Dataset classification:
+    # 1. Inter-step handoffs: Produced by >=1 step and consumed by >=1 step, or temporary (&&) with consumer
+    # 2. Terminal outputs: Produced by a step with 0 consumers in this job
+    # 3. External inputs: Consumed by a step without being produced in this job
+    is_handoff_dsn: set[str] = set()
+    is_terminal_dsn: set[str] = set()
+    is_external_dsn: set[str] = set()
+
     for dsn, prods in producers_by_dsn.items():
-        if prods or dsn.startswith("&&"):
+        cons = consumers_by_dsn.get(dsn, [])
+        if cons:
             is_handoff_dsn.add(dsn)
+        else:
+            is_terminal_dsn.add(dsn)
 
-    if not only_handoff_datasets:
-        is_handoff_dsn.update(consumers_by_dsn.keys())
+    for dsn in consumers_by_dsn:
+        if dsn not in producers_by_dsn:
+            is_external_dsn.add(dsn)
 
-    # 2. Job Root Parent Node (Compound Container)
+    if only_handoff_datasets:
+        active_dsns = is_handoff_dsn
+    else:
+        active_dsns = set(producers_by_dsn.keys()) | set(consumers_by_dsn.keys())
+
+    # 2. Job Root Container (Preserved for metadata and backwards compatibility)
     job_node_id = f"job_{job.job_name}"
     elements.append({
         "data": {
@@ -134,7 +147,8 @@ def render_jcl_cytoscape_elements(
             "data": {
                 "id": step_id,
                 "label": "\n".join(label_lines),
-                "parent": job_node_id,
+                # Note: No compound 'parent' property to keep coordinate space flat
+                # and prevent cross-boundary layout distortions in Dagre/ELK.
                 "step_name": step.name,
                 "step_type": step.step_type,
                 "target": step.target,
@@ -164,7 +178,9 @@ def render_jcl_cytoscape_elements(
                     "source": prev_step_id,
                     "target": step_id,
                     "label": edge_label,
+                    "cond": step.cond or "",
                     "type": "step_flow",
+                    "is_step_flow": True,
                 },
                 "classes": "jcl-step-flow",
             })
@@ -176,58 +192,90 @@ def render_jcl_cytoscape_elements(
                 continue
 
             clean_dsn = dd.dsn.upper().strip()
-            if clean_dsn not in is_handoff_dsn:
+            if clean_dsn not in active_dsns:
                 # Kept as inline metadata inside the step node
                 continue
 
             dsn_node_id = f"dsn_{clean_dsn.replace('.', '_').replace('&', '_')}"
 
-            # Create handoff dataset node once
+            # Create dataset node once
             if clean_dsn not in rendered_dsn_nodes:
                 rendered_dsn_nodes.add(clean_dsn)
                 dsn_classes = ["jcl-dataset-node"]
-                if clean_dsn.startswith("&&"):
+                is_temp_dsn = clean_dsn.startswith("&&") or getattr(dd, "is_temporary", False)
+                if is_temp_dsn:
                     dsn_classes.append("jcl-dsn-temp")
-                elif dd.io_type == DatasetIOType.OUTPUT:
-                    dsn_classes.append("jcl-dsn-output")
-                elif dd.io_type == DatasetIOType.INPUT:
-                    dsn_classes.append("jcl-dsn-input")
+                elif clean_dsn in is_handoff_dsn:
+                    dsn_classes.append("jcl-dsn-handoff")
+                elif clean_dsn in is_terminal_dsn:
+                    dsn_classes.append("jcl-dsn-terminal")
+                elif clean_dsn in is_external_dsn:
+                    dsn_classes.append("jcl-dsn-external")
+
+                # Format clean multi-line label if DSN is very long to prevent wide blowout
+                dsn_label = clean_dsn
+                if len(clean_dsn) > 28 and "." in clean_dsn:
+                    parts = clean_dsn.split(".")
+                    mid = len(parts) // 2
+                    dsn_label = ".".join(parts[:mid]) + ".\n" + ".".join(parts[mid:])
 
                 elements.append({
                     "data": {
                         "id": dsn_node_id,
-                        "label": clean_dsn,
+                        "label": dsn_label,
+                        "full_dsn": clean_dsn,
                         "dsn": clean_dsn,
                         "disp": ", ".join(dd.disp) if dd.disp else "",
+                        "is_handoff": clean_dsn in is_handoff_dsn,
+                        "is_terminal": clean_dsn in is_terminal_dsn,
+                        "is_external": clean_dsn in is_external_dsn,
+                        "is_temp": is_temp_dsn,
+                        "producer_count": len(producers_by_dsn.get(clean_dsn, [])),
+                        "consumer_count": len(consumers_by_dsn.get(clean_dsn, [])),
                         "type": "dataset",
                     },
                     "classes": " ".join(dsn_classes),
                 })
 
+            eff_dir = getattr(dd, "effective_direction", dd.io_type)
+            is_temp_edge = clean_dsn.startswith("&&") or getattr(dd, "is_temporary", False)
+
             # Connect data flow edges
-            if dd.io_type in (DatasetIOType.OUTPUT, DatasetIOType.INOUT):
+            if eff_dir in (DatasetIOType.OUTPUT, DatasetIOType.INOUT):
                 edge_id = f"write_{step_id}_{dsn_node_id}_{dd.dd_name}"
+                edge_classes = ["jcl-data-edge-write"]
+                if is_temp_edge:
+                    edge_classes.append("jcl-data-edge-temp")
                 elements.append({
                     "data": {
                         "id": edge_id,
                         "source": step_id,
                         "target": dsn_node_id,
-                        "label": dd.dd_name,
+                        "label": "",  # Kept clean to avoid badge clutter; available via hover
+                        "dd_name": dd.dd_name,
                         "type": "data_write",
+                        "is_data_flow": True,
+                        "is_temp": is_temp_edge,
                     },
-                    "classes": "jcl-data-edge-write",
+                    "classes": " ".join(edge_classes),
                 })
-            elif dd.io_type == DatasetIOType.INPUT:
+            elif eff_dir == DatasetIOType.INPUT:
                 edge_id = f"read_{dsn_node_id}_{step_id}_{dd.dd_name}"
+                edge_classes = ["jcl-data-edge-read"]
+                if is_temp_edge:
+                    edge_classes.append("jcl-data-edge-temp")
                 elements.append({
                     "data": {
                         "id": edge_id,
                         "source": dsn_node_id,
                         "target": step_id,
-                        "label": dd.dd_name,
+                        "label": "",  # Kept clean to avoid badge clutter; available via hover
+                        "dd_name": dd.dd_name,
                         "type": "data_read",
+                        "is_data_flow": True,
+                        "is_temp": is_temp_edge,
                     },
-                    "classes": "jcl-data-edge-read",
+                    "classes": " ".join(edge_classes),
                 })
 
     return elements
@@ -256,18 +304,8 @@ def render_jcl_html(
 
     source_lines = (job.raw_source or "").splitlines()
 
-    template_dir = Path(__file__).resolve().parent.parent / "templates"
-    try:
-        loader = jinja2.PackageLoader("cobolscope", "templates")
-    except Exception:
-        loader = jinja2.FileSystemLoader(str(template_dir))
-
-    env = jinja2.Environment(
-        loader=loader,
-        autoescape=jinja2.select_autoescape(["html", "xml"]),
-        trim_blocks=True,
-        lstrip_blocks=True,
-    )
+    from .renderers import get_jinja_environment
+    env = get_jinja_environment()
 
     template = env.get_template("jcl_job.html.j2")
     return template.render(
