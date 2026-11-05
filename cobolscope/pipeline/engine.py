@@ -1,0 +1,735 @@
+"""
+cobolscope.pipeline.engine
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Deep Analysis Pipeline Engine unifying target discovery, content-addressed caching,
+subprocess parsing, mainframe cross-referencing, artifact generation, and portal synthesis.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import sys
+import time
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple, Union
+
+from cobolscope.assets import AssetMode, copy_static_assets, resolve_asset_mode
+from cobolscope.cache import CacheManager
+from cobolscope.dictionary import generate_data_dictionary
+from cobolscope.graph import build_procedure_cfg, generate_call_graph, GraphConfig
+from cobolscope.graph.jcl_graph import render_jcl_graph_json, render_jcl_html
+from cobolscope.models import ParagraphNode, ProgramModel
+from cobolscope.models.jcl import JclJobModel
+from cobolscope.parser import parse_jcl
+from cobolscope.parser.runner import parse, parse_batch
+from cobolscope.portal import generate_portal
+from cobolscope.portfolio import link_portfolio
+from cobolscope.portfolio.models import PortfolioModel
+from cobolscope.reachability import PushdownReachabilityAnalyzer
+
+from .models import (
+    JobResult,
+    PipelineConfig,
+    PipelineResult,
+    ProgramResult,
+    ProgressEvent,
+    ProgressEventType,
+)
+
+logger = logging.getLogger(__name__)
+
+COBOL_EXTENSIONS = (".cbl", ".cob", ".cobol")
+JCL_EXTENSIONS = (".jcl", ".job", ".cntl")
+
+
+class AnalysisPipeline:
+    """
+    Unified Analysis Pipeline executing end-to-end analysis on single programs,
+    standalone JCL jobs, or entire mainframe repositories.
+    """
+
+    def __init__(self, config: Optional[PipelineConfig] = None) -> None:
+        self.config = config or PipelineConfig()
+
+    @classmethod
+    def run(
+        cls,
+        target: Union[str, Path],
+        config: Optional[PipelineConfig] = None,
+        output_dir: Optional[Union[str, Path]] = None,
+        on_progress: Optional[Callable[[ProgressEvent], None]] = None,
+    ) -> PipelineResult:
+        """Convenience method executing the pipeline directly."""
+        pipeline = cls(config=config)
+        return pipeline.execute(target=target, output_dir=output_dir, on_progress=on_progress)
+
+    def execute(
+        self,
+        target: Union[str, Path],
+        output_dir: Optional[Union[str, Path]] = None,
+        on_progress: Optional[Callable[[ProgressEvent], None]] = None,
+    ) -> PipelineResult:
+        """
+        Executes analysis against the target path.
+        """
+        start_time = time.perf_counter()
+        target_path = Path(target).resolve()
+        if not target_path.exists():
+            raise FileNotFoundError(f"Target path not found: {target_path}")
+
+        is_batch = target_path.is_dir()
+
+        def emit(event_type: ProgressEventType, message: str, level: str = "INFO", payload: Optional[Dict[str, Any]] = None, target_name: Optional[str] = None):
+            if on_progress:
+                evt = ProgressEvent(
+                    event_type=event_type,
+                    message=message,
+                    target=target_name,
+                    level=level,
+                    payload=payload or {},
+                )
+                try:
+                    on_progress(evt)
+                except Exception:
+                    pass
+            elif level == "ERROR":
+                logger.error(message)
+            elif level == "WARNING":
+                logger.warning(message)
+            elif level == "VERBOSE":
+                logger.debug(message)
+            else:
+                logger.info(message)
+
+        # 1. Target discovery
+        cobol_files, jcl_files, is_single_json = self._discover_targets(target_path)
+        emit(
+            ProgressEventType.TARGET_DISCOVERED,
+            f"Discovered {len(cobol_files)} COBOL programs and {len(jcl_files)} JCL jobs.",
+            payload={"cobol_count": len(cobol_files), "jcl_count": len(jcl_files)},
+        )
+
+        if not cobol_files and not jcl_files and not is_single_json:
+            emit(
+                ProgressEventType.LOG_MESSAGE,
+                f"No COBOL ({', '.join(COBOL_EXTENSIONS)}) or JCL ({', '.join(JCL_EXTENSIONS)}) source files found in {target_path}",
+                level="ERROR",
+            )
+            return PipelineResult(target_path=target_path, is_batch=is_batch)
+
+        # 2. Output directory and assets setup
+        out_dir: Optional[Path] = None
+        out_file: Optional[Path] = None
+        if output_dir:
+            out_p = Path(output_dir).resolve()
+            if is_batch:
+                out_dir = out_p
+            else:
+                if out_p.suffix:
+                    out_file = out_p
+                    out_dir = out_p.parent
+                else:
+                    out_dir = out_p
+            out_dir.mkdir(parents=True, exist_ok=True)
+        elif is_batch:
+            out_dir = (Path("output") / target_path.name).resolve()
+            out_dir.mkdir(parents=True, exist_ok=True)
+
+        ir_dir: Optional[Path] = (out_dir / "ir") if out_dir else None
+        if ir_dir:
+            ir_dir.mkdir(parents=True, exist_ok=True)
+
+        # Static assets
+        effective_asset_mode = resolve_asset_mode(
+            self.config.asset_mode,
+            is_batch=is_batch,
+            output_path=out_file if out_file else out_dir,
+        )
+        if effective_asset_mode == AssetMode.EXTERNAL and out_dir:
+            assets_dir = out_dir / "assets"
+            copy_static_assets(assets_dir)
+            emit(ProgressEventType.LOG_MESSAGE, f"Copied static assets to {assets_dir}", level="VERBOSE")
+
+        # 3. Cache setup
+        cache_dir = self.config.cache_dir
+        if not cache_dir:
+            if out_dir:
+                cache_dir = out_dir / ".cache"
+            else:
+                cache_dir = Path(".cache").resolve()
+        cache_manager = CacheManager(cache_dir=cache_dir, enabled=not self.config.no_cache)
+        if self.config.clear_cache:
+            cache_manager.clear_cache()
+            emit(ProgressEventType.LOG_MESSAGE, f"Purged cache directory: {cache_dir}", level="VERBOSE")
+
+        # 4. Parsing COBOL sources
+        parser_config = {
+            "format": self.config.format,
+            "copybook_dirs": [str(Path(d).resolve()) for d in self.config.copybook_dirs],
+            "copybook_exts": list(self.config.copybook_exts),
+            "ignore_syntax_errors": self.config.ignore_syntax_errors,
+        }
+
+        program_results: Dict[str, ProgramResult] = {}
+        hydrated_programs: List[ProgramModel] = []
+
+        if is_single_json:
+            # Single JSON AST file target
+            json_text = target_path.read_text(encoding="utf-8")
+            model = ProgramModel.from_json(json_text)
+            prog_id = model.program_id or target_path.stem
+            prog_res = ProgramResult(
+                program_id=prog_id,
+                source_path=target_path,
+                status="SUCCESS",
+                model=model,
+            )
+            program_results[prog_id] = prog_res
+            hydrated_programs.append(model)
+        elif is_batch:
+            # Batch parsing with JVM batch bridge and CAS cache
+            batch_ir_paths: Dict[str, Path] = {}
+            if cobol_files:
+                dirty_files, batch_ir_paths = cache_manager.filter_dirty_files(
+                    cobol_files, ir_dir or cache_dir, parser_config
+                )
+                emit(
+                    ProgressEventType.CACHE_EVALUATED,
+                    f"Cache evaluated: {len(batch_ir_paths)} hits, {len(dirty_files)} dirty files requiring parse.",
+                    payload={"cached": len(batch_ir_paths), "dirty": len(dirty_files)},
+                )
+
+                if dirty_files:
+                    cached_count = len(batch_ir_paths)
+                    if cached_count > 0:
+                        emit(
+                            ProgressEventType.CACHE_EVALUATED,
+                            f"Incremental parse: {len(dirty_files)} modified/new files, {cached_count} cache hits.",
+                            payload={"cached": cached_count, "dirty": len(dirty_files)},
+                        )
+                    else:
+                        emit(
+                            ProgressEventType.PARSE_STARTED,
+                            "Parsing COBOL sources via single-JVM ProLeap bridge (streaming)...",
+                        )
+
+                    parse_start = time.perf_counter()
+
+                    def on_parser_bridge_progress(channel: str, line: str):
+                        if line.startswith("PARSED: "):
+                            emit(ProgressEventType.PROGRAM_PARSED, f"[OK] {line[len('PARSED: '):]}")
+                        elif line.startswith("ERROR: "):
+                            emit(ProgressEventType.LOG_MESSAGE, f"[ERR] {line[len('ERROR: '):]}", level="ERROR")
+                        elif line.startswith("WARNING: "):
+                            emit(ProgressEventType.LOG_MESSAGE, f"[WARN] {line[len('WARNING: '):]}", level="WARNING")
+                        else:
+                            emit(ProgressEventType.LOG_MESSAGE, f"[Java {channel}] {line}", level="VERBOSE")
+
+                    freshly_parsed = parse_batch(
+                        input_files=dirty_files,
+                        output_dir=ir_dir or cache_dir,
+                        format=self.config.format,
+                        copybook_dirs=self.config.copybook_dirs if self.config.copybook_dirs else None,
+                        copybook_exts=self.config.copybook_exts if self.config.copybook_exts else None,
+                        ignore_syntax_errors=self.config.ignore_syntax_errors,
+                        jar_path=self.config.jar_path,
+                        runner_cp=self.config.runner_cp,
+                        java_exe=self.config.java_exe,
+                        extra_java_args=self.config.java_args,
+                        on_progress=on_parser_bridge_progress,
+                    )
+                    parse_dur = (time.perf_counter() - parse_start) * 1000
+                    emit(
+                        ProgressEventType.LOG_MESSAGE,
+                        f"Java batch parsing completed in {parse_dur:.2f} ms ({len(freshly_parsed)}/{len(dirty_files)} parsed)",
+                    )
+                    for src_k, json_p in freshly_parsed.items():
+                        cache_manager.store_cached_ir(src_k, json_p, parser_config)
+                        batch_ir_paths[src_k] = json_p
+                else:
+                    emit(
+                        ProgressEventType.CACHE_EVALUATED,
+                        f"All {len(cobol_files)} COBOL sources up-to-date in cache. Bypassing Java ProLeap parse.",
+                        payload={"cached": len(cobol_files), "dirty": 0},
+                    )
+
+            # Hydrate ProgramModels
+            for c_file in cobol_files:
+                s_key = str(c_file.resolve())
+                j_file = batch_ir_paths.get(s_key)
+                if not j_file or not j_file.exists():
+                    p_res = ProgramResult(
+                        program_id=c_file.stem,
+                        source_path=c_file,
+                        status="FAILED",
+                        error="Failed during Java AST extraction or missing copybook",
+                    )
+                    program_results[c_file.stem] = p_res
+                    continue
+
+                try:
+                    raw_dict = json.loads(j_file.read_text(encoding="utf-8"))
+                    m = ProgramModel.from_dict(raw_dict)
+                    pid = m.program_id or c_file.stem
+                    p_res = ProgramResult(
+                        program_id=pid,
+                        source_path=c_file,
+                        status="SUCCESS",
+                        model=m,
+                    )
+                    if out_dir:
+                        rel_ir = str(j_file.relative_to(out_dir)).replace("\\", "/")
+                        p_res.artifacts["ir"] = rel_ir
+                    program_results[pid] = p_res
+                    hydrated_programs.append(m)
+                except Exception as e:
+                    p_res = ProgramResult(
+                        program_id=c_file.stem,
+                        source_path=c_file,
+                        status="FAILED",
+                        error=str(e),
+                    )
+                    program_results[c_file.stem] = p_res
+
+        elif cobol_files:
+            # Single COBOL file parsing
+            c_file = cobol_files[0]
+            emit(ProgressEventType.PARSE_STARTED, f"Parsing single source: {c_file.name}")
+            try:
+                raw_dict = parse(
+                    input_file=c_file,
+                    format=self.config.format,
+                    copybook_dirs=self.config.copybook_dirs if self.config.copybook_dirs else None,
+                    copybook_exts=self.config.copybook_exts if self.config.copybook_exts else None,
+                    ignore_syntax_errors=self.config.ignore_syntax_errors,
+                    jar_path=self.config.jar_path,
+                    runner_cp=self.config.runner_cp,
+                    java_exe=self.config.java_exe,
+                    extra_java_args=self.config.java_args,
+                    cache_manager=cache_manager,
+                )
+                m = ProgramModel.from_dict(raw_dict)
+                pid = m.program_id or c_file.stem
+                p_res = ProgramResult(
+                    program_id=pid,
+                    source_path=c_file,
+                    status="SUCCESS",
+                    model=m,
+                )
+                if out_file and not (self.config.generate_graph or self.config.generate_dictionary or self.config.generate_reachability or self.config.cfg_target):
+                    out_file.write_text(json.dumps(raw_dict, indent=2), encoding="utf-8")
+                    p_res.artifacts["ir"] = str(out_file)
+                elif out_dir:
+                    ir_dest = (ir_dir or out_dir) / f"{pid}.json"
+                    ir_dest.write_text(json.dumps(raw_dict, indent=2), encoding="utf-8")
+                    p_res.artifacts["ir"] = str(ir_dest.relative_to(out_dir)).replace("\\", "/")
+                program_results[pid] = p_res
+                hydrated_programs.append(m)
+            except Exception as e:
+                p_res = ProgramResult(
+                    program_id=c_file.stem,
+                    source_path=c_file,
+                    status="FAILED",
+                    error=str(e),
+                )
+                program_results[c_file.stem] = p_res
+
+        # 5. Parsing JCL batch jobs
+        job_results: Dict[str, JobResult] = {}
+        hydrated_jobs: List[JclJobModel] = []
+        known_progs = [p.program_id for p in hydrated_programs if p.program_id]
+
+        if jcl_files:
+            emit(ProgressEventType.PARSE_STARTED, f"Parsing {len(jcl_files)} JCL batch jobs...")
+            for j_idx, jcl_path in enumerate(jcl_files, 1):
+                try:
+                    job_model = parse_jcl(jcl_path, cache_manager=cache_manager)
+                    j_name = job_model.job_name or jcl_path.stem
+                    j_res = JobResult(
+                        job_name=j_name,
+                        source_path=jcl_path,
+                        status="SUCCESS",
+                        model=job_model,
+                    )
+
+                    if out_dir:
+                        jcl_ir_filename = f"{j_name}_jcl.json"
+                        (out_dir / jcl_ir_filename).write_text(json.dumps(job_model.to_dict(), indent=2), encoding="utf-8")
+                        j_res.artifacts["ir"] = jcl_ir_filename
+
+                        jcl_graph_filename = f"{j_name}_jcl_graph.json"
+                        (out_dir / jcl_graph_filename).write_text(render_jcl_graph_json(job_model), encoding="utf-8")
+                        j_res.artifacts["graph"] = jcl_graph_filename
+
+                        jcl_src_filename = f"{j_name}.jcl.txt"
+                        (out_dir / jcl_src_filename).write_text(jcl_path.read_text(encoding="utf-8", errors="replace"), encoding="utf-8")
+                        j_res.artifacts["source"] = jcl_src_filename
+
+                        jcl_html_filename = f"{j_name}_job.html"
+                        (out_dir / jcl_html_filename).write_text(
+                            render_jcl_html(job_model, manifest_program_ids=known_progs, assets_rel_path="assets"),
+                            encoding="utf-8",
+                        )
+                        j_res.artifacts["html"] = jcl_html_filename
+
+                    job_results[j_name] = j_res
+                    hydrated_jobs.append(job_model)
+                    emit(ProgressEventType.JOB_PARSED, f"[{j_idx}/{len(jcl_files)}] {j_name}: {len(job_model.steps)} steps parsed")
+                except Exception as e:
+                    j_res = JobResult(
+                        job_name=jcl_path.stem,
+                        source_path=jcl_path,
+                        status="FAILED",
+                        error=str(e),
+                    )
+                    job_results[jcl_path.stem] = j_res
+                    emit(ProgressEventType.LOG_MESSAGE, f"Error parsing JCL file {jcl_path.name}: {e}", level="WARNING")
+
+        # 6. Portfolio Cross-Reference Linking
+        portfolio: Optional[PortfolioModel] = None
+        portfolio_dict: Optional[Dict[str, Any]] = None
+        if hydrated_programs and hydrated_jobs:
+            emit(ProgressEventType.PORTFOLIO_LINKED, "Cross-referencing JCL batch jobs with COBOL programs and datasets...")
+            portfolio = link_portfolio(hydrated_programs, hydrated_jobs)
+            portfolio_dict = {
+                "summary": portfolio.summary.model_dump(),
+                "lineage": {k: v.model_dump() for k, v in portfolio.lineage.items()},
+            }
+            emit(
+                ProgressEventType.PORTFOLIO_LINKED,
+                f"Portfolio linked: {portfolio.summary.linked_programs}/{len(hydrated_programs)} programs bound to JCL jobs, {portfolio.summary.total_datasets} datasets mapped.",
+                payload=portfolio_dict,
+            )
+
+        # 7. Artifact Generation
+        self._generate_artifacts(
+            is_batch=is_batch,
+            program_results=program_results,
+            out_dir=out_dir,
+            out_file=out_file,
+            portfolio=portfolio,
+            effective_asset_mode=effective_asset_mode,
+            emit=emit,
+        )
+
+        # 8. Portal Generation (for batch mode)
+        manifest_data: Optional[Dict[str, Any]] = None
+        portal_file: Optional[Path] = None
+
+        should_gen_portal = self.config.generate_portal
+        if should_gen_portal is None:
+            should_gen_portal = is_batch
+
+        if should_gen_portal and out_dir:
+            manifest_programs = []
+            for p_res in program_results.values():
+                if p_res.status == "FAILED" or not p_res.model:
+                    manifest_programs.append({
+                        "program_id": p_res.program_id,
+                        "status": "FAILED",
+                        "error": p_res.error or "Unknown error",
+                        "artifacts": {},
+                    })
+                else:
+                    m = p_res.model
+                    prog_file_mappings = [m_entry.model_dump() for m_entry in portfolio.get_program_datasets(p_res.program_id)] if portfolio else []
+                    prog_invocations = portfolio.get_program_jobs(p_res.program_id) if portfolio else []
+                    total_stmts = sum(len(p.statements) for p in m.paragraphs)
+                    manifest_programs.append({
+                        "program_id": p_res.program_id,
+                        "total_paragraphs": len(m.paragraphs),
+                        "total_statements": total_stmts,
+                        "status": "SUCCESS",
+                        "jcl_invocations": prog_invocations,
+                        "file_mappings": prog_file_mappings,
+                        "artifacts": p_res.artifacts,
+                    })
+
+            manifest_jobs = []
+            for j_res in job_results.values():
+                if j_res.status == "SUCCESS" and j_res.model:
+                    j_model = j_res.model
+                    progs_run = [s.target for s in j_model.steps if s.step_type == "PGM" and s.target]
+                    manifest_jobs.append({
+                        "job_name": j_res.job_name,
+                        "source_file": j_res.source_path.name,
+                        "steps_count": len(j_model.steps),
+                        "programs_executed": progs_run,
+                        "artifacts": j_res.artifacts,
+                    })
+
+            total_dur_ms = round((time.perf_counter() - start_time) * 1000, 2)
+            manifest_data = {
+                "batch_summary": {
+                    "source_directory": str(target_path),
+                    "total_programs_found": len(cobol_files),
+                    "succeeded": sum(1 for p in program_results.values() if p.status == "SUCCESS"),
+                    "failed": sum(1 for p in program_results.values() if p.status == "FAILED"),
+                    "total_jobs_found": len(jcl_files),
+                    "format": self.config.format,
+                    "duration_ms": total_dur_ms,
+                },
+                "programs": manifest_programs,
+                "jobs": manifest_jobs,
+                "portfolio": portfolio_dict,
+            }
+            manifest_file = out_dir / "manifest.json"
+            manifest_file.write_text(json.dumps(manifest_data, indent=2), encoding="utf-8")
+
+            portal_file = out_dir / "index.html"
+            try:
+                generate_portal(manifest_data, output_path=portal_file)
+                manifest_data["batch_summary"]["portal"] = portal_file.name
+                manifest_file.write_text(json.dumps(manifest_data, indent=2), encoding="utf-8")
+                emit(ProgressEventType.PORTAL_ASSEMBLED, f"Documentation portal assembled at {portal_file}")
+            except Exception as e:
+                emit(ProgressEventType.LOG_MESSAGE, f"Failed to generate documentation portal: {e}", level="WARNING")
+
+        total_elapsed = (time.perf_counter() - start_time) * 1000
+        metrics = {"total_duration_ms": total_elapsed}
+
+        return PipelineResult(
+            target_path=target_path,
+            is_batch=is_batch,
+            programs=program_results,
+            jobs=job_results,
+            portfolio=portfolio,
+            output_directory=out_dir,
+            portal_index_path=portal_file,
+            manifest=manifest_data,
+            metrics=metrics,
+        )
+
+    def _discover_targets(self, target_path: Path) -> Tuple[List[Path], List[Path], bool]:
+        """Discovers COBOL and JCL targets from a file or directory."""
+        if target_path.is_file():
+            suf = target_path.suffix.lower()
+            if suf in COBOL_EXTENSIONS:
+                return [target_path], [], False
+            elif suf in JCL_EXTENSIONS:
+                return [], [target_path], False
+            elif suf == ".json":
+                return [], [], True
+            return [target_path], [], False
+
+        # Directory discovery
+        cobol_files = sorted([
+            p for p in target_path.rglob("*")
+            if p.is_file() and p.suffix.lower() in COBOL_EXTENSIONS
+        ])
+        jcl_files = sorted([
+            p for p in target_path.rglob("*")
+            if p.is_file() and p.suffix.lower() in JCL_EXTENSIONS
+        ])
+        return cobol_files, jcl_files, False
+
+    def _generate_artifacts(
+        self,
+        is_batch: bool,
+        program_results: Dict[str, ProgramResult],
+        out_dir: Optional[Path],
+        out_file: Optional[Path],
+        portfolio: Optional[PortfolioModel],
+        effective_asset_mode: AssetMode,
+        emit: Callable[..., None],
+    ) -> None:
+        """Dispatches artifact generation across COBOL programs."""
+        gen_graph = self.config.generate_graph
+        gen_dict = self.config.generate_dictionary
+        gen_reach = self.config.generate_reachability or self.config.save_transitions
+        cfg_target = self.config.cfg_target
+
+        if is_batch and not (gen_graph or gen_dict or gen_reach or cfg_target):
+            gen_graph = True
+            gen_dict = True
+
+        for p_res in program_results.values():
+            if p_res.status == "FAILED" or not p_res.model:
+                continue
+
+            model = p_res.model
+            prog_id = p_res.program_id
+
+            # Source code caching and copy
+            source_text: Optional[str] = None
+            try:
+                if p_res.source_path.exists() and p_res.source_path.suffix.lower() not in (".json",):
+                    source_text = p_res.source_path.read_text(encoding="utf-8", errors="replace")
+                    model.source_code = source_text
+                    if out_dir:
+                        source_filename = f"{prog_id}.txt"
+                        (out_dir / source_filename).write_text(source_text, encoding="utf-8")
+                        p_res.artifacts["source"] = source_filename
+            except Exception:
+                pass
+
+            prog_file_mappings = [m.model_dump() for m in portfolio.get_program_datasets(prog_id)] if portfolio else []
+
+            # 1. Data Dictionary
+            if gen_dict:
+                try:
+                    dict_fmt = self.config.dict_format.lower()
+                    ext = "md" if dict_fmt in ("markdown", "md") else dict_fmt
+                    dict_filename = f"{prog_id}_dict.{ext}"
+                    dict_content = generate_data_dictionary(
+                        model,
+                        format=dict_fmt,
+                        hide_fillers=self.config.hide_fillers,
+                        source_code=source_text,
+                        file_mappings=prog_file_mappings,
+                    )
+                    if out_dir:
+                        dict_dest = out_file if (not is_batch and out_file) else (out_dir / dict_filename)
+                        dict_dest.write_text(dict_content, encoding="utf-8")
+                        p_res.artifacts["data_dictionary"] = dict_filename
+
+                    # Generate interactive HTML dictionary for portal in batch mode
+                    if is_batch and dict_fmt != "html" and out_dir:
+                        html_dict_filename = f"{prog_id}_dict.html"
+                        html_dict_content = generate_data_dictionary(
+                            model,
+                            format="html",
+                            hide_fillers=self.config.hide_fillers,
+                            source_code=source_text,
+                            file_mappings=prog_file_mappings,
+                        )
+                        (out_dir / html_dict_filename).write_text(html_dict_content, encoding="utf-8")
+                        p_res.artifacts["data_dictionary_html"] = html_dict_filename
+
+                    emit(ProgressEventType.ARTIFACT_GENERATED, f"Generated Data Dictionary ({dict_fmt}) for {prog_id}", target_name=prog_id)
+                except Exception as e:
+                    emit(ProgressEventType.LOG_MESSAGE, f"Error generating data dictionary for {prog_id}: {e}", level="WARNING")
+
+            # 2. Call Graph
+            if gen_graph:
+                try:
+                    graph_fmt = self.config.graph_format.lower()
+                    graph_filename = f"{prog_id}.{graph_fmt}"
+                    graph_cfg = GraphConfig(
+                        hide_fallthrough=not self.config.show_fallthrough,
+                        collapse_exits=self.config.collapse_exits,
+                        enable_clustering=self.config.enable_clustering,
+                        cluster_mode=self.config.cluster_mode,
+                        compact_nodes=not self.config.detailed_nodes,
+                        concentrate=self.config.concentrate,
+                        splines=self.config.splines,
+                        initial_engine=self.config.graph_engine,
+                        hide_error_traps=not self.config.show_error_traps,
+                        enable_cloning=self.config.enable_cloning,
+                        clone_mode=self.config.clone_mode,
+                        clone_threshold=self.config.clone_threshold,
+                        ranker=self.config.ranker,
+                        nodesep=self.config.nodesep,
+                        ranksep=self.config.ranksep,
+                        dynamic_heuristics=self.config.dynamic_heuristics,
+                        asset_mode=effective_asset_mode.value,
+                        assets_rel_path="assets",
+                    )
+                    graph_content = generate_call_graph(
+                        model,
+                        format=graph_fmt,
+                        config=graph_cfg,
+                        rules=self.config.rules,
+                        source_code=source_text,
+                    )
+                    if out_dir:
+                        graph_dest = out_file if (not is_batch and out_file) else (out_dir / graph_filename)
+                        graph_dest.write_text(graph_content, encoding="utf-8")
+                        p_res.artifacts["call_graph"] = graph_filename
+                    emit(ProgressEventType.ARTIFACT_GENERATED, f"Generated Call Graph ({graph_fmt}) for {prog_id}", target_name=prog_id)
+                except Exception as e:
+                    emit(ProgressEventType.LOG_MESSAGE, f"Error generating call graph for {prog_id}: {e}", level="WARNING")
+
+            # 3. Reachability Analysis
+            if gen_reach:
+                try:
+                    analyzer = PushdownReachabilityAnalyzer(model, rules=self.config.rules)
+                    reachability_model = analyzer.analyze()
+                    if self.config.save_transitions and isinstance(self.config.save_transitions, (str, Path)):
+                        reachability_model.to_json_file(self.config.save_transitions)
+                        emit(ProgressEventType.LOG_MESSAGE, f"Transitions saved -> {self.config.save_transitions}")
+                    reach_filename = f"{prog_id}_reachability.json"
+                    reach_content = reachability_model.model_dump_json(indent=2)
+                    if out_dir:
+                        reach_dest = out_file if (not is_batch and out_file) else (out_dir / reach_filename)
+                        reach_dest.write_text(reach_content, encoding="utf-8")
+                        p_res.artifacts["reachability"] = reach_filename
+                    emit(ProgressEventType.ARTIFACT_GENERATED, f"Generated Reachability Model for {prog_id}", target_name=prog_id)
+                except Exception as e:
+                    emit(ProgressEventType.LOG_MESSAGE, f"Error generating reachability for {prog_id}: {e}", level="WARNING")
+
+            # 4. Procedure CFG
+            if cfg_target:
+                try:
+                    target_name = cfg_target.strip()
+                    cfg_filename = f"{prog_id}_cfg.json"
+                    if target_name.lower() == "all":
+                        all_cfgs = {}
+                        for p in model.paragraphs:
+                            p_cfg = build_procedure_cfg(model.program_id, p, rules=self.config.rules)
+                            all_cfgs[p.name] = p_cfg.to_cytoscape_elements()
+                        cfg_content = json.dumps(all_cfgs, indent=2)
+                    else:
+                        para = model.get_paragraph(target_name)
+                        if not para:
+                            for s in model.sections:
+                                if s.name.upper().strip() == target_name.upper():
+                                    para = ParagraphNode(name=s.name, location=s.location, statements=s.statements)
+                                    break
+                        if para:
+                            p_cfg = build_procedure_cfg(model.program_id, para, rules=self.config.rules)
+                            cfg_content = p_cfg.to_cytoscape_json()
+                        else:
+                            cfg_content = json.dumps({"error": f"Paragraph or section '{target_name}' not found."})
+
+                    if out_dir:
+                        cfg_dest = out_file if (not is_batch and out_file) else (out_dir / cfg_filename)
+                        cfg_dest.write_text(cfg_content, encoding="utf-8")
+                        p_res.artifacts["cfg"] = cfg_filename
+                    emit(ProgressEventType.ARTIFACT_GENERATED, f"Generated CFG for {prog_id} ({target_name})", target_name=prog_id)
+                except Exception as e:
+                    emit(ProgressEventType.LOG_MESSAGE, f"Error generating CFG for {prog_id}: {e}", level="WARNING")
+
+
+def run_batch_directory(
+    input_path: Union[str, Path],
+    args: Any,
+    rules: Optional[Any] = None,
+    log_info: Optional[Callable[[str], None]] = None,
+    log_verbose: Optional[Callable[[str], None]] = None,
+    overall_start: Optional[float] = None,
+) -> int:
+    """Convenience functional wrapper executing the pipeline in batch directory mode."""
+    if log_info is None:
+        log_info = lambda msg: logger.info(msg)
+    if log_verbose is None:
+        log_verbose = lambda msg: logger.debug(msg)
+
+    config = PipelineConfig.from_args(args, rules=rules)
+    out_dir = getattr(args, "output", None)
+
+    def on_progress(evt: ProgressEvent) -> None:
+        if evt.level == "VERBOSE":
+            log_verbose(evt.message)
+        else:
+            log_info(evt.message)
+
+    try:
+        result = AnalysisPipeline.run(
+            target=input_path,
+            config=config,
+            output_dir=out_dir,
+            on_progress=on_progress,
+        )
+        return result.exit_code
+    except FileNotFoundError as e:
+        logger.error(f"Target not found: {e}")
+        return 2
+    except (EnvironmentError, RuntimeError) as e:
+        logger.error(f"Execution error: {e}")
+        return 4
+    except Exception as e:
+        logger.error(f"Unexpected error during batch execution: {e}")
+        return 1

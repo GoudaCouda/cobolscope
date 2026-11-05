@@ -28,6 +28,7 @@ from cobolscope.models import (
     ExecSqlStatementNode,
     ExecCicsStatementNode,
     ExecSqlImsStatementNode,
+    SearchStatementNode,
     ExitStatementNode,
     GobackStatementNode,
     StopStatementNode,
@@ -40,21 +41,23 @@ from .models import (
     CallGraphNode,
     GraphEdgeType,
     GraphNodeType,
+    GraphConfig,
 )
 from .classifier import CLUSTER_THEMES, ParagraphClassifier
+from .heuristics import compute_graph_metrics, calculate_layout_heuristics, GraphMetrics, LayoutHeuristics
+from .cloning import identify_clone_candidates, apply_node_cloning
 from .renderers import (
     render_dot,
     render_svg,
     render_html,
     render_cytoscape_elements,
     render_cytoscape_json,
+    render_call_graph,
 )
 from .cfg_builder import build_procedure_cfg, IntraprocedureCfg
 from .termination import TerminationClassifier
 from cobolscope.rules import GlobalRules, EffectiveProgramRules
 from .utils import tarjan_scc
-from .heuristics import compute_graph_metrics, calculate_layout_heuristics, GraphMetrics, LayoutHeuristics
-from .cloning import identify_clone_candidates, apply_node_cloning
 from cobolscope.assets import AssetMode
 
 
@@ -76,72 +79,71 @@ def is_section_based_program(model: ProgramModel) -> bool:
     return len(model.sections) > 1 and any(len(s.paragraph_names) > 0 for s in model.sections)
 
 
-class CallGraphGenerator:
+
+class CallGraphBuilder:
     """
     Transforms canonical ProgramModel into a structured Level-2 CallGraph,
     evaluating inter-routine calls, PERFORM THRU sequences, and functional clusters.
+    Decoupled from artifact rendering and presentation formatting.
     """
 
     def __init__(
         self,
-        model: ProgramModel,
-        hide_fallthrough: bool = True,
-        collapse_exits: bool = True,
-        enable_clustering: bool = False,
-        cluster_mode: str = "none",
-        compact_nodes: bool = True,
-        concentrate: bool = True,
-        splines: str = "spline",
+        config: Optional[GraphConfig] = None,
         rules: Optional[Union[GlobalRules, EffectiveProgramRules]] = None,
-        hide_error_traps: bool = True,
         source_code: Optional[str] = None,
-        enable_cloning: bool = False,
-        clone_mode: str = "section",
-        clone_threshold: int = 3,
-        ranker: Optional[str] = None,
-        nodesep: Optional[float] = None,
-        ranksep: Optional[float] = None,
-        dynamic_heuristics: bool = True,
-    ):
-        self.model = model
+    ) -> None:
+        self.config = config.model_copy() if config else GraphConfig()
         self.rules = rules
-        if source_code is not None:
-            self.source_code = source_code
-        else:
-            self.source_code = getattr(self.model, "source_code", None)
-            if not self.source_code and hasattr(self.model, "get_source_text"):
-                self.source_code = self.model.get_source_text()
-        self.hide_fallthrough = hide_fallthrough
-        self.collapse_exits = collapse_exits
-        self.compact_nodes = compact_nodes
-        self.concentrate = concentrate
-        self.splines = splines
-        self.cluster_mode = (cluster_mode or "auto").lower().strip()
-        self.hide_error_traps = hide_error_traps
+        self.source_code = source_code
+
+        self.hide_fallthrough = self.config.hide_fallthrough
+        self.collapse_exits = self.config.collapse_exits
+        self.compact_nodes = self.config.compact_nodes
+        self.concentrate = self.config.concentrate
+        self.splines = self.config.splines
+        self.cluster_mode = (self.config.cluster_mode or "auto").lower().strip()
+        self.hide_error_traps = self.config.hide_error_traps
         self.hidden_error_nodes: Set[str] = set()
 
-        self.enable_cloning = enable_cloning
-        self.clone_mode = clone_mode
-        self.clone_threshold = clone_threshold
-        self.ranker = ranker
-        self.nodesep = nodesep
-        self.ranksep = ranksep
-        self.dynamic_heuristics = dynamic_heuristics
+        self.enable_cloning = self.config.enable_cloning
+        self.clone_mode = self.config.clone_mode
+        self.clone_threshold = self.config.clone_threshold
+        self.ranker = self.config.ranker
+        self.nodesep = self.config.nodesep
+        self.ranksep = self.config.ranksep
+        self.dynamic_heuristics = self.config.dynamic_heuristics
+        self.enable_clustering = self.config.enable_clustering
 
-        is_section_based = is_section_based_program(self.model)
-        if not enable_clustering or self.cluster_mode == "none":
+        self.model: Optional[ProgramModel] = None
+        self.canonical_graph: Optional[CallGraph] = None
+        self.cloned_graph: Optional[CallGraph] = None
+        self.graph: Optional[CallGraph] = None
+        self.clone_candidates: List[str] = []
+        self.metrics: Optional[GraphMetrics] = None
+        self.heuristics: Optional[LayoutHeuristics] = None
+        self.termination_classifier: Optional[TerminationClassifier] = None
+        self._cfg_cache: Dict[str, IntraprocedureCfg] = {}
+
+    def build(self, model: ProgramModel) -> CallGraph:
+        """Constructs and returns the CallGraph for the given ProgramModel."""
+        self.model = model
+        if self.source_code is None:
+            self.source_code = getattr(model, "source_code", None)
+            if not self.source_code and hasattr(model, "get_source_text"):
+                self.source_code = model.get_source_text()
+
+        is_section_based = is_section_based_program(model)
+        if not self.config.enable_clustering or self.cluster_mode == "none":
             self.enable_clustering = False
         elif self.cluster_mode == "sections":
-            self.enable_clustering = is_section_based or len(self.model.sections) > 1
+            self.enable_clustering = is_section_based or len(model.sections) > 1
         elif self.cluster_mode == "semantic":
             self.enable_clustering = True
         else:  # "auto"
             self.enable_clustering = is_section_based
 
-        self._dot_cache: Optional[str] = None
-        self._svg_cache: Optional[str] = None
-        self._cfg_cache: Dict[str, IntraprocedureCfg] = {}
-        self.canonical_graph: CallGraph = self._build_graph()
+        self.canonical_graph = self._build_graph()
 
         self.clone_candidates = identify_clone_candidates(
             self.canonical_graph,
@@ -161,8 +163,8 @@ class CallGraphGenerator:
         else:
             self.graph = self.canonical_graph
 
-        self.metrics: GraphMetrics = compute_graph_metrics(self.graph)
-        self.heuristics: LayoutHeuristics = calculate_layout_heuristics(
+        self.metrics = compute_graph_metrics(self.graph)
+        self.heuristics = calculate_layout_heuristics(
             self.metrics,
             compact_nodes=self.compact_nodes,
             requested_splines=self.splines if self.splines != "spline" else None,
@@ -175,16 +177,7 @@ class CallGraphGenerator:
         if self.ranker is not None:
             self.heuristics.ranker = self.ranker
 
-        self.canonical_cyto_elements = render_cytoscape_elements(
-            self.canonical_graph, enable_clustering=self.enable_clustering
-        )
-        if self.cloned_graph.cloned_node_count > 0:
-            self.cloned_cyto_elements = render_cytoscape_elements(
-                self.cloned_graph, enable_clustering=self.enable_clustering
-            )
-        else:
-            self.cloned_cyto_elements = []
-
+        return self.graph
 
     def _extract_linear_statement_item(self, stmt: AnyStatementNode) -> Dict[str, Any]:
         verb = (stmt.type or "STATEMENT").upper()
@@ -344,17 +337,16 @@ class CallGraphGenerator:
                 end_line = s.location.end_line if s.location else 0
                 source_file = s.location.source_file if (s.location and s.location.source_file) else ""
 
-                # Compute Level 3 Intra-Procedural CFG metadata for Section
-                pseudo_p = ParagraphNode(name=s.name, location=s.location, statements=all_stmts)
-                paras_in_sec = [p_obj for pn in s.paragraph_names if (p_obj := self.model.get_paragraph(pn))]
-                s_cfg = build_procedure_cfg(
-                    self.model.program_id,
-                    pseudo_p,
-                    paragraphs_in_section=paras_in_sec if paras_in_sec else None,
-                    classifier=self.termination_classifier,
-                )
-                self._cfg_cache[proc_key] = s_cfg
-                s_cfg_elements = s_cfg.to_cytoscape_elements() if s_cfg.is_eligible else []
+                # Determine Level 3 Intra-Procedural CFG eligibility (lazy evaluation)
+                is_cfg_eligible = bool(stmt_count > 0 and cc > 1)
+                if stmt_count == 0:
+                    cfg_eligibility_reason = "Empty procedure (0 statements)."
+                elif cc == 1:
+                    cfg_eligibility_reason = (
+                        f"Linear routine with no conditional branches (CC: 1, {stmt_count} statements) - flowchart omitted."
+                    )
+                else:
+                    cfg_eligibility_reason = ""
                 s_linear_stmts = [self._extract_linear_statement_item(stm) for stm in all_stmts]
 
                 node = CallGraphNode(
@@ -375,9 +367,9 @@ class CallGraphGenerator:
                     source_field_ids=sorted(list(src_fields)),
                     target_field_ids=sorted(list(tgt_fields)),
                     collapsed_exit_nodes=exit_paras,
-                    is_cfg_eligible=s_cfg.is_eligible,
-                    cfg_eligibility_reason=s_cfg.eligibility_reason,
-                    cfg_elements=s_cfg_elements,
+                    is_cfg_eligible=is_cfg_eligible,
+                    cfg_eligibility_reason=cfg_eligibility_reason,
+                    cfg_elements=[],
                     cfg_linear_statements=s_linear_stmts,
                 )
                 nodes[proc_key] = node
@@ -484,16 +476,16 @@ class CallGraphGenerator:
                 source_file = p.location.source_file if (p.location and p.location.source_file) else ""
                 is_unreachable = p_name_up in reachability_model.unreachable_paragraphs
 
-                # Compute Level 3 Intra-Procedural CFG metadata
-                p_cfg = build_procedure_cfg(
-                    self.model.program_id,
-                    p,
-                    classifier=self.termination_classifier,
-                )
-                self._cfg_cache[p_name_up] = p_cfg
-                is_cfg_eligible = p_cfg.is_eligible
-                cfg_eligibility_reason = p_cfg.eligibility_reason
-                cfg_elements = p_cfg.to_cytoscape_elements() if p_cfg.is_eligible else []
+                # Determine Level 3 Intra-Procedural CFG eligibility (lazy evaluation)
+                is_cfg_eligible = bool(stmt_count > 0 and cc > 1)
+                if stmt_count == 0:
+                    cfg_eligibility_reason = "Empty procedure (0 statements)."
+                elif cc == 1:
+                    cfg_eligibility_reason = (
+                        f"Linear routine with no conditional branches (CC: 1, {stmt_count} statements) - flowchart omitted."
+                    )
+                else:
+                    cfg_eligibility_reason = ""
                 cfg_linear_stmts = [self._extract_linear_statement_item(s) for s in p.statements]
 
                 node = CallGraphNode(
@@ -518,7 +510,7 @@ class CallGraphGenerator:
                     fallthrough_successor=p.fallthrough_successor,
                     is_cfg_eligible=is_cfg_eligible,
                     cfg_eligibility_reason=cfg_eligibility_reason,
-                    cfg_elements=cfg_elements,
+                    cfg_elements=[],
                     cfg_linear_statements=cfg_linear_stmts,
                 )
                 nodes[p_name_up] = node
@@ -740,57 +732,6 @@ class CallGraphGenerator:
         scc_res = tarjan_scc(nodes.keys(), lambda u: adj.get(u, []))
         return scc_res.max_depth, scc_res.has_cycles, scc_res.cycles, scc_res.sccs
 
-    def to_dot(
-        self,
-        compact_nodes: Optional[bool] = None,
-        concentrate: Optional[bool] = None,
-        splines: Optional[str] = None,
-        ranker: Optional[str] = None,
-        nodesep: Optional[float] = None,
-        ranksep: Optional[float] = None,
-        dynamic_heuristics: Optional[bool] = None,
-    ) -> str:
-        c_nodes = self.compact_nodes if compact_nodes is None else compact_nodes
-        conc = self.concentrate if concentrate is None else concentrate
-        spl = self.splines if splines is None else splines
-        rnk = self.ranker if ranker is None else ranker
-        nsep = self.nodesep if nodesep is None else nodesep
-        rsep = self.ranksep if ranksep is None else ranksep
-        dyn = self.dynamic_heuristics if dynamic_heuristics is None else dynamic_heuristics
-
-        return render_dot(
-            self.graph,
-            enable_clustering=self.enable_clustering,
-            compact_nodes=c_nodes,
-            concentrate=conc,
-            splines=spl,
-            ranker=rnk,
-            nodesep=nsep,
-            ranksep=rsep,
-            dynamic_heuristics=dyn,
-        )
-
-    def to_svg(
-        self,
-        compact_nodes: Optional[bool] = None,
-        concentrate: Optional[bool] = None,
-        splines: Optional[str] = None,
-        ranker: Optional[str] = None,
-        nodesep: Optional[float] = None,
-        ranksep: Optional[float] = None,
-        dynamic_heuristics: Optional[bool] = None,
-    ) -> str:
-        dot_code = self.to_dot(
-            compact_nodes=compact_nodes,
-            concentrate=concentrate,
-            splines=splines,
-            ranker=ranker,
-            nodesep=nodesep,
-            ranksep=ranksep,
-            dynamic_heuristics=dynamic_heuristics,
-        )
-        return render_svg(dot_code)
-
     def get_procedure_cfg(self, proc_name: str) -> Optional[IntraprocedureCfg]:
         """
         Builds and returns the Level 3 Intra-Procedural CFG for the specified procedure.
@@ -801,22 +742,27 @@ class CallGraphGenerator:
             return self._cfg_cache[name_up]
 
         term_clf = getattr(self, "termination_classifier", None)
-        para = self.model.get_paragraph(proc_name)
+        model = getattr(self, "model", None)
+        if not model:
+            return None
+
+        para = model.get_paragraph(proc_name)
+        prog_id = (self.graph.program_id if self.graph else model.program_id) or "PROGRAM"
         if para:
-            cfg = build_procedure_cfg(self.graph.program_id, para, classifier=term_clf)
+            cfg = build_procedure_cfg(prog_id, para, classifier=term_clf)
             self._cfg_cache[name_up] = cfg
             return cfg
 
-        for s in self.model.sections:
+        for s in model.sections:
             if s.name.upper().strip() == name_up:
                 pseudo_p = ParagraphNode(
                     name=s.name,
                     location=s.location,
                     statements=s.statements,
                 )
-                paras_in_sec = [p_obj for pn in s.paragraph_names if (p_obj := self.model.get_paragraph(pn))]
+                paras_in_sec = [p_obj for pn in s.paragraph_names if (p_obj := model.get_paragraph(pn))]
                 cfg = build_procedure_cfg(
-                    self.graph.program_id,
+                    prog_id,
                     pseudo_p,
                     paragraphs_in_section=paras_in_sec if paras_in_sec else None,
                     classifier=term_clf,
@@ -825,113 +771,248 @@ class CallGraphGenerator:
                 return cfg
         return None
 
+
+class CallGraphGenerator(CallGraphBuilder):
+    """
+    Backwards-compatible facade over CallGraphBuilder and visual renderers.
+    """
+
+    def __init__(
+        self,
+        model: ProgramModel,
+        config: Optional[GraphConfig] = None,
+        hide_fallthrough: Optional[bool] = None,
+        collapse_exits: Optional[bool] = None,
+        enable_clustering: Optional[bool] = None,
+        cluster_mode: Optional[str] = None,
+        compact_nodes: Optional[bool] = None,
+        concentrate: Optional[bool] = None,
+        splines: Optional[str] = None,
+        rules: Optional[Union[GlobalRules, EffectiveProgramRules]] = None,
+        hide_error_traps: Optional[bool] = None,
+        source_code: Optional[str] = None,
+        enable_cloning: Optional[bool] = None,
+        clone_mode: Optional[str] = None,
+        clone_threshold: Optional[int] = None,
+        ranker: Optional[str] = None,
+        nodesep: Optional[float] = None,
+        ranksep: Optional[float] = None,
+        dynamic_heuristics: Optional[bool] = None,
+        initial_engine: Optional[str] = None,
+        asset_mode: Optional[Union[str, AssetMode]] = None,
+        assets_rel_path: Optional[str] = None,
+        **kwargs,
+    ):
+        base_cfg = config.model_copy() if config else GraphConfig()
+
+        if hide_fallthrough is not None:
+            base_cfg.hide_fallthrough = hide_fallthrough
+        if collapse_exits is not None:
+            base_cfg.collapse_exits = collapse_exits
+        if enable_clustering is not None:
+            base_cfg.enable_clustering = enable_clustering
+        if cluster_mode is not None:
+            base_cfg.cluster_mode = cluster_mode
+        if compact_nodes is not None:
+            base_cfg.compact_nodes = compact_nodes
+        if concentrate is not None:
+            base_cfg.concentrate = concentrate
+        if splines is not None:
+            base_cfg.splines = splines
+        if hide_error_traps is not None:
+            base_cfg.hide_error_traps = hide_error_traps
+        if enable_cloning is not None:
+            base_cfg.enable_cloning = enable_cloning
+        if clone_mode is not None:
+            base_cfg.clone_mode = clone_mode
+        if clone_threshold is not None:
+            base_cfg.clone_threshold = clone_threshold
+        if ranker is not None:
+            base_cfg.ranker = ranker
+        if nodesep is not None:
+            base_cfg.nodesep = nodesep
+        if ranksep is not None:
+            base_cfg.ranksep = ranksep
+        if dynamic_heuristics is not None:
+            base_cfg.dynamic_heuristics = dynamic_heuristics
+        if initial_engine is not None:
+            base_cfg.initial_engine = initial_engine
+        if asset_mode is not None:
+            base_cfg.asset_mode = asset_mode
+        if assets_rel_path is not None:
+            base_cfg.assets_rel_path = assets_rel_path
+
+        super().__init__(config=base_cfg, rules=rules, source_code=source_code)
+        self.initial_engine = base_cfg.initial_engine
+        self.asset_mode = base_cfg.asset_mode
+        self.assets_rel_path = base_cfg.assets_rel_path
+
+        self.build(model)
+
+        self.canonical_cyto_elements = render_cytoscape_elements(
+            self.canonical_graph, enable_clustering=self.enable_clustering
+        )
+        if self.cloned_graph.cloned_node_count > 0:
+            self.cloned_cyto_elements = render_cytoscape_elements(
+                self.cloned_graph, enable_clustering=self.enable_clustering
+            )
+        else:
+            self.cloned_cyto_elements = []
+
+    def to_dot(self, **kwargs) -> str:
+        return render_call_graph(self.graph, format="dot", config=self.config, **kwargs)
+
+    def to_svg(self, **kwargs) -> str:
+        return render_call_graph(self.graph, format="svg", config=self.config, **kwargs)
+
     def to_cytoscape_elements(self) -> List[Dict[str, Any]]:
         """
         Converts the CallGraph into a list of Cytoscape.js elements (compound parent
         clusters, routine nodes, and directed control transfer edges).
+        Populates Level 3 CFG elements lazily for eligible procedures.
         """
+        for n in self.graph.nodes.values():
+            if n.is_cfg_eligible and not n.cfg_elements:
+                cfg = self.get_procedure_cfg(n.name)
+                if cfg and cfg.is_eligible:
+                    n.cfg_elements = cfg.to_cytoscape_elements()
         return render_cytoscape_elements(self.graph, enable_clustering=self.enable_clustering)
 
     def to_cytoscape_json(self, indent: int = 2) -> str:
         """Returns the Cytoscape.js elements serialized as a JSON string."""
-        return render_cytoscape_json(self.graph, enable_clustering=self.enable_clustering, indent=indent)
+        return render_call_graph(self.graph, format="cytoscape", config=self.config)
 
     def to_html(
         self,
         svg_content: Optional[str] = None,
-        initial_engine: str = "cytoscape",
-        asset_mode: Union[str, AssetMode] = "inline",
-        assets_rel_path: str = "assets",
+        initial_engine: Optional[str] = None,
+        asset_mode: Optional[Union[str, AssetMode]] = None,
+        assets_rel_path: Optional[str] = None,
+        **kwargs,
     ) -> str:
         cyto_elements = self.to_cytoscape_elements()
         return render_html(
             self.graph,
-            dot_code=self._dot_cache if self._dot_cache is not None else "",
-            svg_content=svg_content or self._svg_cache or "",
+            dot_code=self.to_dot(),
+            svg_content=svg_content or "",
             cyto_elements=cyto_elements,
-            initial_engine=initial_engine,
+            initial_engine=initial_engine or self.initial_engine,
             heuristics=self.heuristics,
             metrics=self.metrics,
             cloned_elements=self.cloned_cyto_elements,
             canonical_elements=self.canonical_cyto_elements,
             enable_cloning=self.enable_cloning,
-            asset_mode=asset_mode,
-            assets_rel_path=assets_rel_path,
+            asset_mode=asset_mode or self.asset_mode,
+            assets_rel_path=assets_rel_path or self.assets_rel_path,
         )
 
     def to_json(self, indent: int = 2) -> str:
         return self.graph.model_dump_json(indent=indent)
 
 
+def build_call_graph(
+    model: ProgramModel,
+    config: Optional[GraphConfig] = None,
+    rules: Optional[Union[GlobalRules, EffectiveProgramRules]] = None,
+    source_code: Optional[str] = None,
+    **kwargs,
+) -> CallGraph:
+    """
+    Constructs a CallGraph domain model from a ProgramModel and configuration.
+    Direct deep seam for structural analysis decoupled from rendering.
+    """
+    cfg = config.model_copy() if config else GraphConfig()
+    for k, v in kwargs.items():
+        if hasattr(cfg, k) and v is not None:
+            setattr(cfg, k, v)
+    builder = CallGraphBuilder(config=cfg, rules=rules, source_code=source_code)
+    return builder.build(model)
+
+
 def generate_call_graph(
     model: ProgramModel,
     format: str = "html",
-    hide_fallthrough: bool = True,
-    collapse_exits: bool = True,
-    enable_clustering: bool = False,
-    cluster_mode: str = "none",
-    compact_nodes: bool = True,
-    concentrate: bool = True,
-    splines: str = "spline",
-    initial_engine: str = "cytoscape",
+    config: Optional[GraphConfig] = None,
+    hide_fallthrough: Optional[bool] = None,
+    collapse_exits: Optional[bool] = None,
+    enable_clustering: Optional[bool] = None,
+    cluster_mode: Optional[str] = None,
+    compact_nodes: Optional[bool] = None,
+    concentrate: Optional[bool] = None,
+    splines: Optional[str] = None,
+    initial_engine: Optional[str] = None,
     rules: Optional[Union[GlobalRules, EffectiveProgramRules]] = None,
     output_path: Optional[Union[str, Path]] = None,
-    hide_error_traps: bool = True,
+    hide_error_traps: Optional[bool] = None,
     source_code: Optional[str] = None,
-    enable_cloning: bool = False,
-    clone_mode: str = "section",
-    clone_threshold: int = 3,
+    enable_cloning: Optional[bool] = None,
+    clone_mode: Optional[str] = None,
+    clone_threshold: Optional[int] = None,
     ranker: Optional[str] = None,
     nodesep: Optional[float] = None,
     ranksep: Optional[float] = None,
-    dynamic_heuristics: bool = True,
-    asset_mode: Union[str, AssetMode] = "inline",
-    assets_rel_path: str = "assets",
+    dynamic_heuristics: Optional[bool] = None,
+    asset_mode: Optional[Union[str, AssetMode]] = None,
+    assets_rel_path: Optional[str] = None,
+    **kwargs,
 ) -> str:
     """
     Convenience functional API to generate Level-2 Procedure Call Graphs
     in HTML (default Cytoscape), SVG, DOT, Cytoscape JSON, or JSON formats.
+    Direct composition of build_call_graph and render_call_graph.
     """
-    generator = CallGraphGenerator(
+    base_cfg = config.model_copy() if config else GraphConfig()
+    if hide_fallthrough is not None:
+        base_cfg.hide_fallthrough = hide_fallthrough
+    if collapse_exits is not None:
+        base_cfg.collapse_exits = collapse_exits
+    if enable_clustering is not None:
+        base_cfg.enable_clustering = enable_clustering
+    if cluster_mode is not None:
+        base_cfg.cluster_mode = cluster_mode
+    if compact_nodes is not None:
+        base_cfg.compact_nodes = compact_nodes
+    if concentrate is not None:
+        base_cfg.concentrate = concentrate
+    if splines is not None:
+        base_cfg.splines = splines
+    if hide_error_traps is not None:
+        base_cfg.hide_error_traps = hide_error_traps
+    if enable_cloning is not None:
+        base_cfg.enable_cloning = enable_cloning
+    if clone_mode is not None:
+        base_cfg.clone_mode = clone_mode
+    if clone_threshold is not None:
+        base_cfg.clone_threshold = clone_threshold
+    if ranker is not None:
+        base_cfg.ranker = ranker
+    if nodesep is not None:
+        base_cfg.nodesep = nodesep
+    if ranksep is not None:
+        base_cfg.ranksep = ranksep
+    if dynamic_heuristics is not None:
+        base_cfg.dynamic_heuristics = dynamic_heuristics
+    if initial_engine is not None:
+        base_cfg.initial_engine = initial_engine
+    if asset_mode is not None:
+        base_cfg.asset_mode = asset_mode
+    if assets_rel_path is not None:
+        base_cfg.assets_rel_path = assets_rel_path
+
+    graph = build_call_graph(
         model=model,
-        hide_fallthrough=hide_fallthrough,
-        collapse_exits=collapse_exits,
-        enable_clustering=enable_clustering,
-        cluster_mode=cluster_mode,
-        compact_nodes=compact_nodes,
-        concentrate=concentrate,
-        splines=splines,
+        config=base_cfg,
         rules=rules,
-        hide_error_traps=hide_error_traps,
         source_code=source_code,
-        enable_cloning=enable_cloning,
-        clone_mode=clone_mode,
-        clone_threshold=clone_threshold,
-        ranker=ranker,
-        nodesep=nodesep,
-        ranksep=ranksep,
-        dynamic_heuristics=dynamic_heuristics,
+        **kwargs,
     )
-
-
-    fmt = format.lower().strip()
-    if fmt in ("html", "htm"):
-        content = generator.to_html(initial_engine=initial_engine, asset_mode=asset_mode, assets_rel_path=assets_rel_path)
-    elif fmt in ("cytoscape", "cyto"):
-        content = generator.to_cytoscape_json()
-    elif fmt in ("svg", "image"):
-        content = generator.to_svg()
-    elif fmt in ("dot", "gv", "graphviz"):
-        content = generator.to_dot()
-    elif fmt in ("json", "ir"):
-        content = generator.to_json()
-    else:
-        content = generator.to_html(initial_engine=initial_engine, asset_mode=asset_mode, assets_rel_path=assets_rel_path)
-
-
-    if output_path:
-        out_file = Path(output_path)
-        out_file.parent.mkdir(parents=True, exist_ok=True)
-        out_file.write_text(content, encoding="utf-8")
-
-    return content
+    return render_call_graph(
+        graph=graph,
+        format=format,
+        config=base_cfg,
+        output_path=output_path,
+        initial_engine=initial_engine,
+        asset_mode=asset_mode,
+        assets_rel_path=assets_rel_path,
+        **kwargs,
+    )

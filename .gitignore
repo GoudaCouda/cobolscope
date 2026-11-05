@@ -24,3 +24,5 @@ new_site/
 *.patch
 /demo_portal/
 
+.cache/
+.scratch/

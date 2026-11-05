@@ -13,7 +13,7 @@ from typing import Any, Dict, List, Optional, Union
 
 import jinja2
 
-from .models import CallGraph, CallGraphNode, GraphNodeType, GraphEdgeType
+from .models import CallGraph, CallGraphNode, GraphNodeType, GraphEdgeType, GraphConfig
 from .classifier import CLUSTER_THEMES
 from cobolscope.assets import AssetMode, resolve_asset_mode, get_bundled_css, get_bundled_js
 
@@ -435,6 +435,22 @@ def render_cytoscape_json(
     return json.dumps(render_cytoscape_elements(graph, enable_clustering=enable_clustering), indent=indent)
 
 
+def get_jinja_environment() -> jinja2.Environment:
+    """Returns a shared, configured Jinja2 Environment for HTML template rendering."""
+    template_dir = Path(__file__).resolve().parent.parent / "templates"
+    try:
+        loader = jinja2.PackageLoader("cobolscope", "templates")
+    except Exception:
+        loader = jinja2.FileSystemLoader(str(template_dir))
+
+    return jinja2.Environment(
+        loader=loader,
+        autoescape=jinja2.select_autoescape(["html", "xml"]),
+        trim_blocks=True,
+        lstrip_blocks=True,
+    )
+
+
 def render_html(
     graph: CallGraph,
     dot_code: Optional[str] = None,
@@ -456,18 +472,7 @@ def render_html(
     if heuristics is None:
         heuristics = calculate_layout_heuristics(metrics, compact_nodes=True)
 
-    template_dir = Path(__file__).resolve().parent.parent / "templates"
-    try:
-        loader = jinja2.PackageLoader("cobolscope", "templates")
-    except Exception:
-        loader = jinja2.FileSystemLoader(str(template_dir))
-
-    env = jinja2.Environment(
-        loader=loader,
-        autoescape=jinja2.select_autoescape(["html", "xml"]),
-        trim_blocks=True,
-        lstrip_blocks=True,
-    )
+    env = get_jinja_environment()
 
     try:
         template = env.get_template("call_graph.html.j2")
@@ -553,3 +558,108 @@ _DEFAULT_CALL_GRAPH_HTML_TEMPLATE = """<!DOCTYPE html>
 </body>
 </html>
 """
+
+
+def render_call_graph(
+    graph: CallGraph,
+    format: str = "html",
+    config: Optional[GraphConfig] = None,
+    output_path: Optional[Union[str, Path]] = None,
+    initial_engine: Optional[str] = None,
+    asset_mode: Optional[Union[str, AssetMode]] = None,
+    assets_rel_path: Optional[str] = None,
+    **kwargs,
+) -> str:
+    """
+    Renders a CallGraph domain model into the requested visual format (HTML, SVG, DOT, Cytoscape JSON, or IR JSON).
+    Pure presentation seam operating directly on the CallGraph model.
+    """
+    cfg = config.model_copy() if config else GraphConfig()
+    for k, v in kwargs.items():
+        if hasattr(cfg, k) and v is not None:
+            setattr(cfg, k, v)
+
+    fmt = format.lower().strip()
+    active_engine = initial_engine or cfg.initial_engine
+    active_asset_mode = asset_mode or cfg.asset_mode
+    active_rel_path = assets_rel_path or cfg.assets_rel_path
+
+    if fmt in ("json", "ir"):
+        content = graph.model_dump_json(indent=2)
+    elif fmt in ("dot", "gv", "graphviz"):
+        content = render_dot(
+            graph,
+            enable_clustering=cfg.enable_clustering,
+            compact_nodes=cfg.compact_nodes,
+            concentrate=cfg.concentrate,
+            splines=cfg.splines,
+            ranker=cfg.ranker,
+            nodesep=cfg.nodesep,
+            ranksep=cfg.ranksep,
+            dynamic_heuristics=cfg.dynamic_heuristics,
+        )
+    elif fmt in ("svg", "image"):
+        dot_str = render_dot(
+            graph,
+            enable_clustering=cfg.enable_clustering,
+            compact_nodes=cfg.compact_nodes,
+            concentrate=cfg.concentrate,
+            splines=cfg.splines,
+            ranker=cfg.ranker,
+            nodesep=cfg.nodesep,
+            ranksep=cfg.ranksep,
+            dynamic_heuristics=cfg.dynamic_heuristics,
+        )
+        content = render_svg(dot_str)
+    elif fmt in ("cytoscape", "cyto"):
+        content = render_cytoscape_json(graph, enable_clustering=cfg.enable_clustering)
+    else:  # "html", "htm"
+        from .heuristics import compute_graph_metrics, calculate_layout_heuristics
+        metrics = compute_graph_metrics(graph)
+        heuristics = calculate_layout_heuristics(
+            metrics,
+            compact_nodes=cfg.compact_nodes,
+            requested_splines=cfg.splines if cfg.splines != "spline" else None,
+            requested_ranker=cfg.ranker,
+        )
+        if cfg.nodesep is not None:
+            heuristics.nodesep_in = cfg.nodesep
+        if cfg.ranksep is not None:
+            heuristics.ranksep_in = cfg.ranksep
+        if cfg.ranker is not None:
+            heuristics.ranker = cfg.ranker
+
+        cyto_elements = render_cytoscape_elements(graph, enable_clustering=cfg.enable_clustering)
+        dot_code = render_dot(
+            graph,
+            enable_clustering=cfg.enable_clustering,
+            compact_nodes=cfg.compact_nodes,
+            concentrate=cfg.concentrate,
+            splines=cfg.splines,
+            ranker=cfg.ranker,
+            nodesep=cfg.nodesep,
+            ranksep=cfg.ranksep,
+            dynamic_heuristics=cfg.dynamic_heuristics,
+        )
+
+        content = render_html(
+            graph,
+            dot_code=dot_code,
+            cyto_elements=cyto_elements,
+            initial_engine=active_engine,
+            heuristics=heuristics,
+            metrics=metrics,
+            cloned_elements=[],
+            canonical_elements=cyto_elements,
+            enable_cloning=cfg.enable_cloning,
+            asset_mode=active_asset_mode,
+            assets_rel_path=active_rel_path,
+        )
+
+    if output_path:
+        out_file = Path(output_path)
+        out_file.parent.mkdir(parents=True, exist_ok=True)
+        out_file.write_text(content, encoding="utf-8")
+
+    return content
+
