@@ -239,6 +239,7 @@ class AnalysisPipeline:
                         java_exe=self.config.java_exe,
                         extra_java_args=self.config.java_args,
                         on_progress=on_parser_bridge_progress,
+                        profile_jfr=self.config.profile_jfr,
                     )
                     parse_dur = (time.perf_counter() - parse_start) * 1000
                     emit(
@@ -309,6 +310,7 @@ class AnalysisPipeline:
                     java_exe=self.config.java_exe,
                     extra_java_args=self.config.java_args,
                     cache_manager=cache_manager,
+                    profile_jfr=self.config.profile_jfr,
                 )
                 m = ProgramModel.from_dict(raw_dict)
                 pid = m.program_id or c_file.stem

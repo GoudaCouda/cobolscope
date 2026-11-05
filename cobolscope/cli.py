@@ -342,6 +342,20 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help=argparse.SUPPRESS,
     )
     parser.add_argument(
+        "--java-opt",
+        action="append",
+        dest="java_opts",
+        default=[],
+        metavar="OPT",
+        help="Custom JVM argument passed to Java subprocess (e.g. -Xmx4g). Repeatable.",
+    )
+    parser.add_argument(
+        "--profile-jfr",
+        dest="profile_jfr",
+        metavar="PATH",
+        help="Record Java Flight Recorder (JFR) profile during ProLeap parsing to specified file.",
+    )
+    parser.add_argument(
         "--java-arg",
         action="append",
         dest="java_args",
@@ -353,8 +367,24 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
 
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
-    """Parses command line arguments."""
-    return build_arg_parser().parse_args(argv)
+    """Parses command line arguments, normalizing JVM option flags with dashed values."""
+    if argv is None:
+        raw_args = list(sys.argv[1:])
+    else:
+        raw_args = list(argv)
+
+    normalized: List[str] = []
+    i = 0
+    while i < len(raw_args):
+        arg = raw_args[i]
+        if arg in ("--java-opt", "--java-arg") and i + 1 < len(raw_args) and not raw_args[i + 1].startswith("--"):
+            normalized.append(f"{arg}={raw_args[i + 1]}")
+            i += 2
+        else:
+            normalized.append(arg)
+            i += 1
+
+    return build_arg_parser().parse_args(normalized)
 
 
 def _write_output(content: str, output_path: Optional[str]) -> None:

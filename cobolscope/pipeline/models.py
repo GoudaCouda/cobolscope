@@ -97,6 +97,7 @@ class PipelineConfig:
     runner_cp: Optional[Union[str, Path]] = None
     java_exe: str = "java"
     java_args: Optional[List[str]] = None
+    profile_jfr: Optional[Union[str, Path]] = None
 
     @classmethod
     def from_args(cls, args: Any, rules: Optional[Any] = None) -> PipelineConfig:
@@ -143,7 +144,8 @@ class PipelineConfig:
             jar_path=getattr(args, "jar", None) or getattr(args, "jar_path", None),
             runner_cp=getattr(args, "runner_cp", None),
             java_exe=getattr(args, "java_exe", None) or "java",
-            java_args=getattr(args, "java_args", None),
+            java_args=getattr(args, "java_args", None) or getattr(args, "java_opts", None),
+            profile_jfr=getattr(args, "profile_jfr", None),
         )
 
 

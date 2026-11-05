@@ -13,6 +13,34 @@ from typing import Any, Callable, Dict, List, Optional, Union
 VALID_FORMATS = ("FIXED", "TANDEM", "VARIABLE")
 JAVA_MAIN_CLASS = "ProLeapCliRunner"
 
+# Tuned JVM defaults to prevent heap re-allocation and GC stalls during heavy AST construction
+DEFAULT_JAVA_ARGS = ["-Xms2g", "-Xmx4g", "-XX:+UseG1GC"]
+
+
+def resolve_java_args(extra_java_args: Optional[List[str]] = None) -> List[str]:
+    """
+    Resolves the complete list of JVM arguments for ProLeap subprocess execution.
+    Merges DEFAULT_JAVA_ARGS with COBOLSCOPE_JAVA_ARGS (environment variable)
+    and any caller-specified extra_java_args.
+    """
+    resolved: List[str] = list(DEFAULT_JAVA_ARGS)
+    env_args = os.environ.get("COBOLSCOPE_JAVA_ARGS", "").strip()
+    if env_args:
+        resolved.extend(env_args.split())
+    if extra_java_args:
+        resolved.extend(extra_java_args)
+    return resolved
+
+
+def build_jfr_args(profile_jfr: Optional[Union[str, Path]] = None) -> List[str]:
+    """Constructs Java Flight Recorder (JFR) JVM startup arguments if profile_jfr is specified."""
+    if not profile_jfr:
+        return []
+    p = Path(profile_jfr).resolve()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    return [f"-XX:StartFlightRecording=filename={p},settings=profile"]
+
+
 
 def find_jar(explicit_jar: Optional[Union[str, Path]] = None) -> Path:
     """Locate the proleap-cobol-parser jar."""
@@ -104,6 +132,7 @@ def parse(
     java_exe: str = "java",
     extra_java_args: Optional[List[str]] = None,
     cache_manager: Optional[Any] = None,
+    profile_jfr: Optional[Union[str, Path]] = None,
 ) -> Dict[str, Any]:
     """
     Parse a COBOL source file and return the Canonical IR representation as a Python dict.
@@ -157,9 +186,11 @@ def parse(
         tmp_output_path = Path(tmp_file.name)
 
     try:
+        final_java_args = resolve_java_args(extra_java_args)
+        final_java_args.extend(build_jfr_args(profile_jfr))
+
         cmd = [java_exe]
-        if extra_java_args:
-            cmd.extend(extra_java_args)
+        cmd.extend(final_java_args)
         cmd.extend(["-cp", classpath, JAVA_MAIN_CLASS, str(file_path), fmt, str(tmp_output_path)])
 
         if copybook_dirs:
@@ -209,6 +240,7 @@ def parse_batch(
     java_exe: str = "java",
     extra_java_args: Optional[List[str]] = None,
     on_progress: Optional[Callable[[str, str], None]] = None,
+    profile_jfr: Optional[Union[str, Path]] = None,
 ) -> Dict[str, Path]:
     """
     Parse multiple COBOL source files in a single JVM run and write Canonical IR JSON files.
@@ -252,9 +284,11 @@ def parse_batch(
         manifest_path = Path(manifest_file.name)
 
     try:
+        final_java_args = resolve_java_args(extra_java_args)
+        final_java_args.extend(build_jfr_args(profile_jfr))
+
         cmd = [java_exe]
-        if extra_java_args:
-            cmd.extend(extra_java_args)
+        cmd.extend(final_java_args)
         cmd.extend([
             "-cp", classpath, JAVA_MAIN_CLASS,
             "--manifest", str(manifest_path),
