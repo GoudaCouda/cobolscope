@@ -9,7 +9,7 @@ ranker algorithms, and engine recommendations for large graphs (50 to 200+ routi
 
 from __future__ import annotations
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set
 from collections import defaultdict, deque
 
 from .models import CallGraph, CallGraphNode, GraphEdgeType

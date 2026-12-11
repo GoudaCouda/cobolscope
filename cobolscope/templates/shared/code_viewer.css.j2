@@ -1,0 +1,109 @@
+    /* Shared COBOL Source Code Viewer & Deferred Line Rendering */
+    .cobol-columns-indicator {
+      display: flex;
+      gap: 8px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.68rem;
+    }
+
+    .col-guide {
+      color: var(--text-muted);
+    }
+
+    .col-guide:hover {
+      color: var(--text-secondary);
+    }
+
+    table.cobol-code-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.78rem;
+      line-height: 1.5;
+    }
+
+    table.cobol-code-table tr {
+      transition: background-color 0.1s ease;
+    }
+
+    tr.code-line-row-deferred {
+      content-visibility: auto;
+      contain-intrinsic-size: auto none auto 19px;
+    }
+
+    table.cobol-code-table tr td {
+      border-bottom: none !important;
+      padding: 0;
+    }
+
+    table.cobol-code-table tr:hover td {
+      background-color: var(--surface-hover);
+    }
+
+    td.code-line-num {
+      width: 50px;
+      min-width: 50px;
+      text-align: right;
+      padding: 0 8px !important;
+      color: var(--text-muted);
+      background: var(--bg-primary);
+      border-right: 1px solid var(--border-color);
+      border-bottom: none !important;
+      user-select: none;
+      cursor: pointer;
+      font-size: 0.72rem;
+      line-height: 1.5;
+      vertical-align: middle;
+    }
+
+    td.code-line-num:hover {
+      color: var(--primary);
+    }
+
+    td.code-line-text {
+      padding: 0 10px !important;
+      white-space: pre;
+      color: var(--text-primary);
+      border-bottom: none !important;
+      line-height: 1.5;
+      vertical-align: middle;
+    }
+
+    tr.line-highlighted td.code-line-text {
+      background: var(--primary-light) !important;
+      color: var(--text-primary);
+    }
+
+    tr.line-highlighted td.code-line-num {
+      background: var(--primary-border) !important;
+      color: var(--primary);
+      font-weight: 700;
+    }
+
+    tr.line-highlight-start td.code-line-text {
+      border-left: 3px solid var(--primary);
+      font-weight: 600;
+    }
+
+    .code-word {
+      cursor: pointer;
+      border-radius: 2px;
+      transition: background-color 0.12s ease, box-shadow 0.12s ease;
+    }
+
+    .code-word:hover {
+      background-color: var(--primary-light);
+    }
+
+    .code-word.var-highlight {
+      background-color: #FEF08A !important;
+      color: #854D0E !important;
+      font-weight: 700;
+      border-radius: 3px;
+      box-shadow: 0 0 0 1.5px #FDE047;
+    }
+
+    .code-comment {
+      color: #64748B;
+      font-style: italic;
+    }

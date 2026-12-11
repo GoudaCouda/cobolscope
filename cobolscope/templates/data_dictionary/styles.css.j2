@@ -329,21 +329,6 @@ html.in-portal-iframe .dict-workspace {
     color: var(--text-muted);
 }
 
-.cobol-columns-indicator {
-    display: flex;
-    gap: 8px;
-    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    font-size: 0.65rem;
-}
-
-.col-guide {
-    color: var(--text-muted);
-}
-
-.col-guide:hover {
-    color: var(--text-secondary);
-}
-
 .code-line-info {
     font-size: 0.68rem;
     font-weight: 500;
@@ -362,96 +347,6 @@ html.in-portal-iframe .dict-workspace {
     text-align: center;
     color: var(--text-muted);
     font-size: 0.8rem;
-}
-
-table.cobol-code-table {
-    width: 100%;
-    border-collapse: collapse;
-    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    font-size: 0.78rem;
-    line-height: 1.5;
-}
-
-table.cobol-code-table tr {
-    transition: background-color 0.1s ease;
-}
-
-table.cobol-code-table tr td {
-    border-bottom: none !important;
-    padding: 0;
-}
-
-table.cobol-code-table tr:hover td {
-    background-color: var(--surface-hover);
-}
-
-td.code-line-num {
-    width: 50px;
-    min-width: 50px;
-    text-align: right;
-    padding: 0 8px !important;
-    color: var(--text-muted);
-    background: var(--bg-primary);
-    border-right: 1px solid var(--border-color);
-    border-bottom: none !important;
-    user-select: none;
-    cursor: pointer;
-    font-size: 0.72rem;
-    line-height: 1.5;
-    vertical-align: middle;
-}
-
-td.code-line-num:hover {
-    color: var(--primary);
-}
-
-td.code-line-text {
-    padding: 0 10px !important;
-    white-space: pre;
-    color: var(--text-primary);
-    border-bottom: none !important;
-    line-height: 1.5;
-    vertical-align: middle;
-}
-
-tr.line-highlighted td.code-line-text {
-    background: var(--primary-light) !important;
-    color: var(--text-primary);
-}
-
-tr.line-highlighted td.code-line-num {
-    background: var(--primary-border) !important;
-    color: var(--primary);
-    font-weight: 700;
-}
-
-tr.line-highlight-start td.code-line-text {
-    border-left: 3px solid var(--primary);
-    font-weight: 600;
-}
-
-/* Subtle word/variable occurrence highlighting */
-.code-word {
-    cursor: pointer;
-    border-radius: 2px;
-    transition: background-color 0.12s ease, box-shadow 0.12s ease;
-}
-
-.code-word:hover {
-    background-color: var(--primary-light);
-}
-
-.code-word.var-highlight {
-    background-color: #FEF08A !important;
-    color: #854D0E !important;
-    font-weight: 700;
-    border-radius: 3px;
-    box-shadow: 0 0 0 1.5px #FDE047;
-}
-
-.code-comment {
-    color: #64748B;
-    font-style: italic;
 }
 
 /* Clickable Table Rows and Selected State */
@@ -642,4 +537,376 @@ tr.selected-var-row td:first-child {
     font-size: 0.76rem;
     font-weight: 600;
     color: var(--text-primary);
+}
+
+/* Blast Radius Trigger & Field Context Menu */
+.btn-field-blast {
+    margin-left: 6px;
+    padding: 1px 6px;
+    font-size: 0.68rem;
+    font-weight: 600;
+    border-radius: 4px;
+    border: 1px solid var(--primary-border);
+    background: var(--primary-light);
+    color: var(--primary);
+    cursor: pointer;
+    vertical-align: middle;
+}
+
+.btn-field-blast:hover {
+    background: var(--primary);
+    color: #FFFFFF;
+}
+
+.dict-context-menu {
+    position: fixed;
+    z-index: 900;
+    min-width: 220px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+    padding: 4px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.dict-context-menu[hidden],
+.dict-standalone-notice[hidden] {
+    display: none;
+}
+
+.dict-context-item {
+    width: 100%;
+    text-align: left;
+    border: none;
+    background: transparent;
+    padding: 7px 10px;
+    font-size: 0.8rem;
+    font-weight: 500;
+    color: var(--text-primary);
+    border-radius: 4px;
+    cursor: pointer;
+}
+
+.dict-context-item:hover {
+    background: var(--primary-light);
+    color: var(--primary);
+}
+
+.dict-standalone-notice {
+    position: fixed;
+    bottom: 16px;
+    right: 16px;
+    z-index: 800;
+    background: var(--bg-surface);
+    border: 1px solid var(--primary-border);
+    border-left: 4px solid var(--primary);
+    border-radius: 6px;
+    padding: 10px 14px;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 0.8rem;
+}
+
+.dict-standalone-notice a {
+    font-weight: 700;
+    color: var(--primary);
+    text-decoration: none;
+}
+
+.dict-standalone-notice a:hover {
+    text-decoration: underline;
+}
+
+/* Toolbar Export Button */
+.btn-export-csv {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    padding: 8px 14px;
+    color: var(--text-primary);
+    font-size: 0.85rem;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: border-color 0.15s, background-color 0.15s, color 0.15s, box-shadow 0.15s;
+}
+
+.btn-export-csv:hover:not(:disabled) {
+    background: var(--surface-hover);
+    border-color: var(--primary);
+    color: var(--primary);
+}
+
+.btn-export-csv:focus-visible {
+    outline: none;
+    border-color: var(--primary);
+    box-shadow: 0 0 0 3px rgba(0, 86, 179, 0.15);
+}
+
+.btn-export-csv:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+/* File Record Layouts (Input / Output Byte Ruler) */
+.record-layouts-card {
+    margin-bottom: 16px;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    background: var(--bg-surface);
+    padding: 14px 16px;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03);
+}
+
+.record-layouts-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+}
+
+.record-layouts-title-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.record-layouts-title {
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+
+.record-layouts-subtitle {
+    font-size: 0.75rem;
+    color: var(--text-muted);
+}
+
+.record-layouts-controls {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.record-dir-pills {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: var(--bg-primary);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    padding: 3px;
+}
+
+.record-dir-pill {
+    border: none;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 0.76rem;
+    font-weight: 600;
+    padding: 4px 9px;
+    border-radius: 4px;
+    cursor: pointer;
+    transition: background-color 0.15s, color 0.15s;
+}
+
+.record-dir-pill:hover {
+    color: var(--text-primary);
+    background: rgba(0, 0, 0, 0.04);
+}
+
+.record-dir-pill.active {
+    background: var(--primary);
+    color: #FFFFFF;
+}
+
+.record-layouts-list {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.record-layout-item {
+    border: 1px solid var(--border-subtle);
+    border-radius: 6px;
+    padding: 10px 12px;
+    background: #FAFBFD;
+}
+
+.record-meta-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 8px;
+    font-size: 0.78rem;
+}
+
+.dir-badge {
+    font-size: 0.68rem;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 4px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+}
+
+.dir-badge-input {
+    background: #F0FDF4;
+    color: #16A34A;
+    border: 1px solid #BBF7D0;
+}
+
+.dir-badge-output {
+    background: #F0F9FF;
+    color: #0284C7;
+    border: 1px solid #BAE6FD;
+}
+
+.dir-badge-io {
+    background: #FFFBEB;
+    color: #D97706;
+    border: 1px solid #FDE68A;
+}
+
+.dir-badge-unknown {
+    background: #F1F5F9;
+    color: #475569;
+    border: 1px solid #CBD5E1;
+}
+
+.record-meta-fd {
+    font-weight: 700;
+    color: var(--text-secondary);
+}
+
+.record-meta-sep {
+    color: var(--text-muted);
+}
+
+.record-meta-name {
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.source-pill {
+    font-size: 0.68rem;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: var(--primary-light);
+    color: var(--primary);
+    border: 1px solid var(--primary-border);
+}
+
+.record-meta-len {
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+
+.mismatch-pill {
+    font-size: 0.68rem;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: #FEF2F2;
+    color: #DC2626;
+    border: 1px solid #FECACA;
+}
+
+.dsn-pill {
+    font-size: 0.7rem;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: #F1F5F9;
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+}
+
+.byte-ruler-track-label {
+    margin-top: 8px;
+    margin-bottom: 4px;
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: var(--badge-redef);
+}
+
+.byte-ruler-scroll {
+    overflow-x: auto;
+    padding-bottom: 4px;
+}
+
+.byte-ruler-track {
+    display: flex;
+    flex-direction: row;
+    gap: 2px;
+    min-width: min-content;
+}
+
+.byte-slot {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    min-width: 72px;
+    padding: 5px 8px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-color);
+    border-top: 3px solid var(--primary);
+    border-radius: 4px;
+    cursor: pointer;
+    text-align: left;
+    transition: background-color 0.12s, border-color 0.12s;
+}
+
+.byte-slot:hover {
+    background: var(--primary-light);
+    border-color: var(--primary);
+}
+
+.byte-slot-filler {
+    background: #F8FAFC;
+    border-top-color: #94A3B8;
+    color: var(--text-muted);
+}
+
+.byte-slot-pos {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.68rem;
+    font-weight: 700;
+    color: var(--primary);
+}
+
+.byte-slot-filler .byte-slot-pos {
+    color: var(--text-muted);
+}
+
+.byte-slot-name {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.74rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    white-space: nowrap;
+}
+
+.byte-slot-filler .byte-slot-name {
+    color: var(--text-muted);
+}
+
+.byte-slot-pic {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.67rem;
+    color: var(--text-secondary);
+    white-space: nowrap;
 }

@@ -27,7 +27,11 @@ public class DataDivisionExtractor {
         WorkingStorageSection ws = dataDiv.getWorkingStorageSection();
         if (ws != null && ws.getRootDataDescriptionEntries() != null) {
             for (DataDescriptionEntry root : ws.getRootDataDescriptionEntries()) {
-                IrModel.DataFieldDto f = mapDataField(root, null);
+                if (root instanceof DataDescriptionEntryExecSql) {
+                    recordDataSqlBlock((DataDescriptionEntryExecSql) root, "WORKING_STORAGE", dict);
+                    continue;
+                }
+                IrModel.DataFieldDto f = mapDataField(root, null, "WORKING_STORAGE", dict);
                 if (f != null) dict.workingStorageSection.add(f);
             }
             dict.workingStorageBytes = computeMemoryLayout(dict.workingStorageSection, "WS", true, entryToIdMap, nameToIdMap);
@@ -37,7 +41,11 @@ public class DataDivisionExtractor {
         LinkageSection ls = dataDiv.getLinkageSection();
         if (ls != null && ls.getRootDataDescriptionEntries() != null) {
             for (DataDescriptionEntry root : ls.getRootDataDescriptionEntries()) {
-                IrModel.DataFieldDto f = mapDataField(root, null);
+                if (root instanceof DataDescriptionEntryExecSql) {
+                    recordDataSqlBlock((DataDescriptionEntryExecSql) root, "LINKAGE", dict);
+                    continue;
+                }
+                IrModel.DataFieldDto f = mapDataField(root, null, "LINKAGE", dict);
                 if (f != null) dict.linkageSection.add(f);
             }
             computeMemoryLayout(dict.linkageSection, "LK", false, entryToIdMap, nameToIdMap);
@@ -47,13 +55,24 @@ public class DataDivisionExtractor {
         LocalStorageSection lss = dataDiv.getLocalStorageSection();
         if (lss != null && lss.getRootDataDescriptionEntries() != null) {
             for (DataDescriptionEntry root : lss.getRootDataDescriptionEntries()) {
-                IrModel.DataFieldDto f = mapDataField(root, null);
+                if (root instanceof DataDescriptionEntryExecSql) {
+                    recordDataSqlBlock((DataDescriptionEntryExecSql) root, "LOCAL_STORAGE", dict);
+                    continue;
+                }
+                IrModel.DataFieldDto f = mapDataField(root, null, "LOCAL_STORAGE", dict);
                 if (f != null) dict.localStorageSection.add(f);
             }
             computeMemoryLayout(dict.localStorageSection, "LS", true, entryToIdMap, nameToIdMap);
         }
 
         // File Section (FDs and their records share the FD buffer starting at offset 0)
+        Map<String, IrModel.FileControlEntryDto> fcBySelect = new HashMap<>();
+        for (IrModel.FileControlEntryDto fc : dict.fileControls) {
+            if (fc.selectName != null && !fc.selectName.trim().isEmpty()) {
+                fcBySelect.put(fc.selectName.trim().toUpperCase(), fc);
+            }
+        }
+
         FileSection fs = dataDiv.getFileSection();
         if (fs != null && fs.getFileDescriptionEntries() != null) {
             for (FileDescriptionEntry fd : fs.getFileDescriptionEntries()) {
@@ -62,10 +81,22 @@ public class DataDivisionExtractor {
                 fdDto.location = new IrModel.SourceLocationDto(fd.getCtx());
                 if (fd.getFileControlEntry() != null) {
                     fdDto.selectName = fd.getFileControlEntry().getName();
+                } else if (fdDto.name != null && fcBySelect.containsKey(fdDto.name.trim().toUpperCase())) {
+                    fdDto.selectName = fdDto.name;
+                }
+                if (fdDto.selectName != null) {
+                    IrModel.FileControlEntryDto fc = fcBySelect.get(fdDto.selectName.trim().toUpperCase());
+                    if (fc != null) {
+                        fdDto.assignTo = fc.assignTo;
+                    }
                 }
                 if (fd.getRootDataDescriptionEntries() != null) {
                     for (DataDescriptionEntry root : fd.getRootDataDescriptionEntries()) {
-                        IrModel.DataFieldDto f = mapDataField(root, null);
+                        if (root instanceof DataDescriptionEntryExecSql) {
+                            recordDataSqlBlock((DataDescriptionEntryExecSql) root, "FILE_SECTION", dict);
+                            continue;
+                        }
+                        IrModel.DataFieldDto f = mapDataField(root, null, "FILE_SECTION", dict);
                         if (f != null) fdDto.records.add(f);
                     }
                     computeMemoryLayout(fdDto.records, "FD_" + fd.getName().replaceAll("[^a-zA-Z0-9_-]", "_"), false, entryToIdMap, nameToIdMap);
@@ -75,8 +106,38 @@ public class DataDivisionExtractor {
         }
     }
 
+    private static void recordDataSqlBlock(
+            DataDescriptionEntryExecSql sqlEntry,
+            String sectionName,
+            IrModel.DataDictionaryDto dict) {
+        if (sqlEntry == null || dict == null) return;
+        IrModel.DataSqlBlockDto block = new IrModel.DataSqlBlockDto();
+        String raw = sqlEntry.getExecSqlText() != null
+                ? sqlEntry.getExecSqlText()
+                : CobolTextCleaner.cleanContextText(sqlEntry.getCtx());
+        if (raw != null) {
+            raw = raw.replace("*>EXECSQL", "").replace("}", "").replaceAll("\\s+", " ").trim();
+        }
+        block.rawSql = raw != null ? raw : "";
+        block.section = sectionName;
+        block.location = new IrModel.SourceLocationDto(sqlEntry.getCtx());
+        dict.sqlDeclarations.add(block);
+    }
+
     public static IrModel.DataFieldDto mapDataField(DataDescriptionEntry entry, String parentUsage) {
+        return mapDataField(entry, parentUsage, "WORKING_STORAGE", null);
+    }
+
+    public static IrModel.DataFieldDto mapDataField(
+            DataDescriptionEntry entry,
+            String parentUsage,
+            String sectionName,
+            IrModel.DataDictionaryDto dict) {
         if (entry == null) return null;
+        if (entry instanceof DataDescriptionEntryExecSql) {
+            recordDataSqlBlock((DataDescriptionEntryExecSql) entry, sectionName, dict);
+            return null;
+        }
 
         IrModel.DataFieldDto dto = new IrModel.DataFieldDto();
         dto.asgEntry = entry;
@@ -162,13 +223,33 @@ public class DataDivisionExtractor {
             // Children & Level 88 Conditions (propagating effective usage to children)
             if (group.getDataDescriptionEntries() != null) {
                 for (DataDescriptionEntry child : group.getDataDescriptionEntries()) {
-                    if (child.getLevelNumber() != null && child.getLevelNumber() == 88) {
+                    if (child instanceof DataDescriptionEntryExecSql) {
+                        recordDataSqlBlock((DataDescriptionEntryExecSql) child, sectionName, dict);
+                    } else if (child.getLevelNumber() != null && child.getLevelNumber() == 88) {
                         IrModel.Condition88Dto c88 = mapCondition88(child);
                         if (c88 != null) dto.conditions88.add(c88);
                     } else {
-                        IrModel.DataFieldDto childDto = mapDataField(child, dto.usage);
+                        IrModel.DataFieldDto childDto = mapDataField(child, dto.usage, sectionName, dict);
                         if (childDto != null) dto.children.add(childDto);
                     }
+                }
+            }
+        } else if (entry instanceof DataDescriptionEntryRename) {
+            DataDescriptionEntryRename ren = (DataDescriptionEntryRename) entry;
+            dto.level = 66;
+            dto.usage = parentUsage != null ? parentUsage : "DISPLAY";
+            if (ren.getRenamesClause() != null) {
+                if (ren.getRenamesClause().getFrom() != null) {
+                    Call fromCall = ren.getRenamesClause().getFrom();
+                    dto.renamesFrom = fromCall.getName() != null
+                            ? fromCall.getName()
+                            : CobolTextCleaner.cleanContextText(fromCall.getCtx());
+                }
+                if (ren.getRenamesClause().getTo() != null) {
+                    Call toCall = ren.getRenamesClause().getTo();
+                    dto.renamesThru = toCall.getName() != null
+                            ? toCall.getName()
+                            : CobolTextCleaner.cleanContextText(toCall.getCtx());
                 }
             }
         } else if (entry instanceof DataDescriptionEntryCondition) {
@@ -182,6 +263,7 @@ public class DataDivisionExtractor {
 
     public static IrModel.Condition88Dto mapCondition88(DataDescriptionEntry entry) {
         IrModel.Condition88Dto c88 = new IrModel.Condition88Dto();
+        c88.asgEntry = entry;
         c88.name = entry.getName();
         c88.location = new IrModel.SourceLocationDto(entry.getCtx());
 
@@ -189,12 +271,29 @@ public class DataDivisionExtractor {
             DataDescriptionEntryCondition cond = (DataDescriptionEntryCondition) entry;
             if (cond.getValueClause() != null && cond.getValueClause().getValueIntervals() != null) {
                 for (ValueInterval interval : cond.getValueClause().getValueIntervals()) {
+                    String fromVal = null;
+                    String thruVal = null;
+                    if (interval.getFromValueStmt() != null && interval.getFromValueStmt().getCtx() != null) {
+                        fromVal = CobolTextCleaner.cleanValue(CobolTextCleaner.cleanContextText(interval.getFromValueStmt().getCtx()));
+                    } else if (interval.getCtx() != null) {
+                        fromVal = CobolTextCleaner.cleanValue(CobolTextCleaner.cleanContextText(interval.getCtx()));
+                    }
+                    if (interval.getToValueStmt() != null && interval.getToValueStmt().getCtx() != null) {
+                        thruVal = CobolTextCleaner.cleanValue(CobolTextCleaner.cleanContextText(interval.getToValueStmt().getCtx()));
+                    }
                     if (interval.getCtx() != null) {
                         c88.values.add(CobolTextCleaner.cleanValue(CobolTextCleaner.cleanContextText(interval.getCtx())));
+                    } else if (fromVal != null) {
+                        c88.values.add(thruVal != null ? (fromVal + " THRU " + thruVal) : fromVal);
+                    }
+                    if (fromVal != null) {
+                        c88.valueIntervals.add(new IrModel.ValueIntervalDto(fromVal, thruVal));
                     }
                 }
             } else if (cond.getValueClause() != null && cond.getValueClause().getCtx() != null) {
-                c88.values.add(CobolTextCleaner.cleanValue(CobolTextCleaner.cleanContextText(cond.getValueClause().getCtx())));
+                String rawVal = CobolTextCleaner.cleanValue(CobolTextCleaner.cleanContextText(cond.getValueClause().getCtx()));
+                c88.values.add(rawVal);
+                c88.valueIntervals.add(new IrModel.ValueIntervalDto(rawVal, null));
             }
         }
         return c88;
@@ -218,6 +317,9 @@ public class DataDivisionExtractor {
         // Pass 2: Calculate absolute and relative offsets
         int runningSectionOffset = 0;
         for (IrModel.DataFieldDto root : rootFields) {
+            if (isRenamesField(root)) {
+                continue;
+            }
             int rootBaseOffset = 0;
             if (root.redefines != null) {
                 IrModel.DataFieldDto target = resolveRedefinesTarget(root, rootFields, nameMap, entryToIdMap, idToFieldMap);
@@ -241,7 +343,121 @@ public class DataDivisionExtractor {
                 }
             }
         }
+
+        // Pass 3: Resolve Level-66 RENAMES spans once all regular offsets and lengths are known
+        for (IrModel.DataFieldDto root : rootFields) {
+            resolveRenamesRecursive(root, rootFields, nameMap, entryToIdMap, idToFieldMap);
+        }
         return runningSectionOffset;
+    }
+
+    private static boolean isRenamesField(IrModel.DataFieldDto field) {
+        return field != null && (field.level == 66 || field.renamesFrom != null);
+    }
+
+    private static void resolveRenamesRecursive(
+            IrModel.DataFieldDto field,
+            List<IrModel.DataFieldDto> scopeSiblings,
+            Map<String, IrModel.DataFieldDto> nameMap,
+            Map<DataDescriptionEntry, String> entryToIdMap,
+            Map<String, IrModel.DataFieldDto> idToFieldMap) {
+        if (field == null) return;
+        if (isRenamesField(field)) {
+            resolveRenamesBounds(field, scopeSiblings, nameMap, entryToIdMap, idToFieldMap);
+        }
+        if (field.children != null && !field.children.isEmpty()) {
+            for (IrModel.DataFieldDto child : field.children) {
+                resolveRenamesRecursive(child, field.children, nameMap, entryToIdMap, idToFieldMap);
+            }
+        }
+    }
+
+    private static IrModel.DataFieldDto resolveCallToField(
+            Call call,
+            String nameHint,
+            List<IrModel.DataFieldDto> scopeSiblings,
+            Map<String, IrModel.DataFieldDto> nameMap,
+            Map<DataDescriptionEntry, String> entryToIdMap,
+            Map<String, IrModel.DataFieldDto> idToFieldMap) {
+        if (call != null) {
+            Call unwrapped = call.unwrap() != null ? call.unwrap() : call;
+            if (unwrapped instanceof DataDescriptionEntryCall && entryToIdMap != null && idToFieldMap != null) {
+                DataDescriptionEntry targetEntry = ((DataDescriptionEntryCall) unwrapped).getDataDescriptionEntry();
+                if (targetEntry != null) {
+                    String targetId = entryToIdMap.get(targetEntry);
+                    if (targetId != null && idToFieldMap.containsKey(targetId)) {
+                        return idToFieldMap.get(targetId);
+                    }
+                }
+            }
+        }
+        if (nameHint != null) {
+            String cleanHint = nameHint.trim().toUpperCase();
+            if (scopeSiblings != null) {
+                for (IrModel.DataFieldDto sib : scopeSiblings) {
+                    if (sib.name != null && sib.name.equalsIgnoreCase(cleanHint)) {
+                        return sib;
+                    }
+                    IrModel.DataFieldDto nested = findDescendantByName(sib, cleanHint);
+                    if (nested != null) {
+                        return nested;
+                    }
+                }
+            }
+            if (nameMap != null) {
+                return nameMap.get(cleanHint);
+            }
+        }
+        return null;
+    }
+
+    private static IrModel.DataFieldDto findDescendantByName(IrModel.DataFieldDto root, String upperName) {
+        if (root == null || root.children == null) return null;
+        for (IrModel.DataFieldDto child : root.children) {
+            if (child.name != null && child.name.equalsIgnoreCase(upperName)) {
+                return child;
+            }
+            IrModel.DataFieldDto deeper = findDescendantByName(child, upperName);
+            if (deeper != null) return deeper;
+        }
+        return null;
+    }
+
+    private static void resolveRenamesBounds(
+            IrModel.DataFieldDto field,
+            List<IrModel.DataFieldDto> scopeSiblings,
+            Map<String, IrModel.DataFieldDto> nameMap,
+            Map<DataDescriptionEntry, String> entryToIdMap,
+            Map<String, IrModel.DataFieldDto> idToFieldMap) {
+        Call fromCall = null;
+        Call toCall = null;
+        if (field.asgEntry instanceof DataDescriptionEntryRename) {
+            DataDescriptionEntryRename ren = (DataDescriptionEntryRename) field.asgEntry;
+            if (ren.getRenamesClause() != null) {
+                fromCall = ren.getRenamesClause().getFrom();
+                toCall = ren.getRenamesClause().getTo();
+            }
+        }
+
+        IrModel.DataFieldDto fromTarget = resolveCallToField(fromCall, field.renamesFrom, scopeSiblings, nameMap, entryToIdMap, idToFieldMap);
+        IrModel.DataFieldDto thruTarget = field.renamesThru != null
+                ? resolveCallToField(toCall, field.renamesThru, scopeSiblings, nameMap, entryToIdMap, idToFieldMap)
+                : null;
+
+        if (fromTarget != null) {
+            field.renamesFromFieldId = fromTarget.id;
+            field.byteOffset = fromTarget.byteOffset;
+            field.relativeOffset = fromTarget.relativeOffset;
+            if (thruTarget != null) {
+                field.renamesThruFieldId = thruTarget.id;
+                int spanEnd = thruTarget.byteOffset + thruTarget.byteLength;
+                field.byteLength = spanEnd >= fromTarget.byteOffset ? (spanEnd - fromTarget.byteOffset) : fromTarget.byteLength;
+            } else {
+                field.byteLength = fromTarget.byteLength;
+            }
+            field.elementByteLength = field.byteLength;
+            field.logicalType = "Renames Alias (" + field.byteLength + " bytes)";
+        }
     }
 
     private static IrModel.DataFieldDto resolveRedefinesTarget(
@@ -305,7 +521,27 @@ public class DataDivisionExtractor {
 
         int line = field.location != null ? field.location.startLine : 0;
         String cleanName = field.name.replaceAll("[^a-zA-Z0-9_-]", "_");
-        field.id = sectionPrefix + "_L" + line + "_" + cleanName;
+        String baseId = sectionPrefix + "_L" + line + "_" + cleanName;
+        if (idToFieldMap != null && idToFieldMap.containsKey(baseId)) {
+            int occurrence = 2;
+            while (idToFieldMap.containsKey(baseId + "_" + occurrence)) {
+                occurrence++;
+            }
+            field.id = baseId + "_" + occurrence;
+        } else {
+            field.id = baseId;
+        }
+
+        io.proleap.cobol.preprocessor.CobolSourceMap sourceMap = io.proleap.cobol.preprocessor.CobolSourceMapContext.get();
+        String primaryFile = sourceMap != null ? sourceMap.getPrimarySourceFile() : "";
+        if (field.location != null && field.location.sourceFile != null && !field.location.sourceFile.isEmpty()) {
+            String locName = new java.io.File(field.location.sourceFile).getName();
+            String primaryName = (primaryFile != null && !primaryFile.isEmpty()) ? new java.io.File(primaryFile).getName() : "";
+            if (primaryName.isEmpty() || !locName.equalsIgnoreCase(primaryName)) {
+                String copyStem = locName.replaceFirst("\\.[^.]+$", "").toUpperCase();
+                field.copybookFieldId = copyStem + ":L" + line;
+            }
+        }
 
         if (field.asgEntry != null && entryToIdMap != null) {
             entryToIdMap.put(field.asgEntry, field.id);
@@ -314,14 +550,34 @@ public class DataDivisionExtractor {
             idToFieldMap.put(field.id, field);
         }
         if (nameToIdMap != null && !Boolean.TRUE.equals(field.isFiller)) {
-            if (!nameToIdMap.containsKey(field.name.toUpperCase())) {
-                nameToIdMap.put(field.name.toUpperCase(), field.id);
-            }
+            nameToIdMap.putIfAbsent(field.name.toUpperCase(), field.id);
             nameToIdMap.put(path.toUpperCase(), field.id);
         }
 
-        nameMap.put(field.name.toUpperCase(), field);
+        for (IrModel.Condition88Dto c88 : field.conditions88) {
+            c88.parentFieldId = field.id;
+            String cleanC88 = (c88.name != null ? c88.name : "COND").replaceAll("[^a-zA-Z0-9_-]", "_");
+            c88.id = field.id + "_88_" + cleanC88;
+            if (c88.asgEntry != null && entryToIdMap != null) {
+                entryToIdMap.put(c88.asgEntry, field.id);
+            }
+            if (nameToIdMap != null && c88.name != null && !c88.name.trim().isEmpty()) {
+                nameToIdMap.putIfAbsent(c88.name.toUpperCase(), field.id);
+                nameToIdMap.put((path + "." + c88.name).toUpperCase(), field.id);
+            }
+        }
+
+        nameMap.putIfAbsent(field.name.toUpperCase(), field);
         nameMap.put(path.toUpperCase(), field);
+
+        if (isRenamesField(field)) {
+            field.elementByteLength = 0;
+            field.byteLength = 0;
+            field.logicalType = "Renames Alias";
+            return;
+        }
+
+        populatePicGeometry(field);
 
         int multiplier = (field.occursMax != null && field.occursMax > 0) ? field.occursMax : 1;
 
@@ -334,13 +590,38 @@ public class DataDivisionExtractor {
             int totalGroupBytes = 0;
             for (IrModel.DataFieldDto child : field.children) {
                 buildPathsAndLengths(child, sectionPrefix, path, nameMap, entryToIdMap, nameToIdMap, idToFieldMap);
-                if (child.redefines == null) {
+                if (child.redefines == null && !isRenamesField(child)) {
                     totalGroupBytes += child.byteLength;
                 }
             }
             field.elementByteLength = totalGroupBytes;
             field.byteLength = totalGroupBytes * multiplier;
             field.logicalType = inferLogicalType(field);
+        }
+    }
+
+    private static void populatePicGeometry(IrModel.DataFieldDto field) {
+        if (field.pic == null || field.pic.trim().isEmpty()) {
+            return;
+        }
+        String pic = field.pic.toUpperCase().trim();
+        if (pic.contains("X") || pic.contains("A")) {
+            return;
+        }
+        int intDigits;
+        int decDigits;
+        if (pic.contains("V") || pic.contains(".")) {
+            String[] parts = pic.contains("V") ? pic.split("V", 2) : pic.split("\\.", 2);
+            intDigits = countDigits(expandPicRepetitions(parts[0]));
+            decDigits = parts.length > 1 ? countDigits(expandPicRepetitions(parts[1])) : 0;
+        } else {
+            intDigits = countDigits(expandPicRepetitions(pic));
+            decDigits = 0;
+        }
+        if (intDigits + decDigits > 0) {
+            field.integerDigits = intDigits;
+            field.scaleDigits = decDigits;
+            field.isSigned = pic.contains("S") || pic.contains("+") || pic.contains("-") || pic.contains("CR") || pic.contains("DB");
         }
     }
 
@@ -357,6 +638,9 @@ public class DataDivisionExtractor {
 
         int childRunningRelOffset = 0;
         for (IrModel.DataFieldDto child : field.children) {
+            if (isRenamesField(child)) {
+                continue;
+            }
             if (child.redefines != null) {
                 IrModel.DataFieldDto target = resolveRedefinesTarget(child, field.children, nameMap, entryToIdMap, idToFieldMap);
                 if (target != null) {

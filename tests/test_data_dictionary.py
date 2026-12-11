@@ -185,6 +185,9 @@ def verify_program_dictionary(cobol_file: str, model: Optional[ProgramModel] = N
     html_str = gen_all.to_html()
     assert f"<title>Data Dictionary - {model.program_id}</title>" in html_str
     assert "id=\"dictTableBody\"" in html_str
+    assert "id=\"btnExportDictCsv\"" in html_str
+    assert "id=\"embeddedDictionaryRows\"" in html_str
+    assert "id=\"embeddedRecordLayouts\"" in html_str
     print("  [OK] HTML interactive report verified.")
 
     # --- Test 5: "Hide Fillers" Filtering Accuracy ---

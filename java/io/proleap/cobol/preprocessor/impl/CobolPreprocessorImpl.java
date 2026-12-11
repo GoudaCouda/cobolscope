@@ -13,6 +13,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.charset.Charset;
 import java.nio.file.Files;
+import java.util.ArrayList;
 import java.util.List;
 
 import org.slf4j.Logger;
@@ -137,7 +138,31 @@ public class CobolPreprocessorImpl implements CobolPreprocessor {
 		final List<CobolLine> lineIndicatorProcessedLines = createLineIndicatorProcessor().processLines(lines);
 		final List<CobolLine> normalizedInlineCommentEntriesLines = createInlineCommentEntriesNormalizer()
 				.processLines(lineIndicatorProcessedLines);
-		final List<CobolLine> result = createCommentEntriesMarker().processLines(normalizedInlineCommentEntriesLines);
+		final List<CobolLine> dialectNormalizedLines = normalizeDialectClauses(normalizedInlineCommentEntriesLines);
+		final List<CobolLine> result = createCommentEntriesMarker().processLines(dialectNormalizedLines);
+		return result;
+	}
+
+	protected List<CobolLine> normalizeDialectClauses(final List<CobolLine> lines) {
+		final List<CobolLine> result = new ArrayList<CobolLine>(lines.size());
+		for (final CobolLine line : lines) {
+			if (line.getType() == io.proleap.cobol.preprocessor.sub.CobolLineTypeEnum.COMMENT) {
+				result.add(line);
+				continue;
+			}
+			final String content = line.getContentArea();
+			if (content != null && (content.contains("DATA") || content.contains("data"))) {
+				// Normalize archaic IBM COBOL 'DATA RECORDS IS' -> 'DATA RECORDS ARE'
+				// and 'DATA RECORD ARE' -> 'DATA RECORD IS '
+				final String normalized = content.replaceAll("(?i)\\bDATA(\\s+)RECORDS(\\s+)IS\\b", "DATA$1RECORDS$2ARE")
+				                                 .replaceAll("(?i)\\bDATA(\\s+)RECORD(\\s+)ARE\\b", "DATA$1RECORD$2IS ");
+				if (!normalized.equals(content)) {
+					result.add(CobolLine.copyCobolLineWithContentArea(normalized, line));
+					continue;
+				}
+			}
+			result.add(line);
+		}
 		return result;
 	}
 }

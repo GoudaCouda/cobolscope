@@ -24,9 +24,11 @@ Built on the [ProLeap ANTLR4 Parser](https://github.com/uwol/proleap-cobol-parse
 
 - **Procedure Call Graphs**: Interactive hierarchy of routines, control flow, and branch targets.
 - **Memory Layout Dictionaries**: Exact byte offsets, field sizes, and `REDEFINES` overlays without doing the math by hand.
+- **JCL Job Pipelines & Dataset Lineage**: Parse batch JCL streams (`.jcl`, `.job`, `.cntl`), visual job step graphs, and cross-reference dataset producer/consumer chains.
+- **Portfolio Cross-Referencing**: Correlate JCL `EXEC PGM` steps to COBOL `PROGRAM-ID` routines, and `DD` statements to `SELECT ... ASSIGN` clauses.
 - **Split Code View (`Alt+C`)**: Jump straight from graph nodes or data dictionary rows to the source line, with identifier occurrence highlighting.
 - **Dead Code Detection**: Pushdown reachability analyzer that flags uncalled paragraphs and stranded logic.
-- **Static Documentation Portal**: Point it at a directory of COBOL files and copybooks to generate a self-contained `index.html` website you can open directly in any browser.
+- **Static Documentation Portal**: Point it at a directory of COBOL programs, copybooks, and JCL streams to generate a self-contained `index.html` website you can open directly in any browser.
 
 ---
 
@@ -43,8 +45,10 @@ cobolscope path/to/cobol_folder/ -I path/to/copybooks/ --graph --dict -o docs_po
 1. **`docs_portal/index.html`**: A standalone documentation portal you can open in any browser (`open docs_portal/index.html` or double-click).
 2. **Interactive Call Graphs** for each program with functional clustering, zoom/pan controls, and split code inspection.
 3. **Binary Data Dictionaries** with live search, column sorting, type filtering, Where-Used cross-references, and sliding code drawers.
-4. **Syntax-Highlighted Source Code**  with highlighting for selected words
-5. **`docs_portal/manifest.json`**: Machine-readable metadata and program inventory.
+4. **JCL Pipeline Graphs** showing job steps, input/output datasets (`DISP=SHR`, `DISP=MOD`, `DISP=NEW`), and COBOL execution links.
+5. **Portfolio Cross-References** mapping dataset flows across jobs and programs.
+6. **Syntax-Highlighted Source Code** with highlighting for selected words.
+7. **`docs_portal/manifest.json`**: Machine-readable metadata and program inventory.
 
 > 💡 **See the output**: Test the fully generated portal deployed on GitHub Pages based on IBM-Bank-Of-Z Open Source Code: **[https://goudacouda.github.io/cobolscope/](https://goudacouda.github.io/cobolscope/)**.
 
@@ -131,8 +135,14 @@ cobolscope program.cbl --graph --graph-format svg -o call_graph.svg
 
 #### Data Dictionaries
 ```bash
-# Standalone interactive HTML Data Dictionary. Format md,svg, or html
+# Standalone interactive HTML Data Dictionary. Format: html, md, csv, or json
 cobolscope program.cbl -I copy/ --dict --dict-format html -o dictionary.html
+```
+
+#### JCL Job Pipelines
+```bash
+# Standalone interactive HTML JCL Pipeline Graph
+cobolscope job.jcl --graph -o jcl_pipeline.html
 ```
 
 ####  Reachability & Dead Code Detection
@@ -168,32 +178,41 @@ cobolscope ./src/cobol --graph --dict -r cobolscope-rules.yaml -o ./dist/portal/
 
 ## Architecture Overview
 
-CobolScope follows a an architecture that pairs a  Java semantic parser with a Python modeling and rendering pipeline:
+CobolScope pairs an ANTLR4 Java semantic parser with a Python modeling and rendering pipeline:
 
 ```mermaid
 flowchart LR
     A["COBOL Sources<br/>& Copybooks"] --> B["Java ProLeap Bridge<br/>(ANTLR4 AST & Symbol Table)"]
-    B --> C["Streaming AST IR<br/>(JSON)"]
+    J["JCL Job Streams<br/>(.jcl, .job, .cntl)"] --> K["Python JCL Parser<br/>(cobolscope/parser/jcl_parser.py)"]
+    B --> C["Canonical IR<br/>(JSON)"]
+    K --> L["JCL Job Model<br/>(Steps & Allocations)"]
     C --> D["Python Semantic Core<br/>(Pydantic Models)"]
-    D --> E["Data Dictionary Engine<br/>(Byte Offsets & Overlays)"]
-    D --> F["Call Graph & CFG Engine<br/>(Clustering & Topologies)"]
+    L --> P["Portfolio Linker<br/>(EXEC PGM & DD Mapping)"]
+    D --> P
+    D --> E["Data Dictionary Module<br/>(Byte Offsets & Overlays)"]
+    D --> F["Call Graph & CFG Module<br/>(Clustering & Topologies)"]
     D --> G["Pushdown Reachability<br/>(Dead Code Detection)"]
-    E --> H["Interactive Web Portal<br/>(index.html & Standalone HTMLs)"]
+    L --> M["JCL Pipeline Graph<br/>(Dataset Producer/Consumer)"]
+    E --> H["Interactive Documentation Portal<br/>(index.html & Standalone HTMLs)"]
     F --> H
     G --> H
+    M --> H
+    P --> H
 ```
 
-### Key Architectural Components
+### Key Architectural Modules
 
 - **Java Parser Bridge (`java/`)**: Invokes the ANTLR4 ProLeap parser in a single JVM instance to preprocess copybooks, evaluate `REDEFINES` byte calculations, and extract semantic symbols with JSON serialization.
-- **Strongly-Typed Semantic IR (`cobolscope/models/`)**: Formats the raw AST into rich Pydantic models with dedicated representations for structured verbs (`MOVE`, `PERFORM`, `IF`, `EVALUATE`, `CALL`, `EXEC SQL`, `EXEC CICS`) and fallbacks for extended dialects.
-- **Memory Layout Engine (`cobolscope/dictionary/`)**: Calculates exact starting byte offsets, group bounds, and memory overlays.
-- **Graph & CFG Engine (`cobolscope/graph/`)**: Builds Level-2 procedure call graphs with functional clustering and Level-3 intra-procedural flowcharts using Cytoscape.js.
-- **Portal & HTML Generator (`cobolscope/portal/`)**: Assembles static HTML, CSS, and vanilla JS into self-contained, documentation portals with zero external runtime dependencies.
+- **JCL Parser Module (`cobolscope/parser/jcl_parser.py`)**: Deterministic Python JCL parser handling multi-line cards, 3-tuple `DISP` dispositions, `&&TEMP`/`PASS` handoffs, and `IKJEFT01` `SYSTSIN` DB2 resolution.
+- **Strongly-Typed Semantic IR (`cobolscope/models/`)**: Formats the raw AST into rich Pydantic models with dedicated representations for structured verbs (`MOVE`, `PERFORM`, `IF`, `EVALUATE`, `CALL`, `EXEC SQL`, `EXEC CICS`) and JCL models (`JclJobModel`, `JclStepNode`, `JclDdStatementNode`).
+- **Memory Layout Module (`cobolscope/dictionary.py`)**: Calculates exact starting byte offsets, group bounds, and memory overlays.
+- **Graph & CFG Module (`cobolscope/graph/`)**: Builds Level-2 procedure call graphs with functional clustering, Level-3 intra-procedural flowcharts, and JCL batch execution pipelines (`cobolscope/graph/jcl_graph.py`) using Cytoscape.js.
+- **Portfolio Linker Module (`cobolscope/portfolio/linker.py`)**: Correlates JCL job steps and dataset allocations with COBOL program execution and file definitions.
+- **Portal & HTML Generator Module (`cobolscope/portal.py`)**: Assembles static HTML, CSS, and vanilla JS into self-contained, documentation portals with zero external runtime dependencies.
 
 ---
 
-## Python API
+## Python Programmatic Interface
 
 You can also use CobolScope programmatically as a Python library:
 

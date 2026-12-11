@@ -1,4 +1,19 @@
+    function clearPortfolioViewState() {
+      activePortfolioView = null;
+      if (portfolioViewsContainer) portfolioViewsContainer.style.display = "none";
+      [panelLineage, panelBlastRadius, panelSubsystems].forEach(p => {
+        if (p) p.hidden = "until-found";
+      });
+      [tabLineage, tabBlastRadius, tabSubsystems].forEach(t => {
+        if (t) {
+          t.setAttribute("aria-selected", "false");
+          t.removeAttribute("focusgroupstart");
+        }
+      });
+    }
+
     function selectProgram(progId, preferredArtifact = null) {
+      clearPortfolioViewState();
       if (currentScope !== "programs") {
         switchScope("programs");
       }
@@ -61,6 +76,7 @@
     }
 
     function selectJob(jobName, preferredArtifact = null) {
+      clearPortfolioViewState();
       if (currentScope !== "jobs") {
         switchScope("jobs");
       }
@@ -123,6 +139,7 @@
     }
 
     function switchArtifact(type) {
+      clearPortfolioViewState();
       if (currentScope === "jobs") {
         if (type === "call_graph") activeArtifactType = "jcl_graph";
         else if (type === "data_dictionary") activeArtifactType = "jcl_steps";
@@ -188,10 +205,13 @@
 
       // If program failed parsing
       if (prog.status !== "SUCCESS") {
+        const errorDetail = (prog.error && prog.error !== "null" && prog.error !== "None")
+          ? prog.error
+          : "No specific error details reported by parser. Check copybook search paths (-I) or dialect syntax.";
         showErrorMessage(
           "COBOL Extraction Failed",
-          `ProLeap parser could not parse ${prog.program_id}. This usually occurs when referenced copybooks are not in the copybook search paths (-I).`,
-          prog.error || "No error details reported."
+          `ProLeap parser could not parse ${prog.program_id}. This usually occurs when referenced copybooks are not in the copybook search paths (-I) or dialect syntax differs.`,
+          errorDetail
         );
         openTabBtn.style.display = "none";
         return;
@@ -234,6 +254,11 @@
       contentFrame.src = targetUrl;
     }
 
+    const portalCodeViewer = window.CobolScopeCodeViewer.createCodeViewer({
+      tbody: portalSourceTbody,
+      lineIdPrefix: "portal-line-",
+    });
+
     function renderPortalSource(url) {
       contentFrame.style.display = "none";
       messageContainer.style.display = "none";
@@ -244,7 +269,15 @@
         return;
       }
 
-      portalSourceTbody.innerHTML = `<tr><td colspan="2" style="padding:24px; text-align:center; color:var(--text-muted);">Loading source file...</td></tr>`;
+      if (portalSourceTbody) {
+        const loadingTr = document.createElement("tr");
+        const loadingTd = document.createElement("td");
+        loadingTd.colSpan = 2;
+        loadingTd.style.cssText = "padding:24px; text-align:center; color:var(--text-muted);";
+        loadingTd.textContent = "Loading source file...";
+        loadingTr.appendChild(loadingTd);
+        portalSourceTbody.replaceChildren(loadingTr);
+      }
 
       fetch(url)
         .then(res => {
@@ -263,93 +296,12 @@
         });
     }
 
-    function escapeHtml(text) {
-      if (!text) return "";
-      return String(text)
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;");
-    }
-
-    function formatCodeLineHtml(lineText) {
-      if (!lineText) return "";
-      if (lineText.length >= 7 && (lineText[6] === "*" || lineText[6] === "/")) {
-        return `<span class="code-comment">${escapeHtml(lineText)}</span>`;
-      }
-      const escaped = escapeHtml(lineText);
-      return escaped.replace(/&(?:amp|lt|gt);|\b([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)\b/g, (match, word) => {
-        if (word) {
-          return `<span class="code-word" data-word="${word.toUpperCase()}">${word}</span>`;
-        }
-        return match;
-      });
-    }
-
-    let activePortalHighlightedWord = null;
-
     function highlightPortalWord(wordToHighlight, forceState) {
-      const norm = (wordToHighlight || "").toUpperCase().trim();
-      if (!portalSourceTbody) return;
-
-      portalSourceTbody.querySelectorAll(".code-word.var-highlight").forEach(el => {
-        el.classList.remove("var-highlight");
-      });
-
-      if (!norm) {
-        activePortalHighlightedWord = null;
-        return;
-      }
-
-      if (forceState === undefined && norm === activePortalHighlightedWord) {
-        activePortalHighlightedWord = null;
-        return;
-      }
-
-      activePortalHighlightedWord = norm;
-      const matches = portalSourceTbody.querySelectorAll(`.code-word[data-word="${norm}"]`);
-      matches.forEach(el => el.classList.add("var-highlight"));
+      portalCodeViewer.highlightWord(wordToHighlight, forceState);
     }
 
     function populatePortalSourceTable(text) {
-      const lines = text ? text.split(/\r?\n/) : [];
-      const fragment = document.createDocumentFragment();
-
-      for (let i = 0; i < lines.length; i++) {
-        const lineNum = i + 1;
-        const lineText = lines[i];
-
-        const tr = document.createElement("tr");
-        tr.id = `portal-line-${lineNum}`;
-
-        const tdNum = document.createElement("td");
-        tdNum.className = "code-line-num";
-        tdNum.textContent = lineNum;
-
-        const tdText = document.createElement("td");
-        tdText.className = "code-line-text";
-        const codeEl = document.createElement("code");
-        codeEl.innerHTML = formatCodeLineHtml(lineText);
-        tdText.appendChild(codeEl);
-
-        tr.appendChild(tdNum);
-        tr.appendChild(tdText);
-        fragment.appendChild(tr);
-      }
-
-      portalSourceTbody.innerHTML = "";
-      portalSourceTbody.appendChild(fragment);
-
-      portalSourceTbody.onclick = (e) => {
-        const wordEl = e.target.closest(".code-word");
-        if (wordEl && wordEl.dataset.word) {
-          const w = wordEl.dataset.word;
-          if (w.length >= 2 || /^[A-Z0-9]/.test(w)) {
-            highlightPortalWord(w);
-          }
-        } else if (!e.target.closest(".code-line-num")) {
-          highlightPortalWord(null);
-        }
-      };
+      portalCodeViewer.setSource(text);
     }
 
     function onPortalSourceSearch(e) {
@@ -357,15 +309,7 @@
       e.preventDefault();
       const val = (portalSourceSearch.value || "").trim();
       if (!val) return;
-
-      if (/^\d+$/.test(val)) {
-        const targetLine = document.getElementById(`portal-line-${val}`);
-        if (targetLine) {
-          document.querySelectorAll("#portal-source-tbody tr.line-highlighted").forEach(r => r.classList.remove("line-highlighted"));
-          targetLine.classList.add("line-highlighted");
-          targetLine.scrollIntoView({ behavior: "smooth", block: "center" });
-        }
-      }
+      portalCodeViewer.jumpOrSearch(val, { highlightMatch: true });
     }
 
     function showErrorMessage(title, text, trace) {
@@ -406,8 +350,241 @@
       contentFrame.addEventListener("load", sendSelection, { once: true });
     };
 
+    let lineageController = null;
+    let blastController = null;
+    let subsystemsController = null;
+
+    function getLineageController() {
+      if (!lineageController && window.CobolScopeLineageViewer && window.PortfolioStore) {
+        lineageController = window.CobolScopeLineageViewer.createLineageViewer({
+          store: window.PortfolioStore,
+          onSelectProgram: pid => selectProgram(pid),
+          onSelectJob: jname => selectJob(jname),
+          onOpenBlastRadius: fieldCtx => switchPortfolioView("blast_radius", fieldCtx),
+        });
+      }
+      return lineageController;
+    }
+
+    function getBlastController() {
+      if (!blastController && window.CobolScopeBlastRadiusViewer && window.PortfolioStore) {
+        blastController = window.CobolScopeBlastRadiusViewer.createBlastRadiusViewer({
+          store: window.PortfolioStore,
+          onSelectProgram: pid => selectProgram(pid),
+          onSelectDataset: dsn => switchPortfolioView("lineage", { dsn: dsn }),
+          onSelectDatastore: storeKey => switchPortfolioView("subsystems", { store: storeKey }),
+        });
+      }
+      return blastController;
+    }
+
+    function getSubsystemsController() {
+      if (!subsystemsController && window.CobolScopeSubsystemsViewer && window.PortfolioStore) {
+        subsystemsController = window.CobolScopeSubsystemsViewer.createSubsystemsViewer({
+          store: window.PortfolioStore,
+          onSelectProgram: pid => selectProgram(pid),
+          onOpenBlastRadius: fieldCtx => switchPortfolioView("blast_radius", fieldCtx),
+        });
+      }
+      return subsystemsController;
+    }
+
+    function updatePortfolioViewHash(viewName, context) {
+      const ctx = context || {};
+      const parts = [`view=${encodeURIComponent(viewName)}`];
+      if (ctx.dsn) parts.push(`dsn=${encodeURIComponent(ctx.dsn)}`);
+      if (ctx.job) parts.push(`job=${encodeURIComponent(ctx.job)}`);
+      const fieldParam = ctx.key || ctx.field || (ctx.program_id && (ctx.field_id || ctx.field_name) ? `${ctx.program_id}:${ctx.field_id || ctx.field_name}` : "");
+      if (fieldParam) parts.push(`field=${encodeURIComponent(fieldParam)}`);
+      if (ctx.new_pic) parts.push(`pic=${encodeURIComponent(ctx.new_pic)}`);
+      if (ctx.direction) parts.push(`dir=${encodeURIComponent(ctx.direction)}`);
+      if (ctx.store) parts.push(`store=${encodeURIComponent(ctx.store)}`);
+      if (ctx.type) parts.push(`type=${encodeURIComponent(ctx.type)}`);
+      const nextHash = "#" + parts.join("&");
+      if (location.hash !== nextHash) {
+        if (history && typeof history.replaceState === "function") {
+          history.replaceState(null, "", nextHash);
+        } else {
+          location.hash = parts.join("&");
+        }
+      }
+    }
+
+    function switchPortfolioView(viewName, context) {
+      const valid = ["lineage", "blast_radius", "subsystems"].includes(viewName) ? viewName : "lineage";
+      activePortfolioView = valid;
+      if (typeof collapseSidebar === "function") {
+        collapseSidebar();
+      }
+
+      [tabGraph, tabSource, tabDict].forEach(t => {
+        if (t) t.classList.remove("active");
+      });
+
+      const blankStateEl = document.getElementById("blank-state-container");
+      if (blankStateEl) blankStateEl.style.display = "none";
+      if (contentFrame) contentFrame.style.display = "none";
+      if (sourceContainer) sourceContainer.style.display = "none";
+      if (messageContainer) messageContainer.style.display = "none";
+      if (openTabBtn) openTabBtn.style.display = "none";
+      if (portfolioViewsContainer) portfolioViewsContainer.style.display = "grid";
+
+      const pairs = [
+        ["lineage", tabLineage, panelLineage],
+        ["blast_radius", tabBlastRadius, panelBlastRadius],
+        ["subsystems", tabSubsystems, panelSubsystems],
+      ];
+
+      for (const [name, tabEl, panelEl] of pairs) {
+        const isActive = name === valid;
+        if (tabEl) {
+          tabEl.setAttribute("aria-selected", isActive ? "true" : "false");
+          tabEl.toggleAttribute("focusgroupstart", isActive);
+          const scrollWrap = tabEl.closest(".toolbar-tabs-scroll");
+          if (isActive && scrollWrap) {
+            const tabRect = tabEl.getBoundingClientRect();
+            const wrapRect = scrollWrap.getBoundingClientRect();
+            if (tabRect.left < wrapRect.left) {
+              scrollWrap.scrollLeft -= (wrapRect.left - tabRect.left + 8);
+            } else if (tabRect.right > wrapRect.right) {
+              scrollWrap.scrollLeft += (tabRect.right - wrapRect.right + 8);
+            }
+          }
+        }
+        if (panelEl) {
+          panelEl.hidden = isActive ? false : "until-found";
+        }
+      }
+
+      const ctx = context || {};
+      if (valid === "lineage") {
+        const lv = getLineageController();
+        if (lv) {
+          lv.init();
+          if (ctx.dsn) lv.selectDataset(ctx.dsn);
+          else if (ctx.job) lv.selectJob(ctx.job);
+          else if (ctx.field) lv.selectField(ctx.field);
+        }
+      } else if (valid === "blast_radius") {
+        const bv = getBlastController();
+        if (bv) {
+          bv.init();
+          if (ctx.key || ctx.field || ctx.field_id || ctx.field_name) {
+            bv.openForField(ctx);
+          }
+        }
+      } else if (valid === "subsystems") {
+        const sv = getSubsystemsController();
+        if (sv) {
+          sv.init();
+          if (ctx.store) sv.selectStore(ctx.store, ctx.type);
+          else if (ctx.type) sv.setTypeFilter(ctx.type);
+        }
+      }
+
+      updatePortfolioViewHash(valid, ctx);
+    }
+
+    function setupTablistFallback() {
+      if (Object.hasOwn(HTMLElement.prototype, "focusGroup")) return;
+      document.addEventListener("keydown", (e) => {
+        const tab = e.target && e.target.closest ? e.target.closest('[role="tablist"] [role="tab"]') : null;
+        if (!tab) return;
+        const list = tab.closest('[role="tablist"]');
+        if (!list) return;
+        const tabs = Array.from(list.querySelectorAll('[role="tab"]:not(:disabled)'));
+        const idx = tabs.indexOf(tab);
+        if (idx === -1) return;
+        let nextIdx = -1;
+        if (e.key === "ArrowRight") nextIdx = (idx + 1) % tabs.length;
+        else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + tabs.length) % tabs.length;
+        else if (e.key === "Home") nextIdx = 0;
+        else if (e.key === "End") nextIdx = tabs.length - 1;
+        if (nextIdx !== -1) {
+          e.preventDefault();
+          tabs[nextIdx].focus();
+          tabs[nextIdx].click();
+        }
+      });
+    }
+
+    function setupAccordionToggleCommands() {
+      function runToggleAll(buttonEl) {
+        const targetId = buttonEl.getAttribute("commandfor");
+        const container = targetId ? document.getElementById(targetId) : null;
+        if (!container) return;
+        const expand = buttonEl.getAttribute("aria-expanded") !== "true";
+        for (const det of container.querySelectorAll(":scope > details")) {
+          det.open = expand;
+        }
+        buttonEl.setAttribute("aria-expanded", String(expand));
+      }
+
+      document.addEventListener("command", (e) => {
+        if (e.command !== "--toggle-all" || !e.source) return;
+        const expand = e.source.getAttribute("aria-expanded") !== "true";
+        for (const det of e.target.querySelectorAll(":scope > details")) {
+          det.open = expand;
+        }
+        e.source.setAttribute("aria-expanded", String(expand));
+      }, { capture: true });
+
+      if (!Object.hasOwn(HTMLButtonElement.prototype, "commandForElement")) {
+        document.addEventListener("click", (e) => {
+          const btn = e.target && e.target.closest ? e.target.closest('[command="--toggle-all"]') : null;
+          if (btn) runToggleAll(btn);
+        });
+      }
+
+      document.addEventListener("toggle", (e) => {
+        if (!(e.target instanceof HTMLDetailsElement)) return;
+        const acc = e.target.parentElement;
+        if (!acc || !acc.id) return;
+        const btn = document.querySelector(`[command="--toggle-all"][commandfor="${acc.id}"]`);
+        if (!btn) return;
+        const items = acc.querySelectorAll(":scope > details");
+        const allOpen = items.length > 0 && Array.prototype.every.call(items, d => d.open);
+        btn.setAttribute("aria-expanded", String(allOpen));
+      }, { capture: true });
+    }
+
+    function initPortfolioExplorers() {
+      if (window.PortfolioStore) {
+        const badgeLineage = document.getElementById("badge-lineage-count");
+        const badgeSubsys = document.getElementById("badge-subsystems-count");
+        if (badgeLineage) {
+          const dsCount = typeof window.PortfolioStore.getDatasetCount === "function"
+            ? window.PortfolioStore.getDatasetCount()
+            : window.PortfolioStore.listDatasets("", 9999).length;
+          badgeLineage.textContent = String(dsCount);
+        }
+        if (badgeSubsys) {
+          const stCount = typeof window.PortfolioStore.getDatastoreCount === "function"
+            ? window.PortfolioStore.getDatastoreCount()
+            : window.PortfolioStore.listDatastores("ALL", "").length;
+          badgeSubsys.textContent = String(stCount);
+        }
+      }
+
+      [
+        [panelLineage, "lineage"],
+        [panelBlastRadius, "blast_radius"],
+        [panelSubsystems, "subsystems"],
+      ].forEach(([panelEl, viewName]) => {
+        if (!panelEl) return;
+        panelEl.addEventListener("beforematch", () => {
+          switchPortfolioView(viewName);
+        });
+      });
+
+      setupTablistFallback();
+      setupAccordionToggleCommands();
+    }
+
     window.addEventListener("message", (e) => {
       if (e.data && e.data.type === "COBOLSCOPE_JUMP_TO_ROUTINE") {
         window.handleJumpToRoutine(e.data.routine, e.data.section);
+      } else if (e.data && e.data.type === "COBOLSCOPE_OPEN_BLAST_RADIUS") {
+        switchPortfolioView("blast_radius", e.data);
       }
     });

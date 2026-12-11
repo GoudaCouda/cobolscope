@@ -16,11 +16,53 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 
 from cobolscope.models.base import SourceLocation
 from cobolscope.models.jcl import (
+    JCL_SCHEMA_VERSION,
     DatasetIOType,
     JclDdStatementNode,
     JclJobModel,
     JclStepNode,
+    split_gdg_dsn,
 )
+
+
+_RE_JCL_SYMBOL = re.compile(r"(?<!&)&([A-Z0-9#@$]+)(\.)?", re.IGNORECASE)
+_EXEC_RESERVED_KEYWORDS = {
+    "PGM", "PROGRAM", "PROC", "PROCEDURE", "PARM", "COND",
+    "REGION", "TIME", "ACCT", "DYNAMNBR", "ADDRSPC", "PERFORM",
+    "RD", "RLSTMOUT",
+}
+
+
+def _substitute_symbols(text: str, symbols: Dict[str, str]) -> str:
+    """Substitutes &SYM and &SYM. tokens in JCL operands while preserving &&TEMP names."""
+    if not text or not symbols or "&" not in text:
+        return text
+
+    def _replace(match: re.Match[str]) -> str:
+        sym = match.group(1).upper()
+        if sym in symbols:
+            return symbols[sym]
+        return match.group(0)
+
+    return _RE_JCL_SYMBOL.sub(_replace, text)
+
+
+def _parse_symbol_assignments(
+    operands_raw: str,
+    current_symbols: Dict[str, str],
+    ignore_keys: Optional[set[str]] = None,
+) -> Dict[str, str]:
+    """Parses KEY=VALUE symbolic assignments from SET, PROC, or EXEC operands."""
+    parsed: Dict[str, str] = {}
+    for tok in _split_operands(operands_raw):
+        if "=" not in tok:
+            continue
+        k, v = _parse_key_value(tok)
+        sym = k.lstrip("&").upper()
+        if not sym or (ignore_keys and sym in ignore_keys):
+            continue
+        parsed[sym] = _substitute_symbols(v, current_symbols)
+    return parsed
 
 
 def _split_operands(operand_str: str) -> List[str]:
@@ -138,7 +180,7 @@ def _infer_io_type(
             return DatasetIOType.SCRATCH
         return DatasetIOType.DELETE
 
-    if normal_disp == "PASS" or (dsn and dsn.startswith("&&")):
+    if normal_disp == "PASS" or (dsn and (dsn.startswith("&") or dsn.startswith("*."))):
         return DatasetIOType.TEMPORARY
 
     if status_disp == "NEW":
@@ -281,6 +323,28 @@ class JclLogicalStatement:
         self.raw_lines = raw_lines
         self.comments: List[str] = comments or []
         self.inline_data: Optional[str] = None
+        self.proc_name: Optional[str] = None
+
+    def clone(
+        self,
+        *,
+        name: Optional[str] = None,
+        operands_raw: Optional[str] = None,
+        proc_name: Optional[str] = None,
+    ) -> JclLogicalStatement:
+        """Creates a shallow structural copy with optional overrides for PROC/symbol expansion."""
+        copy_stmt = JclLogicalStatement(
+            name=self.name if name is None else name,
+            op=self.operation,
+            operands_raw=self.operands_raw if operands_raw is None else operands_raw,
+            start_line=self.start_line,
+            end_line=self.end_line,
+            raw_lines=list(self.raw_lines),
+            comments=list(self.comments),
+        )
+        copy_stmt.inline_data = self.inline_data
+        copy_stmt.proc_name = self.proc_name if proc_name is None else proc_name
+        return copy_stmt
 
 
 class JclParser:
@@ -451,8 +515,199 @@ class JclParser:
 
         return logical_stmts
 
+    def _prepare_execution_stream(
+        self,
+        logical_stmts: List[JclLogicalStatement],
+    ) -> List[JclLogicalStatement]:
+        """
+        Extracts in-stream PROC ... PEND definitions, expands SET and symbolic
+        parameters (&SYM), and flattens in-stream PROC invocations with DD overrides.
+        """
+        instream_procs: Dict[str, Tuple[str, List[JclLogicalStatement]]] = {}
+        outer_stmts: List[JclLogicalStatement] = []
+
+        in_proc = False
+        current_proc_name = ""
+        current_proc_operands = ""
+        current_proc_body: List[JclLogicalStatement] = []
+
+        for stmt in logical_stmts:
+            op = stmt.operation
+            if in_proc:
+                if op == "PEND":
+                    if current_proc_name:
+                        instream_procs[current_proc_name] = (
+                            current_proc_operands,
+                            current_proc_body,
+                        )
+                    in_proc = False
+                    current_proc_name = ""
+                    current_proc_operands = ""
+                    current_proc_body = []
+                else:
+                    current_proc_body.append(stmt)
+                continue
+
+            if op == "PROC" and stmt.name:
+                in_proc = True
+                current_proc_name = stmt.name.upper().strip()
+                current_proc_operands = stmt.operands_raw
+                current_proc_body = []
+                continue
+
+            outer_stmts.append(stmt)
+
+        # Fallback if a file had an unclosed PROC block
+        if in_proc and current_proc_name:
+            instream_procs[current_proc_name] = (current_proc_operands, current_proc_body)
+
+        expanded: List[JclLogicalStatement] = []
+        active_symbols: Dict[str, str] = {}
+
+        idx = 0
+        total = len(outer_stmts)
+        while idx < total:
+            stmt = outer_stmts[idx]
+            op = stmt.operation
+
+            if op == "SET":
+                active_symbols.update(
+                    _parse_symbol_assignments(stmt.operands_raw, active_symbols)
+                )
+                idx += 1
+                continue
+
+            if op == "EXEC":
+                resolved_ops = _substitute_symbols(stmt.operands_raw, active_symbols)
+                step_type = "PGM"
+                target = ""
+                for tok in _split_operands(resolved_ops):
+                    k, v = _parse_key_value(tok)
+                    if k in ("PGM", "PROGRAM"):
+                        step_type = "PGM"
+                        target = v.upper()
+                    elif k in ("PROC", "PROCEDURE"):
+                        step_type = "PROC"
+                        target = v.upper()
+                    elif not target and "=" not in tok and not k.startswith("&"):
+                        step_type = "PROC"
+                        target = k.upper()
+
+                if step_type == "PROC" and target in instream_procs:
+                    proc_defaults_raw, proc_body = instream_procs[target]
+                    proc_defaults = _parse_symbol_assignments(proc_defaults_raw, active_symbols)
+                    exec_overrides = _parse_symbol_assignments(
+                        resolved_ops,
+                        active_symbols,
+                        ignore_keys=_EXEC_RESERVED_KEYWORDS,
+                    )
+                    proc_symbols = {**active_symbols, **proc_defaults, **exec_overrides}
+
+                    # Gather override DD groups immediately following EXEC
+                    override_groups: Dict[Tuple[Optional[str], str], List[JclLogicalStatement]] = {}
+                    last_override_key: Optional[Tuple[Optional[str], str]] = None
+                    j = idx + 1
+                    while j < total and outer_stmts[j].operation == "DD":
+                        ov_stmt = outer_stmts[j]
+                        if ov_stmt.name:
+                            raw_name = ov_stmt.name.upper().strip()
+                            if "." in raw_name:
+                                pstep, dname = raw_name.split(".", 1)
+                                last_override_key = (pstep.strip(), dname.strip())
+                            else:
+                                last_override_key = (None, raw_name)
+                            override_groups[last_override_key] = [
+                                ov_stmt.clone(
+                                    name=last_override_key[1],
+                                    operands_raw=_substitute_symbols(ov_stmt.operands_raw, proc_symbols),
+                                )
+                            ]
+                        elif last_override_key is not None:
+                            override_groups[last_override_key].append(
+                                ov_stmt.clone(
+                                    name="",
+                                    operands_raw=_substitute_symbols(ov_stmt.operands_raw, proc_symbols),
+                                )
+                            )
+                        j += 1
+
+                    # Partition proc_body into step blocks + DD groups
+                    proc_steps: List[Tuple[JclLogicalStatement, List[List[JclLogicalStatement]]]] = []
+                    cur_pexec: Optional[JclLogicalStatement] = None
+                    cur_dd_groups: List[List[JclLogicalStatement]] = []
+                    for p_stmt in proc_body:
+                        if p_stmt.operation == "EXEC":
+                            if cur_pexec is not None:
+                                proc_steps.append((cur_pexec, cur_dd_groups))
+                            cur_pexec = p_stmt
+                            cur_dd_groups = []
+                        elif p_stmt.operation == "DD" and cur_pexec is not None:
+                            if p_stmt.name or not cur_dd_groups:
+                                cur_dd_groups.append([p_stmt])
+                            else:
+                                cur_dd_groups[-1].append(p_stmt)
+                    if cur_pexec is not None:
+                        proc_steps.append((cur_pexec, cur_dd_groups))
+
+                    consumed_overrides: set[Tuple[Optional[str], str]] = set()
+                    invoke_step = stmt.name.upper().strip()
+                    for p_idx, (p_exec, p_dd_groups) in enumerate(proc_steps, start=1):
+                        raw_p_name = p_exec.name.upper().strip() or f"PSTEP{p_idx:02d}"
+                        expanded_name = f"{invoke_step}.{raw_p_name}" if invoke_step else raw_p_name
+                        expanded.append(
+                            p_exec.clone(
+                                name=expanded_name,
+                                operands_raw=_substitute_symbols(p_exec.operands_raw, proc_symbols),
+                                proc_name=target,
+                            )
+                        )
+                        for dd_grp in p_dd_groups:
+                            dd_key_name = dd_grp[0].name.upper().strip()
+                            ov_key: Optional[Tuple[Optional[str], str]] = None
+                            if (raw_p_name, dd_key_name) in override_groups:
+                                ov_key = (raw_p_name, dd_key_name)
+                            elif p_idx == 1 and (None, dd_key_name) in override_groups:
+                                ov_key = (None, dd_key_name)
+
+                            if ov_key is not None:
+                                consumed_overrides.add(ov_key)
+                                expanded.extend(override_groups[ov_key])
+                            else:
+                                for d_stmt in dd_grp:
+                                    expanded.append(
+                                        d_stmt.clone(
+                                            operands_raw=_substitute_symbols(d_stmt.operands_raw, proc_symbols),
+                                        )
+                                    )
+
+                        # Append new DD overrides targeting this proc step
+                        for ov_key, ov_stmts in override_groups.items():
+                            if ov_key in consumed_overrides:
+                                continue
+                            if ov_key[0] == raw_p_name or (p_idx == 1 and ov_key[0] is None):
+                                consumed_overrides.add(ov_key)
+                                expanded.extend(ov_stmts)
+
+                    idx = j
+                    continue
+
+                expanded.append(stmt.clone(operands_raw=resolved_ops))
+                idx += 1
+                continue
+
+            if op == "DD":
+                expanded.append(
+                    stmt.clone(operands_raw=_substitute_symbols(stmt.operands_raw, active_symbols))
+                )
+            else:
+                expanded.append(stmt)
+            idx += 1
+
+        return expanded
+
     def _build_job_model(self, logical_stmts: List[JclLogicalStatement]) -> JclJobModel:
         """Constructs JclJobModel hierarchy from logical statements."""
+        logical_stmts = self._prepare_execution_stream(logical_stmts)
         job_name = Path(self.filename).stem.upper()
         job_card: Dict[str, Any] = {}
         job_comments: List[str] = []
@@ -467,11 +722,14 @@ class JclParser:
         def _finalize_step(step: Optional[JclStepNode]) -> None:
             if not step:
                 return
-            # Extract STEPLIB datasets
+            # Extract STEPLIB datasets (only from STEPLIB and its direct concatenations)
+            last_named_dd = ""
             for dd in step.dd_statements:
-                if dd.dd_name.upper() == "STEPLIB" or (dd.is_concatenation and step.steplib):
-                    if dd.dsn:
-                        step.steplib.append(dd.dsn)
+                dd_up = dd.dd_name.upper().strip()
+                if not dd.is_concatenation and dd_up != "CONCAT":
+                    last_named_dd = dd_up
+                if last_named_dd == "STEPLIB" and dd.dsn:
+                    step.steplib.append(dd.dsn)
 
             # Check if executing TSO monitor program (IKJEFT01/1A/1B) and resolve underlying COBOL
             if step.target in ("IKJEFT01", "IKJEFT1A", "IKJEFT1B", "IKJEFT1C"):
@@ -528,6 +786,7 @@ class JclParser:
                     name=step_name,
                     step_type=step_type,
                     target=target,
+                    proc_name=stmt.proc_name,
                     parm=parm,
                     cond=cond,
                     comments=list(stmt.comments),
@@ -579,7 +838,7 @@ class JclParser:
 
                 is_temp = False
                 if dsn_clean:
-                    if dsn_clean.startswith("&&"):
+                    if dsn_clean.startswith("&") or dsn_clean.startswith("*."):
                         is_temp = True
                     elif dsn_clean in active_passed_datasets:
                         is_temp = True
@@ -606,9 +865,12 @@ class JclParser:
                     is_dummy=is_dummy,
                 )
 
+                base_dsn, gdg_gen = split_gdg_dsn(dsn)
                 dd_node = JclDdStatementNode(
                     dd_name=dd_name if dd_name else "CONCAT",
                     dsn=dsn,
+                    base_dsn=base_dsn,
+                    gdg_generation=gdg_gen,
                     disp=disp,
                     io_type=io_type,
                     is_temporary=is_temp,
@@ -677,7 +939,7 @@ def parse_jcl(
         from cobolscope.cache import compute_file_sha256
         content_sha = compute_file_sha256(p)
         jcl_cache_dir = cache_manager.cache_dir / "jcl"
-        cas_file = jcl_cache_dir / f"{content_sha}.json"
+        cas_file = jcl_cache_dir / f"{content_sha}_v{JCL_SCHEMA_VERSION}.json"
 
         if cas_file.is_file() and cas_file.stat().st_size > 0:
             try:

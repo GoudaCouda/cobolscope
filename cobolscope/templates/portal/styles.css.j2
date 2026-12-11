@@ -231,6 +231,14 @@
       cursor: pointer;
       transition: background 0.1s;
       border-bottom: 1px solid rgba(226, 232, 240, 0.4);
+      content-visibility: auto;
+      contain-intrinsic-block-size: auto 48px;
+    }
+
+    @supports not (contain-intrinsic-block-size: auto 1px) {
+      .program-item {
+        contain-intrinsic-size: 48px;
+      }
     }
 
     .program-item:hover {
@@ -319,6 +327,7 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
+      gap: 10px;
       padding: 0 16px;
       flex-shrink: 0;
     }
@@ -326,8 +335,10 @@
     .prog-header-details {
       display: flex;
       align-items: center;
-      gap: 12px;
+      gap: 10px;
       min-width: 0;
+      flex: 1 1 auto;
+      overflow: hidden;
     }
 
     .prog-title {
@@ -335,12 +346,17 @@
       font-weight: 700;
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       color: var(--text-primary);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      min-width: 0;
     }
 
     .prog-header-chips {
       display: flex;
       align-items: center;
       gap: 6px;
+      flex-shrink: 0;
     }
 
     .chip {
@@ -396,6 +412,8 @@
       display: flex;
       align-items: center;
       gap: 8px;
+      flex-shrink: 0;
+      white-space: nowrap;
     }
 
     .action-link {

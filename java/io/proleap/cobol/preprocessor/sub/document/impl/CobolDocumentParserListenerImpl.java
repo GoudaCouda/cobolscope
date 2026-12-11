@@ -11,9 +11,14 @@ package io.proleap.cobol.preprocessor.sub.document.impl;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Scanner;
+import java.util.Set;
 import java.util.Stack;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.antlr.v4.runtime.BufferedTokenStream;
 import org.antlr.v4.runtime.tree.TerminalNode;
@@ -49,6 +54,15 @@ public class CobolDocumentParserListenerImpl extends CobolPreprocessorBaseListen
 		implements CobolDocumentParserListener {
 
 	private final static Logger LOG = LoggerFactory.getLogger(CobolDocumentParserListenerImpl.class);
+
+	private final static Pattern RE_EXEC_SQL_INCLUDE = Pattern.compile(
+			"^\\s*EXEC\\s+SQL\\s+INCLUDE\\s+([A-Z0-9#@$_-]+)\\s+END-EXEC\\.?\\s*$",
+			Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+
+	private final static Set<String> BUILTIN_SQL_INCLUDES = Set.of("SQLCA", "SQLDA");
+
+	private final static List<String> DEFAULT_SQL_INCLUDE_EXTS = Arrays.asList(
+			"", "cpy", "CPY", "dcl", "DCL", "dclgen", "DCLGEN", "sql", "SQL", "inc", "INC", "cbl", "cob");
 
 	private final Stack<CobolDocumentContext> contexts = new Stack<CobolDocumentContext>();
 
@@ -355,9 +369,61 @@ public class CobolDocumentParserListenerImpl extends CobolPreprocessorBaseListen
 	@Override
 	public void exitExecSqlStatement(final CobolPreprocessorParser.ExecSqlStatementContext ctx) {
 		pop();
-		push();
 
 		final String text = TokenUtils.getTextIncludingHiddenTokens(ctx, tokens);
+		final Matcher incMatcher = text != null ? RE_EXEC_SQL_INCLUDE.matcher(text) : null;
+		if (incMatcher != null && incMatcher.matches()) {
+			final String memberName = incMatcher.group(1);
+			final File includeFile = findSqlIncludeFile(memberName, params);
+			if (includeFile != null) {
+				String includeContent = null;
+				CobolSourceMap childSourceMap = null;
+				try {
+					final CobolPreprocessorResult childResult = new CobolPreprocessorImpl().processWithSourceMap(includeFile, params);
+					includeContent = childResult.code;
+					childSourceMap = childResult.sourceMap;
+				} catch (final IOException e) {
+					includeContent = null;
+					LOG.warn(e.getMessage());
+				}
+
+				if (includeContent != null) {
+					if (contexts.size() == 1) {
+						int prepChildStart = context().getLineCount();
+						int origCopyStart = ctx.getStart() != null ? ctx.getStart().getLine() : origChunkStart;
+						if (prepChildStart > prepChunkStart && origCopyStart >= origChunkStart) {
+							addCodeSegments(sourceMap, prepChunkStart, prepChildStart - 1, origChunkStart, origCopyStart - 1, sourceFileName, lineMap);
+						}
+
+						int childLines = 0;
+						if (!includeContent.isEmpty()) {
+							childLines = 1;
+							for (int i = 0; i < includeContent.length(); i++) {
+								if (includeContent.charAt(i) == '\n') childLines++;
+							}
+						}
+
+						if (childSourceMap != null && !childSourceMap.isEmpty()) {
+							sourceMap.spliceChild(prepChildStart, childSourceMap);
+						} else if (childLines > 0) {
+							sourceMap.addEntry(prepChildStart, prepChildStart + childLines - 1, includeFile.getName(), 1, childLines);
+						}
+
+						context().write(includeContent);
+
+						prepChunkStart = prepChildStart + childLines;
+						int origCopyStop = ctx.getStop() != null ? ctx.getStop().getLine() : (ctx.getStart() != null ? ctx.getStart().getLine() : origChunkStart);
+						origChunkStart = origCopyStop + 1;
+					} else {
+						context().write(includeContent);
+					}
+					return;
+				}
+			}
+		}
+
+		push();
+
 		final String linePrefix = CobolLine.createBlankSequenceArea(params.getFormat())
 				+ CobolPreprocessor.EXEC_SQL_TAG;
 		final String lines = buildLines(text, linePrefix);
@@ -368,6 +434,67 @@ public class CobolDocumentParserListenerImpl extends CobolPreprocessorBaseListen
 		pop();
 
 		context().write(content);
+	}
+
+	protected File findSqlIncludeFile(final String memberName, final CobolParserParams params) {
+		if (memberName == null || memberName.trim().isEmpty() || params == null) {
+			return null;
+		}
+		final String trimmed = memberName.trim().replaceAll("^['\"]|['\"]$", "");
+		final String upperMember = trimmed.toUpperCase();
+		if (BUILTIN_SQL_INCLUDES.contains(upperMember)) {
+			return null;
+		}
+		final String primaryBasename = sourceFileName != null && !sourceFileName.isEmpty()
+				? new File(sourceFileName).getName()
+				: "";
+
+		if (params.getCopyBookFiles() != null) {
+			for (final File f : params.getCopyBookFiles()) {
+				if (f != null && f.isFile() && !f.getName().equalsIgnoreCase(primaryBasename)) {
+					final String fname = f.getName();
+					final String stem = fname.replaceFirst("\\.[^.]+$", "");
+					if (fname.equalsIgnoreCase(trimmed) || stem.equalsIgnoreCase(trimmed)) {
+						return f;
+					}
+				}
+			}
+		}
+
+		if (params.getCopyBookDirectories() != null) {
+			final Set<String> exts = new LinkedHashSet<>();
+			if (params.getCopyBookExtensions() != null) {
+				exts.addAll(params.getCopyBookExtensions());
+			}
+			exts.addAll(DEFAULT_SQL_INCLUDE_EXTS);
+
+			for (final File dir : params.getCopyBookDirectories()) {
+				if (dir == null || !dir.isDirectory()) {
+					continue;
+				}
+				for (final String ext : exts) {
+					final String cleanExt = ext == null ? "" : ext.replaceFirst("^\\.", "");
+					final String candidateName = cleanExt.isEmpty() ? trimmed : trimmed + "." + cleanExt;
+					final File candidate = new File(dir, candidateName);
+					if (candidate.isFile() && !candidate.getName().equalsIgnoreCase(primaryBasename)) {
+						return candidate;
+					}
+				}
+				final File[] listed = dir.listFiles();
+				if (listed != null) {
+					for (final File f : listed) {
+						if (f.isFile() && !f.getName().equalsIgnoreCase(primaryBasename)) {
+							final String stem = f.getName().replaceFirst("\\.[^.]+$", "");
+							if (f.getName().equalsIgnoreCase(trimmed) || stem.equalsIgnoreCase(trimmed)) {
+								return f;
+							}
+						}
+					}
+				}
+			}
+		}
+
+		return null;
 	}
 
 	@Override

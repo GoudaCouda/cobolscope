@@ -137,12 +137,11 @@ public class CobolDocumentParserImpl implements CobolDocumentParser {
 			tokens.seek(0);
 			parser.reset();
 			parser.getInterpreter().setPredictionMode(PredictionMode.LL);
+			parser.setErrorHandler(new DefaultErrorStrategy());
 
 			if (!params.getIgnoreSyntaxErrors()) {
 				parser.removeErrorListeners();
 				parser.addErrorListener(new ThrowingErrorListener());
-			} else {
-				parser.setErrorHandler(new DefaultErrorStrategy());
 			}
 
 			startRule = parser.startRule();
@@ -150,12 +149,11 @@ public class CobolDocumentParserImpl implements CobolDocumentParser {
 			tokens.seek(0);
 			parser.reset();
 			parser.getInterpreter().setPredictionMode(PredictionMode.LL);
+			parser.setErrorHandler(new DefaultErrorStrategy());
 
 			if (!params.getIgnoreSyntaxErrors()) {
 				parser.removeErrorListeners();
 				parser.addErrorListener(new ThrowingErrorListener());
-			} else {
-				parser.setErrorHandler(new DefaultErrorStrategy());
 			}
 
 			startRule = parser.startRule();

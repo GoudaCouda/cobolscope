@@ -11,7 +11,7 @@ import json
 import sys
 import time
 from pathlib import Path
-from typing import Optional, Sequence
+from typing import List, Optional, Sequence
 
 from cobolscope.parser import (
     VALID_FORMATS,
@@ -208,7 +208,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--dict-format",
-        choices=["markdown", "md", "html", "csv", "json"],
+        choices=["markdown", "md", "html", "csv", "record_csv", "json"],
         default=None,
         help=argparse.SUPPRESS,
     )
@@ -418,10 +418,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     # 0. Handle --init-rules
     if args.init_rules:
+        from cobolscope.pipeline.engine import resolve_output_path
         from cobolscope.rules_generator import generate_rules_file
         from cobolscope.models import ProgramModel
 
-        out_path = Path(args.output) if args.output else Path("cobolscope-rules.yaml")
+        if args.output:
+            out_path, out_note = resolve_output_path(args.output)
+            if out_note:
+                print(f"WARNING: {out_note}", file=sys.stderr)
+        else:
+            out_path = Path("cobolscope-rules.yaml")
         scan_models = []
         if args.input_file:
             target = Path(args.input_file)
@@ -459,7 +465,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(f"ERROR: Target path not found for --portal: {target_path}", file=sys.stderr)
             return 2
         try:
-            out_target = Path(args.output) if args.output else None
+            from cobolscope.pipeline.engine import resolve_output_path
+
+            out_target: Optional[Path] = None
+            if args.output:
+                out_target, out_note = resolve_output_path(args.output)
+                if out_note:
+                    print(f"WARNING: {out_note}", file=sys.stderr)
             generate_portal(target_path, output_path=out_target)
             out_file = out_target or (target_path / "index.html" if target_path.is_dir() else target_path.parent / "index.html")
             log_info(f"Documentation portal generated: {out_file.resolve()}")
@@ -520,7 +532,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if not getattr(args, "graph_format", None):
             args.graph_format = "html"
 
-    from cobolscope.pipeline import AnalysisPipeline, PipelineConfig, ProgressEvent
+    from cobolscope.pipeline import AnalysisPipeline, PipelineConfig, ProgressEvent, resolve_output_path
 
     config = PipelineConfig.from_args(args, rules=rules)
     has_explicit_mode = (
@@ -539,6 +551,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     def on_progress(evt: ProgressEvent) -> None:
         if evt.level == "VERBOSE":
             log_verbose(evt.message)
+        elif evt.level == "WARNING":
+            sys.stderr.write(f"[WARNING] {evt.message}\n")
+            sys.stderr.flush()
         else:
             log_info(evt.message)
 
@@ -590,7 +605,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 _write_output(json.dumps(job_res.model.to_dict(), indent=2), None)
 
         total_dur = (time.perf_counter() - overall_start) * 1000
-        out_desc = args.output if args.output else "stdout"
+        if input_path.is_dir() and result.output_directory:
+            out_desc = str(result.output_directory)
+        elif args.output:
+            out_desc = str(resolve_output_path(args.output)[0])
+        else:
+            out_desc = "stdout"
         log_info(f"Execution completed in {total_dur:.2f} ms -> {out_desc}")
         return result.exit_code
 

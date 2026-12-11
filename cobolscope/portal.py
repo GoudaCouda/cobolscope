@@ -62,10 +62,19 @@ def generate_portal(
         src_dir = manifest.get("batch_summary", {}).get("source_directory")
         title = Path(src_dir).name if src_dir else "COBOL Documentation Portal"
 
+    portal_manifest = manifest
+    batch_summary = manifest.get("batch_summary") or {}
+    if batch_summary.get("portfolio_graph_js") and isinstance(manifest.get("portfolio"), dict):
+        # portfolio_graph.js already embeds full lineage, call_bindings, utility_bridges, and datastore_lineage
+        portal_manifest = dict(manifest)
+        portal_manifest["portfolio"] = {
+            "summary": manifest["portfolio"].get("summary", {}),
+        }
+
     env = get_portal_jinja_env()
     template = env.get_template("portal.html.j2")
     content = template.render(
-        manifest=manifest,
+        manifest=portal_manifest,
         title=title,
     )
 

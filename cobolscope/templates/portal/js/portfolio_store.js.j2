@@ -1,0 +1,1688 @@
+(function (root) {
+  "use strict";
+
+  const DIRECTED_CHANNELS = new Set(["DATAFLOW", "CALL_PARAM", "DATASET_FIELD", "DATASTORE_FIELD"]);
+  const RE_PIC_PREFIX = /^\s*(?:PIC(?:TURE)?\s+(?:IS\s+)?)?/i;
+  const RE_PIC_USAGE_SUFFIX = /\b(COMP(?:UTATIONAL)?-[1-5]|PACKED-DECIMAL|COMP|COMPUTATIONAL|BINARY|DISPLAY|SIGN\s+(?:IS\s+)?(?:LEADING|TRAILING)\s+SEPARATE(?:\s+CHARACTER)?)\b/gi;
+  const RE_PIC_REPEAT = /([A-Z90/*+$,.-])\s*\((\d+)\)/gi;
+  const RE_GDG_DSN = /^(.+?)\(([+-]\d+|[+-]?0)\)$/;
+
+  function splitGdgDsn(dsn) {
+    if (!dsn) return [null, null];
+    const clean = String(dsn).toUpperCase().trim();
+    if (!clean) return [null, null];
+    const m = RE_GDG_DSN.exec(clean);
+    if (m) return [m[1].trim(), m[2].trim()];
+    return [clean, null];
+  }
+
+  function dedupeStrs(items) {
+    const out = [];
+    const seen = new Set();
+    for (const item of items) {
+      if (item && !seen.has(item)) {
+        seen.add(item);
+        out.push(item);
+      }
+    }
+    return out;
+  }
+
+  function estimatePicByteLength(pic, usage) {
+    let rawPic = String(pic || "").trim().toUpperCase();
+    const rawUsageUp = String(usage || "DISPLAY").trim().toUpperCase();
+    let usageNorm = rawUsageUp.replace(/-/g, "_");
+    const hasSignSeparate =
+      (rawPic.includes("SIGN") && rawPic.includes("SEPARATE")) ||
+      (rawUsageUp.includes("SIGN") && rawUsageUp.includes("SEPARATE"));
+
+    if (rawPic) {
+      rawPic = rawPic.replace(RE_PIC_PREFIX, "");
+      const matches = rawPic.match(RE_PIC_USAGE_SUFFIX) || [];
+      for (const kwRaw of matches) {
+        const kw = kwRaw.toUpperCase();
+        if (!kw.includes("SEPARATE") && usageNorm === "DISPLAY") {
+          usageNorm = kw.replace(/COMPUTATIONAL/g, "COMP").replace(/-/g, "_");
+        }
+      }
+      rawPic = rawPic.replace(RE_PIC_USAGE_SUFFIX, "").trim().replace(/\.+$/, "");
+    }
+
+    if (usageNorm === "POINTER" || usageNorm === "PROCEDURE_POINTER" || usageNorm === "FUNCTION_POINTER" || usageNorm === "INDEX") {
+      return 4;
+    }
+    if (usageNorm === "COMP_1" || usageNorm === "COMPUTATIONAL_1") {
+      return 4;
+    }
+    if (usageNorm === "COMP_2" || usageNorm === "COMPUTATIONAL_2") {
+      return 8;
+    }
+    if (!rawPic) {
+      return null;
+    }
+
+    const expanded = rawPic.replace(RE_PIC_REPEAT, function (_, ch, count) {
+      return ch.repeat(parseInt(count, 10));
+    });
+    const expandedClean = expanded.replace(/\s+/g, "");
+    if (!expandedClean) return null;
+
+    const storageChars = [];
+    for (const ch of expandedClean) {
+      if (ch !== "S" && ch !== "V" && ch !== "P") {
+        storageChars.push(ch);
+      }
+    }
+    const posCount = storageChars.length;
+    if (posCount === 0) return null;
+
+    if (usageNorm === "COMP_3" || usageNorm === "PACKED_DECIMAL" || usageNorm === "COMPUTATIONAL_3") {
+      let digits = 0;
+      for (const ch of storageChars) {
+        if (ch === "9") digits++;
+      }
+      if (digits === 0) digits = posCount;
+      return Math.floor((digits + 2) / 2);
+    }
+
+    if (
+      usageNorm === "COMP" ||
+      usageNorm === "COMP_4" ||
+      usageNorm === "COMP_5" ||
+      usageNorm === "BINARY" ||
+      usageNorm === "COMPUTATIONAL" ||
+      usageNorm === "COMPUTATIONAL_4" ||
+      usageNorm === "COMPUTATIONAL_5"
+    ) {
+      let digits = 0;
+      for (const ch of storageChars) {
+        if (ch === "9") digits++;
+      }
+      if (digits === 0) digits = posCount;
+      if (digits <= 4) return 2;
+      if (digits <= 9) return 4;
+      return 8;
+    }
+
+    return posCount + (hasSignSeparate ? 1 : 0);
+  }
+
+  function createStaticGraphAdapter(graphData, fallbackManifest) {
+    const fallbackPortfolio = (fallbackManifest && fallbackManifest.portfolio) || {};
+    const graph = graphData || {
+      schema_version: 1,
+      summary: fallbackPortfolio.summary || {},
+      nodes: {},
+      edges: [],
+      lineage: fallbackPortfolio.lineage || {},
+      datastore_lineage: fallbackPortfolio.datastore_lineage || {},
+      call_bindings: fallbackPortfolio.call_bindings || [],
+      utility_bridges: fallbackPortfolio.utility_bridges || [],
+      copybook_usages: fallbackPortfolio.copybook_usages || {},
+      copybook_field_groups: {},
+      program_jobs: {},
+      program_datasets: {},
+    };
+
+    const nodes = graph.nodes || {};
+    const edges = graph.edges || [];
+    const lineage = graph.lineage || {};
+    const datastoreLineage = graph.datastore_lineage || {};
+    const callBindings = graph.call_bindings || [];
+    const copybookUsages = graph.copybook_usages || {};
+    const programJobs = graph.program_jobs || {};
+
+    function adabasSortRank(storeName) {
+      const up = String(storeName || "").toUpperCase().trim();
+      if (up === "FNR:UNKNOWN" || up.includes("UNKNOWN")) return [2, Number.MAX_SAFE_INTEGER];
+      if (up === "FNR:0") return [1, 0];
+      const m = /^FNR:(\d+)$/.exec(up);
+      if (m) return [0, parseInt(m[1], 10)];
+      return [1, Number.MAX_SAFE_INTEGER];
+    }
+
+    function isTemporaryDataset(dsnKey, lNode) {
+      if (lNode && lNode.is_temporary) return true;
+      const clean = String(dsnKey || (lNode && lNode.dsn) || "").toUpperCase().trim();
+      return (
+        !clean ||
+        clean.startsWith("&") ||
+        clean.startsWith("*.") ||
+        clean === "NULLFILE" ||
+        clean === "DUMMY"
+      );
+    }
+
+    function isLineageRelevantField(node) {
+      if (!node) return false;
+      const fname = String(node.field_name || "").toUpperCase().trim();
+      if (!fname || fname === "FILLER") return false;
+      const dsBinds = node.dataset_bindings || [];
+      const storeBinds = node.datastore_bindings || [];
+      const secUp = String(node.section || "").toUpperCase().trim();
+      return dsBinds.length > 0 || storeBinds.length > 0 || secUp.startsWith("FILE:");
+    }
+
+    let _nodeList = null;
+    function ensureNodeList() {
+      if (_nodeList === null) {
+        _nodeList = Object.values(nodes);
+      }
+      return _nodeList;
+    }
+
+    let _graphIndices = null;
+    function ensureGraphIndices() {
+      if (_graphIndices !== null) return _graphIndices;
+      const allNodes = ensureNodeList();
+      const rawCbGroups = graph.copybook_field_groups || {};
+      const copybookFieldGroups = Object.create(null);
+      const rawCbKeys = Object.keys(rawCbGroups);
+      if (rawCbKeys.length > 0) {
+        for (const ck of rawCbKeys) {
+          copybookFieldGroups[String(ck).toUpperCase().trim()] = rawCbGroups[ck] || [];
+        }
+      } else {
+        const tmpCb = Object.create(null);
+        for (const n of allNodes) {
+          if (!n.copybook_field_id) continue;
+          const ckey = String(n.copybook_field_id).toUpperCase().trim();
+          if (!tmpCb[ckey]) tmpCb[ckey] = [];
+          tmpCb[ckey].push(n.key);
+        }
+        for (const [ckey, ks] of Object.entries(tmpCb)) {
+          if (ks.length >= 2) copybookFieldGroups[ckey] = ks;
+        }
+      }
+
+      const outEdges = Object.create(null);
+      const inEdges = Object.create(null);
+      let hasMaterializedMemAlias = false;
+      for (const e of edges) {
+        if (e.channel === "MEMORY_ALIAS") hasMaterializedMemAlias = true;
+        if (!outEdges[e.source]) outEdges[e.source] = [];
+        outEdges[e.source].push(e);
+        if (!inEdges[e.target]) inEdges[e.target] = [];
+        inEdges[e.target].push(e);
+      }
+
+      const clusterMembers = Object.create(null);
+      const childrenByParent = Object.create(null);
+      for (const [k, n] of Object.entries(nodes)) {
+        if (!n) continue;
+        if (n.storage_cluster_id) {
+          const ckey = `${n.program_id}|${n.storage_cluster_id}`;
+          if (!clusterMembers[ckey]) clusterMembers[ckey] = [];
+          clusterMembers[ckey].push(k);
+        }
+        if (n.parent_key) {
+          if (!childrenByParent[n.parent_key]) childrenByParent[n.parent_key] = [];
+          childrenByParent[n.parent_key].push(k);
+        }
+      }
+
+      _graphIndices = {
+        copybookFieldGroups,
+        outEdges,
+        inEdges,
+        hasMaterializedMemAlias,
+        clusterMembers,
+        childrenByParent,
+      };
+      return _graphIndices;
+    }
+
+    let _copybookFieldIndex = null;
+    function ensureCopybookFieldIndex() {
+      if (_copybookFieldIndex !== null) return _copybookFieldIndex;
+      const idx = Object.create(null);
+      for (const summary of Object.values(copybookUsages)) {
+        if (!summary || !Array.isArray(summary.field_instances)) continue;
+        for (const inst of summary.field_instances) {
+          const key = String(inst.copybook_field_id || "").toUpperCase().trim();
+          if (!key) continue;
+          if (!idx[key]) idx[key] = [];
+          idx[key].push(inst);
+        }
+      }
+      _copybookFieldIndex = idx;
+      return _copybookFieldIndex;
+    }
+
+    let _datasetFieldsMap = null;
+    function ensureDatasetFieldIndex() {
+      if (_datasetFieldsMap !== null) return _datasetFieldsMap;
+      const map = Object.create(null);
+      const byKey = Object.create(null);
+
+      function registerDatasetField(dsnKey, node, binding) {
+        if (!dsnKey || !node) return;
+        if (!map[dsnKey]) map[dsnKey] = [];
+        if (!byKey[dsnKey]) byKey[dsnKey] = new Map();
+        const existing = byKey[dsnKey].get(node.key);
+        if (existing) {
+          if (binding) existing.dsn_bindings.push(binding);
+          return;
+        }
+        const entry = Object.assign({}, node, {
+          dsn_bindings: binding ? [binding] : [],
+        });
+        byKey[dsnKey].set(node.key, entry);
+        map[dsnKey].push(entry);
+      }
+
+      for (const n of ensureNodeList()) {
+        if (!n || !Array.isArray(n.dataset_bindings)) continue;
+        for (const dbind of n.dataset_bindings) {
+          const dsnKey = String(dbind.base_dsn || dbind.dsn || "").toUpperCase().trim();
+          if (!dsnKey) continue;
+          registerDatasetField(dsnKey, n, dbind);
+        }
+      }
+      for (const [rawDsn, lNode] of Object.entries(lineage)) {
+        const dsnKey = String(rawDsn || "").toUpperCase().trim();
+        const allRefs = [].concat((lNode && lNode.producers) || [], (lNode && lNode.consumers) || []);
+        for (const ref of allRefs) {
+          const pid = String(ref.program_id || "").toUpperCase().trim();
+          if (!pid || !Array.isArray(ref.record_field_ids)) continue;
+          for (const recId of ref.record_field_ids) {
+            const recNode = nodes[`${pid}:${recId}`];
+            if (!recNode) continue;
+            if (!byKey[dsnKey] || !byKey[dsnKey].has(recNode.key)) {
+              registerDatasetField(dsnKey, recNode, {
+                dsn: ref.dsn || dsnKey,
+                base_dsn: dsnKey,
+                job_name: ref.job_name || "",
+                step_name: ref.step_name || "",
+                dd_name: ref.dd_name || "",
+                io_type: ref.io_type || "INPUT",
+                select_name: ref.select_name || null,
+                fd_name: ref.fd_name || null,
+              });
+            }
+          }
+        }
+      }
+      _datasetFieldsMap = map;
+      return _datasetFieldsMap;
+    }
+
+    let _jobSummaries = null;
+    function ensureJobsIndex() {
+      if (_jobSummaries !== null) return _jobSummaries;
+      const jobsIndex = Object.create(null);
+      const parsedProgramIds = new Set(
+        Object.keys(programJobs).map(p => String(p || "").toUpperCase().trim()).filter(Boolean)
+      );
+      const fallbackProgs = (fallbackManifest && Array.isArray(fallbackManifest.programs)) ? fallbackManifest.programs : [];
+      for (const mp of fallbackProgs) {
+        if (mp && mp.program_id && mp.status === "SUCCESS") {
+          parsedProgramIds.add(String(mp.program_id).toUpperCase().trim());
+        }
+      }
+
+      function ensureJobEntry(jobName) {
+        const jKey = String(jobName || "").toUpperCase().trim();
+        if (!jKey) return null;
+        if (!jobsIndex[jKey]) {
+          jobsIndex[jKey] = {
+            job_name: jKey,
+            stepsMap: Object.create(null),
+            programsSet: new Set(),
+            stepTargetsSet: new Set(),
+            datasetsSet: new Set(),
+            source_file: null,
+            artifacts: {},
+          };
+        }
+        return jobsIndex[jKey];
+      }
+
+      function ensureJobStep(entry, stepName, progId, meta, isUtility, stepTarget) {
+        if (!entry || !stepName) return null;
+        const sname = String(stepName).toUpperCase().trim();
+        const pid = progId ? String(progId).toUpperCase().trim() : "";
+        const stTarget = String(stepTarget || pid || "").toUpperCase().trim();
+        if (!entry.stepsMap[sname]) {
+          entry.stepsMap[sname] = {
+            step_name: sname,
+            program_id: pid,
+            step_target: stTarget,
+            has_cobol_program: Boolean(pid && parsedProgramIds.has(pid)),
+            parm: (meta && meta.parm) || "",
+            cond: (meta && meta.cond) || "",
+            proc_name: (meta && meta.proc_name) || null,
+            db2_plan: (meta && meta.db2_plan) || null,
+            is_utility: Boolean(isUtility),
+            datasets: [],
+          };
+        } else {
+          const st = entry.stepsMap[sname];
+          if (pid && !st.program_id) st.program_id = pid;
+          if (stTarget && !st.step_target) st.step_target = stTarget;
+          if (pid && parsedProgramIds.has(pid)) st.has_cobol_program = true;
+          if (isUtility) st.is_utility = true;
+          if (meta && meta.parm && !st.parm) st.parm = meta.parm;
+          if (meta && meta.cond && !st.cond) st.cond = meta.cond;
+          if (meta && meta.proc_name && !st.proc_name) st.proc_name = meta.proc_name;
+          if (meta && meta.db2_plan && !st.db2_plan) st.db2_plan = meta.db2_plan;
+        }
+        return entry.stepsMap[sname];
+      }
+
+      function appendStepDataset(step, dsItem) {
+        if (!step || !dsItem) return;
+        const exists = step.datasets.some(d =>
+          d.dsn === dsItem.dsn && d.dd_name === dsItem.dd_name && d.io_type === dsItem.io_type
+        );
+        if (!exists) step.datasets.push(dsItem);
+      }
+
+      for (const [rawPid, invList] of Object.entries(programJobs)) {
+        const pid = String(rawPid || "").toUpperCase().trim();
+        for (const inv of (invList || [])) {
+          const entry = ensureJobEntry(inv.job_name || inv.job);
+          if (!entry) continue;
+          if (pid) {
+            entry.programsSet.add(pid);
+            entry.stepTargetsSet.add(pid);
+          }
+          ensureJobStep(entry, inv.step_name || inv.step, pid, inv, false, pid);
+        }
+      }
+
+      for (const [rawDsn, lNode] of Object.entries(lineage)) {
+        const dsnKey = String(rawDsn || "").toUpperCase().trim();
+        const allRefs = [].concat((lNode && lNode.producers) || [], (lNode && lNode.consumers) || []);
+        for (const ref of allRefs) {
+          const entry = ensureJobEntry(ref.job_name);
+          if (!entry) continue;
+          if (dsnKey && !isTemporaryDataset(dsnKey, lNode)) entry.datasetsSet.add(dsnKey);
+          const pid = String(ref.program_id || "").toUpperCase().trim();
+          const stTarget = String(ref.step_target || ref.program_id || "").toUpperCase().trim();
+          if (pid) entry.programsSet.add(pid);
+          if (stTarget) entry.stepTargetsSet.add(stTarget);
+          const st = ensureJobStep(entry, ref.step_name, pid, null, false, stTarget);
+          appendStepDataset(st, {
+            dsn: dsnKey,
+            dd_name: ref.dd_name || "",
+            io_type: ref.io_type || "INPUT",
+            select_name: ref.select_name || null,
+            fd_name: ref.fd_name || null,
+          });
+        }
+        for (const ub of ((lNode && lNode.utility_bridges) || [])) {
+          const entry = ensureJobEntry(ub.job_name);
+          if (!entry) continue;
+          const inDsn = String(ub.input_base_dsn || ub.input_dsn || "").toUpperCase().trim();
+          const outDsn = String(ub.output_base_dsn || ub.output_dsn || "").toUpperCase().trim();
+          if (inDsn && !isTemporaryDataset(inDsn, null)) entry.datasetsSet.add(inDsn);
+          if (outDsn && !isTemporaryDataset(outDsn, null)) entry.datasetsSet.add(outDsn);
+          const upgm = String(ub.utility_program || "UTILITY").toUpperCase().trim();
+          entry.stepTargetsSet.add(upgm);
+          const st = ensureJobStep(entry, ub.step_name, upgm, null, true, upgm);
+          appendStepDataset(st, {
+            dsn: `${inDsn} -> ${outDsn}`,
+            dd_name: `${ub.input_dd || ""} -> ${ub.output_dd || ""}`,
+            io_type: "UTILITY",
+            select_name: null,
+            fd_name: null,
+          });
+        }
+      }
+
+      const fallbackJobs = (fallbackManifest && Array.isArray(fallbackManifest.jobs)) ? fallbackManifest.jobs : [];
+      for (const mj of fallbackJobs) {
+        const entry = ensureJobEntry(mj.job_name);
+        if (!entry) continue;
+        entry.source_file = mj.source_file || entry.source_file;
+        entry.artifacts = mj.artifacts || entry.artifacts;
+        const progsExec = (mj.programs_executed || [])
+          .map(p => String(p || "").toUpperCase().trim())
+          .filter(Boolean);
+        for (const p of progsExec) {
+          entry.stepTargetsSet.add(p);
+          if (parsedProgramIds.has(p)) entry.programsSet.add(p);
+        }
+        const unlabelledSteps = Object.values(entry.stepsMap).filter(s => !s.step_target && !s.program_id);
+        const uniqTargets = Array.from(new Set(progsExec));
+        if (unlabelledSteps.length > 0 && uniqTargets.length === 1) {
+          for (const st of unlabelledSteps) st.step_target = uniqTargets[0];
+        }
+      }
+
+      const summaries = Object.create(null);
+      for (const [jKey, rawEntry] of Object.entries(jobsIndex)) {
+        summaries[jKey] = {
+          job_name: rawEntry.job_name,
+          source_file: rawEntry.source_file,
+          artifacts: rawEntry.artifacts,
+          steps: Object.values(rawEntry.stepsMap).sort((a, b) => a.step_name.localeCompare(b.step_name)),
+          programs: Array.from(rawEntry.programsSet).sort(),
+          step_targets: Array.from(rawEntry.stepTargetsSet).sort(),
+          datasets: Array.from(rawEntry.datasetsSet).sort(),
+        };
+      }
+      _jobSummaries = summaries;
+      return _jobSummaries;
+    }
+
+    function resolveSeedKeys(targetQuery) {
+      if (!targetQuery) return [];
+      const q = String(targetQuery).trim();
+      const qUp = q.toUpperCase();
+
+      if (Object.prototype.hasOwnProperty.call(nodes, q)) {
+        return [q];
+      }
+      for (const k of Object.keys(nodes)) {
+        if (k.toUpperCase() === qUp) return [k];
+      }
+
+      const nodeList = ensureNodeList();
+      if (q.includes(":")) {
+        const idx = q.indexOf(":");
+        const leftUp = q.slice(0, idx).toUpperCase().trim();
+        const rightUp = q.slice(idx + 1).toUpperCase().trim();
+
+        const cbMatches = nodeList
+          .filter(n => n.copybook_field_id && n.copybook_field_id.toUpperCase() === qUp)
+          .map(n => n.key);
+        if (cbMatches.length > 0) return cbMatches;
+
+        const progNodes = nodeList.filter(n => n.program_id === leftUp);
+        if (progNodes.length > 0) {
+          const byId = progNodes.filter(n => (n.field_id || "").toUpperCase() === rightUp).map(n => n.key);
+          if (byId.length > 0) return byId;
+          const byQual = progNodes.filter(n => (n.qualified_name || "").toUpperCase() === rightUp).map(n => n.key);
+          if (byQual.length > 0) return byQual;
+          const byName = progNodes.filter(n => (n.field_name || "").toUpperCase() === rightUp).map(n => n.key);
+          if (byName.length > 0) return byName;
+        }
+      }
+
+      const gId = nodeList.filter(n => (n.field_id || "").toUpperCase() === qUp).map(n => n.key);
+      if (gId.length > 0) return gId;
+      const gQual = nodeList.filter(n => (n.qualified_name || "").toUpperCase() === qUp).map(n => n.key);
+      if (gQual.length > 0) return gQual;
+      const gName = nodeList.filter(n => (n.field_name || "").toUpperCase() === qUp).map(n => n.key);
+      if (gName.length > 0) return gName;
+
+      return [];
+    }
+
+    function classifyImpact(edge, targetNode, proposedByteLength, deltaBytes) {
+      const hasValDomain = Boolean(
+        (targetNode.conditions_88 && targetNode.conditions_88.length > 0) ||
+        (targetNode.assigned_literals && targetNode.assigned_literals.length > 0) ||
+        (targetNode.compared_literals && targetNode.compared_literals.length > 0) ||
+        targetNode.initial_value
+      );
+
+      if (
+        edge.channel === "MEMORY_ALIAS" &&
+        (edge.kind === "REDEFINES_OVERLAY" || edge.kind === "RENAMES_SPAN" || edge.kind === "SIBLING_OFFSET_SHIFT")
+      ) {
+        const sev = (
+          (deltaBytes !== null && deltaBytes !== 0) ||
+          edge.kind === "REDEFINES_OVERLAY" ||
+          edge.kind === "RENAMES_SPAN"
+        ) ? "HIGH" : "MEDIUM";
+        const deltaText = deltaBytes ? ` when size shifts by ${deltaBytes > 0 ? "+" : ""}${deltaBytes} bytes` : "";
+        return [
+          "OVERLAY_CORRUPTION",
+          sev,
+          `Physical memory layout ${edge.kind} overlap (${edge.detail || ""})${deltaText}`,
+        ];
+      }
+
+      if (
+        proposedByteLength !== null &&
+        (targetNode.byte_length || 0) > 0 &&
+        (edge.channel === "DATAFLOW" || edge.channel === "CALL_PARAM" || edge.channel === "DATASET_FIELD" || edge.channel === "DATASTORE_FIELD") &&
+        (targetNode.byte_length || 0) < proposedByteLength
+      ) {
+        return [
+          "TRUNCATION_RISK",
+          "HIGH",
+          `Receiving field is ${targetNode.byte_length || 0} bytes (< proposed ${proposedByteLength} bytes) via ${edge.channel} (${edge.detail || ""})`,
+        ];
+      }
+
+      if (
+        edge.channel === "COPYBOOK" ||
+        edge.channel === "DATASET_FIELD" ||
+        edge.channel === "DATASTORE_FIELD" ||
+        (edge.channel === "MEMORY_ALIAS" && (edge.kind === "PARENT_GROUP" || edge.kind === "CHILD_FIELD"))
+      ) {
+        const sevDrift = (edge.channel === "COPYBOOK" || edge.channel === "DATASET_FIELD" || edge.channel === "DATASTORE_FIELD") ? "MEDIUM" : "LOW";
+        return [
+          "SHARED_LAYOUT_DRIFT",
+          sevDrift,
+          `Shared layout/structure alignment required via ${edge.channel} (${edge.detail || ""})`,
+        ];
+      }
+
+      if (hasValDomain) {
+        return [
+          "VALUE_DOMAIN_IMPACT",
+          "MEDIUM",
+          `Field carries literal/Condition-88 value constraints via ${edge.channel} (${edge.detail || ""})`,
+        ];
+      }
+
+      return [
+        "DATAFLOW_PROPAGATION",
+        "LOW",
+        `Dataflow dependency via ${edge.channel} (${edge.detail || ""})`,
+      ];
+    }
+
+    return {
+      getSummary() {
+        return graph.summary || {};
+      },
+
+      getFieldNode(keyOrQuery) {
+        if (!keyOrQuery) return null;
+        const raw = String(keyOrQuery).trim();
+        if (Object.prototype.hasOwnProperty.call(nodes, raw)) {
+          return nodes[raw];
+        }
+        const seeds = resolveSeedKeys(raw);
+        return seeds.length > 0 ? (nodes[seeds[0]] || null) : null;
+      },
+
+      listDatasets(query, limit, options) {
+        const maxItems = typeof limit === "number" ? limit : 200;
+        const qUp = String(query || "").toUpperCase().trim();
+        const includeTemporary = Boolean(options && options.includeTemporary);
+        const datasetFieldsMap = ensureDatasetFieldIndex();
+        const out = [];
+
+        for (const [rawDsn, lNode] of Object.entries(lineage)) {
+          if (!lNode) continue;
+          const isTemp = isTemporaryDataset(rawDsn, lNode);
+          if (!includeTemporary && isTemp) continue;
+          const dsnKey = String(lNode.dsn || rawDsn || "").toUpperCase().trim();
+          const producers = lNode.producers || [];
+          const consumers = lNode.consumers || [];
+          const bridges = lNode.utility_bridges || [];
+          const flows = lNode.field_flows || [];
+          const boundFields = datasetFieldsMap[String(rawDsn || "").toUpperCase().trim()] || datasetFieldsMap[dsnKey] || [];
+
+          const jobsSet = new Set();
+          const progsSet = new Set();
+          for (const ref of producers.concat(consumers)) {
+            if (ref.job_name) jobsSet.add(String(ref.job_name).toUpperCase().trim());
+            if (ref.program_id) progsSet.add(String(ref.program_id).toUpperCase().trim());
+          }
+          for (const ub of bridges) {
+            if (ub.job_name) jobsSet.add(String(ub.job_name).toUpperCase().trim());
+            if (ub.utility_program) progsSet.add(String(ub.utility_program).toUpperCase().trim());
+          }
+
+          let score = 0;
+          if (qUp) {
+            if (dsnKey === qUp) score = 100;
+            else if (dsnKey.startsWith(qUp)) score = 85;
+            else if (dsnKey.includes(qUp)) score = 65;
+            else if ((lNode.observed_dsns || []).some(od => String(od || "").toUpperCase().includes(qUp))) score = 50;
+            else if (
+              producers.concat(consumers).some(ref =>
+                String(ref.job_name || "").toUpperCase().includes(qUp) ||
+                String(ref.step_name || "").toUpperCase().includes(qUp) ||
+                String(ref.program_id || "").toUpperCase().includes(qUp) ||
+                String(ref.step_target || "").toUpperCase().includes(qUp) ||
+                String(ref.dd_name || "").toUpperCase().includes(qUp) ||
+                String(ref.select_name || "").toUpperCase().includes(qUp) ||
+                String(ref.fd_name || "").toUpperCase().includes(qUp)
+              )
+            ) score = 30;
+            else if (
+              bridges.some(ub =>
+                String(ub.utility_program || "").toUpperCase().includes(qUp) ||
+                String(ub.job_name || "").toUpperCase().includes(qUp) ||
+                String(ub.input_dsn || "").toUpperCase().includes(qUp) ||
+                String(ub.output_dsn || "").toUpperCase().includes(qUp)
+              )
+            ) score = 25;
+            else if (
+              boundFields.some(f =>
+                String(f.field_name || "").toUpperCase().includes(qUp) ||
+                String(f.qualified_name || "").toUpperCase().includes(qUp) ||
+                (f.conditions_88 || []).some(c => String(c.name || "").toUpperCase().includes(qUp))
+              )
+            ) score = 20;
+            if (score === 0) continue;
+          }
+
+          out.push({
+            score: score,
+            item: {
+              dsn: dsnKey,
+              is_temporary: isTemp,
+              observed_dsns: lNode.observed_dsns || [],
+              producer_count: producers.length,
+              consumer_count: consumers.length,
+              utility_bridge_count: bridges.length,
+              field_flow_count: flows.length,
+              field_count: boundFields.length,
+              jobs: Array.from(jobsSet).sort(),
+              programs: Array.from(progsSet).sort(),
+            },
+          });
+        }
+
+        out.sort((a, b) => {
+          if (a.score !== b.score) return b.score - a.score;
+          const aLinked = (a.item.field_count > 0 || a.item.field_flow_count > 0 || a.item.programs.length > 0) ? 1 : 0;
+          const bLinked = (b.item.field_count > 0 || b.item.field_flow_count > 0 || b.item.programs.length > 0) ? 1 : 0;
+          return (bLinked - aLinked) || a.item.dsn.localeCompare(b.item.dsn);
+        });
+        return out.slice(0, maxItems).map(x => x.item);
+      },
+
+      getDatasetCount(options) {
+        const includeTemporary = Boolean(options && options.includeTemporary);
+        let count = 0;
+        for (const [rawDsn, lNode] of Object.entries(lineage)) {
+          if (!lNode) continue;
+          if (!includeTemporary && isTemporaryDataset(rawDsn, lNode)) continue;
+          count += 1;
+        }
+        return count;
+      },
+
+      getDatastoreCount() {
+        return Object.keys(datastoreLineage).length;
+      },
+
+      getJobCount() {
+        return Object.keys(ensureJobsIndex()).length;
+      },
+
+      getDatasetRecordFields(dsn) {
+        if (!dsn) return [];
+        const datasetFieldsMap = ensureDatasetFieldIndex();
+        const tr = this.traceDatasetLineage(dsn);
+        const clean = String(tr && tr.dsn ? tr.dsn : (splitGdgDsn(dsn)[0] || dsn)).toUpperCase().trim();
+        const items = (datasetFieldsMap[clean] || []).slice();
+        items.sort((a, b) =>
+          String(a.program_id || "").localeCompare(String(b.program_id || "")) ||
+          String(a.section || "").localeCompare(String(b.section || "")) ||
+          (a.byte_offset || 0) - (b.byte_offset || 0) ||
+          (a.level || 0) - (b.level || 0)
+        );
+        return items;
+      },
+
+      searchLineageEntities(query, limit, options) {
+        const opts = options || {};
+        const defaultLim = typeof limit === "number" ? limit : 50;
+        const dsLimit = typeof opts.datasetLimit === "number" ? opts.datasetLimit : defaultLim;
+        const jobLimit = typeof opts.jobLimit === "number" ? opts.jobLimit : defaultLim;
+        const fieldLimit = typeof opts.fieldLimit === "number" ? opts.fieldLimit : defaultLim;
+        const qUp = String(query || "").toUpperCase().trim();
+
+        const allDatasets = this.listDatasets(query, Number.MAX_SAFE_INTEGER, options);
+        const totalDatasets = allDatasets.length;
+        const datasets = allDatasets.slice(0, dsLimit);
+
+        const jobSummaries = ensureJobsIndex();
+        const scoredJobs = [];
+        for (const j of Object.values(jobSummaries)) {
+          if (!qUp) {
+            scoredJobs.push({ score: 0, job: j });
+            continue;
+          }
+          let score = 0;
+          if (j.job_name === qUp) score = 100;
+          else if (j.job_name.startsWith(qUp)) score = 85;
+          else if (j.job_name.includes(qUp)) score = 65;
+          else if (j.programs.some(p => p.includes(qUp)) || (j.step_targets || []).some(p => p.includes(qUp))) score = 40;
+          else if (j.datasets.some(d => d.includes(qUp))) score = 20;
+          if (score > 0) scoredJobs.push({ score, job: j });
+        }
+        scoredJobs.sort((a, b) => (b.score - a.score) || a.job.job_name.localeCompare(b.job.job_name));
+        const totalJobs = scoredJobs.length;
+        const matchingJobs = scoredJobs.slice(0, jobLimit).map(s => s.job);
+
+        const relevantFields = [];
+        for (const n of ensureNodeList()) {
+          if (!isLineageRelevantField(n)) continue;
+          if (!qUp) {
+            relevantFields.push({ score: 0, node: n });
+            continue;
+          }
+          const fname = String(n.field_name || "").toUpperCase();
+          const qname = String(n.qualified_name || "").toUpperCase();
+          const cbfid = String(n.copybook_field_id || "").toUpperCase();
+          const pid = String(n.program_id || "").toUpperCase();
+          const secName = String(n.section || "").toUpperCase().replace(/^FILE:/, "").trim();
+
+          let score = 0;
+          if (fname === qUp || n.key.toUpperCase() === qUp) score = 100;
+          else if (secName && secName === qUp) score = 90;
+          else if (fname.startsWith(qUp)) score = 70;
+          else if (secName && secName.startsWith(qUp)) score = 60;
+          else if (
+            fname.includes(qUp) ||
+            qname.includes(qUp) ||
+            cbfid.includes(qUp) ||
+            pid.includes(qUp) ||
+            (secName && secName.includes(qUp))
+          ) score = 30;
+          if (score > 0) relevantFields.push({ score, node: n });
+        }
+        relevantFields.sort((a, b) => b.score - a.score || a.node.key.localeCompare(b.node.key));
+        const totalFields = relevantFields.length;
+        const fields = relevantFields.slice(0, fieldLimit).map(s => s.node);
+
+        return {
+          datasets: datasets,
+          jobs: matchingJobs,
+          fields: fields,
+          total_datasets: totalDatasets,
+          total_jobs: totalJobs,
+          total_fields: totalFields,
+        };
+      },
+
+      listDatastores(storeType, query) {
+        const typeFilter = String(storeType || "ALL").toUpperCase().trim();
+        const qUp = String(query || "").toUpperCase().trim();
+        const out = [];
+
+        for (const ds of Object.values(datastoreLineage)) {
+          if (!ds) continue;
+          const stType = String(ds.store_type || "").toUpperCase().trim();
+          if (typeFilter && typeFilter !== "ALL" && stType !== typeFilter) continue;
+
+          const writers = ds.writers || [];
+          const readers = ds.readers || [];
+          const allAccesses = writers.concat(readers);
+          const tblDecl = ds.table_declaration || null;
+          const declCols = (tblDecl && Array.isArray(tblDecl.columns)) ? tblDecl.columns : [];
+
+          const progsSet = new Set();
+          const opsSet = new Set();
+          const cmdsSet = new Set();
+          const fieldsSet = new Set(declCols.map(c => String(c.name || "").toUpperCase().trim()).filter(Boolean));
+
+          for (const acc of allAccesses) {
+            if (acc.program_id) progsSet.add(String(acc.program_id).toUpperCase().trim());
+            if (acc.operation) opsSet.add(String(acc.operation).toUpperCase().trim());
+            if (acc.command_code) cmdsSet.add(String(acc.command_code).toUpperCase().trim());
+            for (const fb of (acc.field_bindings || [])) {
+              if (fb.store_field) fieldsSet.add(String(fb.store_field).toUpperCase().trim());
+            }
+          }
+
+          if (qUp) {
+            const matched =
+              String(ds.store_name || "").toUpperCase().includes(qUp) ||
+              String(ds.store_key || "").toUpperCase().includes(qUp) ||
+              declCols.some(c => String(c.name || "").toUpperCase().includes(qUp)) ||
+              allAccesses.some(acc =>
+                String(acc.program_id || "").toUpperCase().includes(qUp) ||
+                String(acc.paragraph_name || "").toUpperCase().includes(qUp) ||
+                String(acc.operation || "").toUpperCase().includes(qUp) ||
+                String(acc.command_code || "").toUpperCase().includes(qUp) ||
+                (acc.field_bindings || []).some(fb =>
+                  String(fb.store_field || "").toUpperCase().includes(qUp) ||
+                  String(fb.cobol_field_name || "").toUpperCase().includes(qUp) ||
+                  String(fb.cobol_field_id || "").toUpperCase().includes(qUp)
+                )
+              );
+            if (!matched) continue;
+          }
+
+          out.push(Object.assign({}, ds, {
+            programs: Array.from(progsSet).sort(),
+            operations: Array.from(opsSet).sort(),
+            command_codes: Array.from(cmdsSet).sort(),
+            columns_count: fieldsSet.size,
+            accesses_count: allAccesses.length,
+            field_flows_count: (ds.field_flows || []).length,
+          }));
+        }
+
+        out.sort((a, b) => {
+          const typeCmp = String(a.store_type || "").localeCompare(String(b.store_type || ""));
+          if (typeCmp !== 0) return typeCmp;
+          if (String(a.store_type || "").toUpperCase() === "ADABAS") {
+            const [ra0, ra1] = adabasSortRank(a.store_name);
+            const [rb0, rb1] = adabasSortRank(b.store_name);
+            if (ra0 !== rb0) return ra0 - rb0;
+            if (ra1 !== rb1) return ra1 - rb1;
+          }
+          return String(a.store_name || "").localeCompare(String(b.store_name || ""));
+        });
+        return out;
+      },
+
+      listCopybooks(query) {
+        const qUp = String(query || "").toUpperCase().trim();
+        const out = [];
+        for (const cu of Object.values(copybookUsages)) {
+          if (!cu) continue;
+          const name = String(cu.copybook_name || "");
+          const progs = cu.programs || [];
+          if (qUp && !name.toUpperCase().includes(qUp) && !progs.some(p => String(p || "").toUpperCase().includes(qUp))) {
+            continue;
+          }
+          out.push({
+            copybook_name: name,
+            programs: progs,
+            field_count: (cu.field_instances || []).length,
+          });
+        }
+        out.sort((a, b) => a.copybook_name.localeCompare(b.copybook_name));
+        return out;
+      },
+
+      traceDatasetLineage(dsn) {
+        if (!dsn) return null;
+        const clean = String(dsn).toUpperCase().trim();
+        if (Object.prototype.hasOwnProperty.call(lineage, clean)) {
+          return lineage[clean];
+        }
+        const [base] = splitGdgDsn(clean);
+        if (base && Object.prototype.hasOwnProperty.call(lineage, base)) {
+          return lineage[base];
+        }
+        return null;
+      },
+
+      traceDatastoreLineage(storeName) {
+        if (!storeName) return null;
+        const key = String(storeName).toUpperCase().trim();
+        if (Object.prototype.hasOwnProperty.call(datastoreLineage, key)) {
+          return datastoreLineage[key];
+        }
+        for (const prefix of ["DB2:", "ADABAS:", "ADABAS:FNR:"]) {
+          const cand = prefix + key;
+          if (Object.prototype.hasOwnProperty.call(datastoreLineage, cand)) {
+            return datastoreLineage[cand];
+          }
+        }
+        if (key.includes(".")) {
+          const shortKey = `DB2:${key.split(".").pop()}`;
+          if (Object.prototype.hasOwnProperty.call(datastoreLineage, shortKey)) {
+            return datastoreLineage[shortKey];
+          }
+        }
+        for (const node of Object.values(datastoreLineage)) {
+          const sName = String(node.store_name || "").toUpperCase();
+          if (sName === key || sName.endsWith("." + key)) {
+            return node;
+          }
+        }
+        return null;
+      },
+
+      getProgramCalls(programId, direction) {
+        const pid = String(programId || "").toUpperCase().trim();
+        const dirNorm = String(direction || "both").toLowerCase().trim();
+        return callBindings.filter(cb => {
+          const isOut = String(cb.caller_program_id || "").toUpperCase().trim() === pid;
+          const isIn = String(cb.callee_program_id || "").toUpperCase().trim() === pid;
+          return (
+            (dirNorm === "outgoing" && isOut) ||
+            (dirNorm === "incoming" && isIn) ||
+            (dirNorm === "both" && (isOut || isIn))
+          );
+        });
+      },
+
+      getCopybookUsages(copybookOrFieldId) {
+        if (!copybookOrFieldId) return [];
+        const key = String(copybookOrFieldId).toUpperCase().trim();
+        if (key.includes(":")) {
+          const copybookFieldIndex = ensureCopybookFieldIndex();
+          return copybookFieldIndex[key] || [];
+        }
+        if (copybookUsages[key]) {
+          return copybookUsages[key].field_instances || [];
+        }
+        if (key.includes(".")) {
+          const stem = key.slice(0, key.lastIndexOf("."));
+          if (copybookUsages[stem]) {
+            return copybookUsages[stem].field_instances || [];
+          }
+        }
+        return [];
+      },
+
+      searchFields(query, limit) {
+        const maxItems = typeof limit === "number" ? limit : 50;
+        const qUp = String(query || "").toUpperCase().trim();
+        const nodeList = ensureNodeList();
+        if (!qUp) {
+          const preferred = [];
+          const fallback = [];
+          for (const n of nodeList) {
+            const fname = String(n.field_name || "").toUpperCase().trim();
+            if (!fname || fname === "FILLER") continue;
+            const isBound = Boolean(
+              n.copybook_field_id ||
+              (n.dataset_bindings && n.dataset_bindings.length > 0) ||
+              (n.datastore_bindings && n.datastore_bindings.length > 0)
+            );
+            if (isBound) {
+              preferred.push(n);
+              if (preferred.length >= maxItems) return preferred;
+            } else if (preferred.length + fallback.length < maxItems) {
+              fallback.push(n);
+            }
+          }
+          const combined = preferred.concat(fallback).slice(0, maxItems);
+          return combined.length > 0 ? combined : nodeList.slice(0, maxItems);
+        }
+
+        const allowFiller = qUp.includes("FILLER");
+        const scored = [];
+        for (const n of nodeList) {
+          const fname = String(n.field_name || "").toUpperCase();
+          if (!allowFiller && fname.trim() === "FILLER") continue;
+          const qname = String(n.qualified_name || "").toUpperCase();
+          const cbfid = String(n.copybook_field_id || "").toUpperCase();
+          const pid = String(n.program_id || "").toUpperCase();
+          const secName = String(n.section || "").toUpperCase().replace(/^FILE:/, "").trim();
+
+          let score = 0;
+          if (fname === qUp || n.key.toUpperCase() === qUp) score = 100;
+          else if (secName && secName === qUp) score = 90;
+          else if (fname.startsWith(qUp)) score = 70;
+          else if (secName && secName.startsWith(qUp)) score = 60;
+          else if (
+            fname.includes(qUp) ||
+            qname.includes(qUp) ||
+            cbfid.includes(qUp) ||
+            pid.includes(qUp) ||
+            (secName && secName.includes(qUp))
+          ) score = 30;
+          if (score > 0) scored.push({ score, node: n });
+        }
+        scored.sort((a, b) => b.score - a.score || a.node.key.localeCompare(b.node.key));
+        return scored.slice(0, maxItems).map(s => s.node);
+      },
+
+      analyzeBlastRadius(targetFieldId, options) {
+        const opts = options || {};
+        const newPic = opts.new_pic || opts.newPic || null;
+        const newUsage = opts.new_usage || opts.newUsage || null;
+        let dirNorm = String(opts.direction || "both").toLowerCase().trim();
+        if (dirNorm !== "forward" && dirNorm !== "backward" && dirNorm !== "both") {
+          dirNorm = "both";
+        }
+        const maxDepth = opts.max_depth !== undefined ? opts.max_depth : (opts.maxDepth !== undefined ? opts.maxDepth : null);
+
+        const seedKeys = resolveSeedKeys(targetFieldId);
+        if (seedKeys.length === 0) {
+          return {
+            target_query: targetFieldId,
+            seed_node_keys: [],
+            direction: dirNorm,
+            current_pic: null,
+            current_usage: null,
+            current_byte_length: null,
+            new_pic: newPic,
+            proposed_byte_length: null,
+            delta_bytes: null,
+            impacts: [],
+            store_impacts: [],
+            affected_programs: [],
+            affected_copybooks: [],
+            affected_datasets: [],
+            affected_datastores: [],
+            affected_jobs: [],
+            truncation_risks: [],
+            overlay_corruptions: [],
+            shared_layout_drifts: [],
+            value_domain_impacts: [],
+          };
+        }
+
+        const primarySeed = nodes[seedKeys[0]];
+        const currentPic = primarySeed.pic || null;
+        const currentUsage = primarySeed.usage || "DISPLAY";
+        const currentLen = (primarySeed.byte_length || 0) > 0
+          ? primarySeed.byte_length
+          : estimatePicByteLength(currentPic, currentUsage);
+
+        const effNewUsage = newUsage || currentUsage;
+        const proposedLen = newPic ? estimatePicByteLength(newPic, effNewUsage) : null;
+        const deltaBytes = (proposedLen !== null && currentLen !== null) ? (proposedLen - currentLen) : null;
+
+        const {
+          copybookFieldGroups,
+          outEdges,
+          inEdges,
+          hasMaterializedMemAlias,
+          clusterMembers,
+          childrenByParent,
+        } = ensureGraphIndices();
+
+        const initFlowDir = dirNorm === "forward" ? "forward" : (dirNorm === "backward" ? "backward" : "any");
+        const seedSet = new Set(seedKeys);
+        const visitedStates = new Set(seedKeys.map(sk => `${sk}|${initFlowDir}|0`));
+        const bestContainerOnly = new Map();
+        for (const sk of seedKeys) bestContainerOnly.set(sk, false);
+        const impactByKey = new Map();
+        const queue = seedKeys.map(sk => ({
+          key: sk,
+          depth: 0,
+          path: [],
+          containerOnly: false,
+          flowDir: initFlowDir,
+        }));
+        const impacts = [];
+
+        let qHead = 0;
+        while (qHead < queue.length) {
+          const item = queue[qHead++];
+          const currKey = item.key;
+          const depth = item.depth;
+          const path = item.path;
+          const containerOnly = Boolean(item.containerOnly);
+          const flowDir = item.flowDir || "any";
+
+          if (maxDepth !== null && depth >= maxDepth) continue;
+          const currNode = nodes[currKey];
+          if (!currNode) continue;
+
+          const candidates = [];
+          if (dirNorm === "forward" || dirNorm === "both") {
+            for (const e of (outEdges[currKey] || [])) {
+              if (DIRECTED_CHANNELS.has(e.channel) && flowDir === "backward") continue;
+              candidates.push({ edge: e, neighbor: e.target, isRev: false });
+            }
+          }
+          if (dirNorm === "backward" || dirNorm === "both") {
+            for (const e of (inEdges[currKey] || [])) {
+              if (e.channel === "MEMORY_ALIAS" && e.kind === "SIBLING_OFFSET_SHIFT") continue;
+              if (DIRECTED_CHANNELS.has(e.channel) && flowDir === "forward") continue;
+              candidates.push({ edge: e, neighbor: e.source, isRev: true });
+            }
+          }
+
+          if (currNode.copybook_field_id) {
+            const cbKey = String(currNode.copybook_field_id).toUpperCase().trim();
+            for (const peerKey of (copybookFieldGroups[cbKey] || [])) {
+              if (peerKey === currKey) continue;
+              candidates.push({
+                edge: {
+                  source: currKey,
+                  target: peerKey,
+                  channel: "COPYBOOK",
+                  kind: "COPYBOOK_SHARED",
+                  bidirectional: true,
+                  terminal_impact_only: false,
+                  detail: `Shared copybook ${cbKey}`,
+                  metadata: {
+                    copybook_field_id: cbKey,
+                    copybook_name: currNode.copybook_name || null,
+                  },
+                },
+                neighbor: peerKey,
+                isRev: false,
+              });
+            }
+          }
+
+          if (currNode.storage_cluster_id) {
+            const currStart = currNode.byte_offset || 0;
+            const currEnd = currStart + Math.max(currNode.byte_length || 0, 0);
+            const currIsRen = currNode.level === 66 || Boolean(currNode.is_renames);
+
+            if (!hasMaterializedMemAlias) {
+              const ancestorsList = [];
+              let ancCur = currNode.parent_key || null;
+              const seenAnc = new Set([currKey]);
+              while (ancCur && !seenAnc.has(ancCur) && nodes[ancCur]) {
+                seenAnc.add(ancCur);
+                ancestorsList.push(ancCur);
+                ancCur = nodes[ancCur].parent_key || null;
+              }
+              const ancestorsSet = new Set(ancestorsList);
+
+              if (containerOnly) {
+                for (const ancKey of ancestorsList) {
+                  const ancNode = nodes[ancKey];
+                  candidates.push({
+                    edge: {
+                      source: currKey,
+                      target: ancKey,
+                      channel: "MEMORY_ALIAS",
+                      kind: "PARENT_GROUP",
+                      bidirectional: false,
+                      terminal_impact_only: false,
+                      detail: `PARENT_GROUP [${currStart}..${currEnd})`,
+                      metadata: {
+                        overlap_start: currStart,
+                        overlap_end: currEnd,
+                        alias_byte_offset: ancNode.byte_offset || 0,
+                        alias_byte_length: ancNode.byte_length || 0,
+                      },
+                    },
+                    neighbor: ancKey,
+                    isRev: false,
+                  });
+                }
+              } else {
+                const descendantsSet = new Set();
+                const descStack = (childrenByParent[currKey] || []).slice();
+                while (descStack.length > 0) {
+                  const dk = descStack.pop();
+                  if (!descendantsSet.has(dk)) {
+                    descendantsSet.add(dk);
+                    const kids = childrenByParent[dk] || [];
+                    for (const kid of kids) descStack.push(kid);
+                  }
+                }
+
+                const peers = clusterMembers[`${currNode.program_id}|${currNode.storage_cluster_id}`] || [];
+                for (const peerKey of peers) {
+                  if (peerKey === currKey) continue;
+                  const peerNode = nodes[peerKey];
+                  if (!peerNode) continue;
+                  const peerStart = peerNode.byte_offset || 0;
+                  const peerEnd = peerStart + Math.max(peerNode.byte_length || 0, 0);
+                  const peerIsRen = peerNode.level === 66 || Boolean(peerNode.is_renames);
+
+                  let kind = null;
+                  let ovS = Math.max(currStart, peerStart);
+                  let ovE = Math.min(currEnd, peerEnd);
+                  let bidir = false;
+                  let termOnly = false;
+
+                  if (ancestorsSet.has(peerKey)) {
+                    kind = "PARENT_GROUP";
+                    ovS = currStart;
+                    ovE = currEnd;
+                  } else if (descendantsSet.has(peerKey)) {
+                    kind = "CHILD_FIELD";
+                    ovS = peerStart;
+                    ovE = peerEnd;
+                  } else if ((currIsRen || peerIsRen) && ovS < ovE) {
+                    kind = "RENAMES_SPAN";
+                    bidir = true;
+                  } else if (ovS < ovE) {
+                    kind = "REDEFINES_OVERLAY";
+                    bidir = true;
+                  } else if (
+                    !currIsRen &&
+                    !peerIsRen &&
+                    (currNode.byte_length || 0) > 0 &&
+                    peerStart >= currEnd &&
+                    (dirNorm === "forward" || dirNorm === "both") &&
+                    (flowDir === "any" || flowDir === "forward")
+                  ) {
+                    kind = "SIBLING_OFFSET_SHIFT";
+                    ovS = peerStart;
+                    ovE = peerStart;
+                    termOnly = true;
+                  }
+
+                  if (kind !== null) {
+                    candidates.push({
+                      edge: {
+                        source: currKey,
+                        target: peerKey,
+                        channel: "MEMORY_ALIAS",
+                        kind: kind,
+                        bidirectional: bidir,
+                        terminal_impact_only: termOnly,
+                        detail: `${kind} [${ovS}..${ovE})`,
+                        metadata: {
+                          overlap_start: ovS,
+                          overlap_end: ovE,
+                          alias_byte_offset: peerStart,
+                          alias_byte_length: peerNode.byte_length || 0,
+                        },
+                      },
+                      neighbor: peerKey,
+                      isRev: false,
+                    });
+                  }
+                }
+              }
+            } else if (
+              !containerOnly &&
+              (dirNorm === "forward" || dirNorm === "both") &&
+              (flowDir === "any" || flowDir === "forward") &&
+              currNode.level !== 66 &&
+              (currNode.byte_length || 0) > 0
+            ) {
+              const peers = clusterMembers[`${currNode.program_id}|${currNode.storage_cluster_id}`] || [];
+              for (const peerKey of peers) {
+                if (peerKey === currKey) continue;
+                const peerNode = nodes[peerKey];
+                if (peerNode && peerNode.level !== 66 && (peerNode.byte_offset || 0) >= currEnd) {
+                  const pOff = peerNode.byte_offset || 0;
+                  candidates.push({
+                    edge: {
+                      source: currKey,
+                      target: peerKey,
+                      channel: "MEMORY_ALIAS",
+                      kind: "SIBLING_OFFSET_SHIFT",
+                      bidirectional: false,
+                      terminal_impact_only: true,
+                      detail: `SIBLING_OFFSET_SHIFT [${pOff}..${pOff})`,
+                      metadata: {
+                        overlap_start: pOff,
+                        overlap_end: pOff,
+                        alias_byte_offset: pOff,
+                        alias_byte_length: peerNode.byte_length || 0,
+                      },
+                    },
+                    neighbor: peerKey,
+                    isRev: false,
+                  });
+                }
+              }
+            }
+          }
+
+          for (const cand of candidates) {
+            const neighborKey = cand.neighbor;
+            if (seedSet.has(neighborKey)) continue;
+            const targetNode = nodes[neighborKey];
+            if (!targetNode) continue;
+            const edge = cand.edge;
+
+            const isParentHop = edge.channel === "MEMORY_ALIAS" && (
+              (!cand.isRev && edge.kind === "PARENT_GROUP") ||
+              (cand.isRev && edge.kind === "CHILD_FIELD")
+            );
+            const isChildHop = edge.channel === "MEMORY_ALIAS" && (
+              (!cand.isRev && edge.kind === "CHILD_FIELD") ||
+              (cand.isRev && edge.kind === "PARENT_GROUP")
+            );
+
+            let nextContainerOnly = false;
+            if (containerOnly) {
+              if (isChildHop) continue;
+              if (
+                edge.channel === "MEMORY_ALIAS" &&
+                (edge.kind === "REDEFINES_OVERLAY" || edge.kind === "RENAMES_SPAN" || edge.kind === "SIBLING_OFFSET_SHIFT")
+              ) {
+                continue;
+              }
+              if (edge.channel === "DATASTORE_FIELD" || edge.channel === "DATASET_FIELD" || edge.channel === "COPYBOOK") continue;
+              nextContainerOnly = true;
+            } else {
+              if (isParentHop) {
+                nextContainerOnly = true;
+              } else if (
+                edge.channel === "MEMORY_ALIAS" &&
+                (edge.kind === "REDEFINES_OVERLAY" || edge.kind === "RENAMES_SPAN") &&
+                (targetNode.byte_length || 0) > (currNode.byte_length || 0) &&
+                (currNode.byte_length || 0) > 0 &&
+                (!targetNode.pic || (targetNode.level || 0) < (currNode.level || 0))
+              ) {
+                nextContainerOnly = true;
+              }
+            }
+
+            const nextFlowDir = DIRECTED_CHANNELS.has(edge.channel)
+              ? (cand.isRev ? "backward" : "forward")
+              : flowDir;
+            const stateKey = `${neighborKey}|${nextFlowDir}|${nextContainerOnly ? 1 : 0}`;
+            if (visitedStates.has(stateKey)) continue;
+            visitedStates.add(stateKey);
+
+            const firstVisit = !bestContainerOnly.has(neighborKey);
+            const upgraded = (!firstVisit) && bestContainerOnly.get(neighborKey) === true && (!nextContainerOnly);
+
+            const hop = {
+              source_key: currKey,
+              target_key: neighborKey,
+              channel: edge.channel,
+              kind: cand.isRev ? `${edge.kind}_REV` : edge.kind,
+              detail: edge.detail || "",
+            };
+            const nextPath = path.concat([hop]);
+
+            if (firstVisit || upgraded) {
+              bestContainerOnly.set(neighborKey, nextContainerOnly);
+              const effProposedLen = (containerOnly && deltaBytes !== null && (currNode.byte_length || 0) > 0)
+                ? ((currNode.byte_length || 0) + deltaBytes)
+                : proposedLen;
+              const classified = classifyImpact(edge, targetNode, effProposedLen, deltaBytes);
+              const riskKind = classified[0];
+              const severity = classified[1];
+              const reason = classified[2];
+              const hasVal = Boolean(
+                (targetNode.conditions_88 && targetNode.conditions_88.length > 0) ||
+                (targetNode.assigned_literals && targetNode.assigned_literals.length > 0) ||
+                (targetNode.compared_literals && targetNode.compared_literals.length > 0) ||
+                targetNode.initial_value
+              );
+
+              const impactObj = {
+                node_key: neighborKey,
+                program_id: targetNode.program_id,
+                field_id: targetNode.field_id,
+                field_name: targetNode.field_name,
+                qualified_name: targetNode.qualified_name,
+                section: targetNode.section,
+                pic: targetNode.pic || null,
+                usage: targetNode.usage || "DISPLAY",
+                current_byte_length: targetNode.byte_length || 0,
+                hop_depth: depth + 1,
+                via_channel: edge.channel,
+                via_kind: edge.kind,
+                risk_kind: riskKind,
+                severity: severity,
+                reason: reason,
+                copybook_field_id: targetNode.copybook_field_id || null,
+                has_value_domain: hasVal,
+                propagation_path: nextPath,
+              };
+
+              if (firstVisit) {
+                impactByKey.set(neighborKey, impacts.length);
+                impacts.push(impactObj);
+              } else if (impactByKey.has(neighborKey)) {
+                impacts[impactByKey.get(neighborKey)] = impactObj;
+              }
+            }
+
+            if (!edge.terminal_impact_only) {
+              queue.push({
+                key: neighborKey,
+                depth: depth + 1,
+                path: nextPath,
+                containerOnly: nextContainerOnly,
+                flowDir: nextFlowDir,
+              });
+            }
+          }
+        }
+
+        const touchedNodes = [];
+        for (const sk of seedKeys) {
+          if (nodes[sk]) touchedNodes.push(nodes[sk]);
+        }
+        for (const imp of impacts) {
+          if (nodes[imp.node_key]) touchedNodes.push(nodes[imp.node_key]);
+        }
+
+        const structuralOnlyKeys = new Set(
+          impacts
+            .filter(i => i.via_channel === "MEMORY_ALIAS" && (i.via_kind === "PARENT_GROUP" || i.via_kind === "CHILD_FIELD"))
+            .map(i => i.node_key)
+        );
+        for (const [k, cOnly] of bestContainerOnly.entries()) {
+          if (cOnly) structuralOnlyKeys.add(k);
+        }
+
+        const storeImpacts = [];
+        const seenStoreImpacts = new Set();
+        const affectedDatasets = [];
+        const affectedDatastores = [];
+        const affectedJobs = [];
+
+        for (const node of touchedNodes) {
+          for (const dbind of (node.dataset_bindings || [])) {
+            const baseDsn = dbind.base_dsn || dbind.dsn || "";
+            if (!baseDsn) continue;
+            if (!affectedDatasets.includes(baseDsn)) affectedDatasets.push(baseDsn);
+            if (dbind.job_name && !affectedJobs.includes(dbind.job_name)) affectedJobs.push(dbind.job_name);
+            const skey = `DATASET|${baseDsn}|${node.program_id}|${node.field_id}`;
+            if (!seenStoreImpacts.has(skey)) {
+              seenStoreImpacts.add(skey);
+              storeImpacts.push({
+                store_kind: "DATASET",
+                store_key: baseDsn,
+                store_name: baseDsn,
+                store_field: node.field_name,
+                program_id: node.program_id,
+                cobol_field_id: node.field_id,
+                store_byte_length: node.byte_length || null,
+                risk_kind: "SHARED_LAYOUT_DRIFT",
+                severity: "MEDIUM",
+                reason: `Record layout of dataset ${baseDsn} (${dbind.job_name}.${dbind.step_name}) contains impacted field ${node.field_name}`,
+              });
+            }
+          }
+
+          if (bestContainerOnly.get(node.key) !== true) {
+            for (const sbind of (node.datastore_bindings || [])) {
+              const stKey = sbind.store_key || "";
+              const stName = sbind.store_name || stKey;
+              const stType = sbind.store_type || "DB2";
+              const stField = sbind.store_field || "";
+              const stLen = sbind.store_byte_length !== undefined ? sbind.store_byte_length : null;
+              if (stKey && !affectedDatastores.includes(stKey)) affectedDatastores.push(stKey);
+
+              const skey = `${stType}|${stKey}|${stField}|${node.key}`;
+              if (seenStoreImpacts.has(skey)) continue;
+              seenStoreImpacts.add(skey);
+
+              const isTrunc = Boolean(
+                proposedLen !== null &&
+                stLen !== null &&
+                !structuralOnlyKeys.has(node.key) &&
+                stLen < proposedLen
+              );
+              storeImpacts.push({
+                store_kind: stType === "DB2" ? "DB2" : "ADABAS",
+                store_key: stKey,
+                store_name: stName,
+                store_field: stField || null,
+                program_id: node.program_id,
+                cobol_field_id: node.field_id,
+                store_byte_length: stLen,
+                risk_kind: isTrunc ? "TRUNCATION_RISK" : "SHARED_LAYOUT_DRIFT",
+                severity: isTrunc ? "HIGH" : "MEDIUM",
+                reason: isTrunc
+                  ? `${stKey}.${stField} is ${stLen} bytes (< proposed ${proposedLen} bytes)`
+                  : `${stKey}.${stField} mapped to ${node.program_id}.${node.field_name} via ${sbind.operation || "ACCESS"}`,
+              });
+            }
+          }
+        }
+
+        const affectedPrograms = dedupeStrs(touchedNodes.map(n => n.program_id));
+        for (const pid of affectedPrograms) {
+          for (const inv of (programJobs[pid] || [])) {
+            const jname = inv.job_name || inv.job;
+            if (jname && !affectedJobs.includes(jname)) affectedJobs.push(jname);
+          }
+        }
+        const affectedCopybooks = dedupeStrs(touchedNodes.map(n => n.copybook_name).filter(Boolean));
+
+        return {
+          target_query: targetFieldId,
+          seed_node_keys: seedKeys,
+          direction: dirNorm,
+          current_pic: currentPic,
+          current_usage: currentUsage,
+          current_byte_length: currentLen,
+          new_pic: newPic,
+          proposed_byte_length: proposedLen,
+          delta_bytes: deltaBytes,
+          impacts: impacts,
+          store_impacts: storeImpacts,
+          affected_programs: affectedPrograms,
+          affected_copybooks: affectedCopybooks,
+          affected_datasets: affectedDatasets,
+          affected_datastores: affectedDatastores,
+          affected_jobs: affectedJobs,
+          truncation_risks: impacts.filter(i => i.risk_kind === "TRUNCATION_RISK"),
+          overlay_corruptions: impacts.filter(i => i.risk_kind === "OVERLAY_CORRUPTION"),
+          shared_layout_drifts: impacts.filter(i => i.risk_kind === "SHARED_LAYOUT_DRIFT"),
+          value_domain_impacts: impacts.filter(i => i.risk_kind === "VALUE_DOMAIN_IMPACT"),
+        };
+      },
+    };
+  }
+
+  function formatBlastRadiusMarkdown(report) {
+    const r = report || {};
+    const hasFullSize =
+      r.current_byte_length !== null && r.current_byte_length !== undefined &&
+      r.proposed_byte_length !== null && r.proposed_byte_length !== undefined &&
+      r.delta_bytes !== null && r.delta_bytes !== undefined;
+    const deltaSign = hasFullSize && r.delta_bytes >= 0 ? "+" : "";
+    const sizeNote = hasFullSize
+      ? `${r.current_byte_length}B -> ${r.proposed_byte_length}B (delta ${deltaSign}${r.delta_bytes}B)`
+      : `${r.current_byte_length || "?"}B`;
+
+    const affProgs = r.affected_programs || [];
+    const affCpy = r.affected_copybooks || [];
+    const affDs = r.affected_datasets || [];
+    const affStores = r.affected_datastores || [];
+    const affJobs = r.affected_jobs || [];
+
+    const lines = [
+      `# Blast Radius Migration Checklist: \`${r.target_query || ""}\``,
+      "",
+      `- **Size Impact**: ${sizeNote}`,
+      `- **Direction**: \`${r.direction || "both"}\``,
+      `- **Affected Programs (${affProgs.length})**: ${affProgs.join(", ") || "None"}`,
+      `- **Affected Copybooks (${affCpy.length})**: ${affCpy.join(", ") || "None"}`,
+      `- **Affected Datasets (${affDs.length})**: ${affDs.join(", ") || "None"}`,
+      `- **Affected DB2/Adabas Stores (${affStores.length})**: ${affStores.join(", ") || "None"}`,
+      `- **Affected JCL Jobs (${affJobs.length})**: ${affJobs.join(", ") || "None"}`,
+      "",
+      "## Impacted Data Fields",
+    ];
+
+    for (const imp of (r.impacts || [])) {
+      lines.push(
+        `- [ ] **[${imp.risk_kind} / ${imp.severity}]** ` +
+        `\`${imp.program_id}.${imp.qualified_name}\` ` +
+        `(PIC \`${imp.pic || imp.usage}\`, ${imp.current_byte_length}B, hop ${imp.hop_depth} via \`${imp.via_channel}\`): ${imp.reason}`
+      );
+    }
+
+    const storeImpacts = r.store_impacts || [];
+    if (storeImpacts.length > 0) {
+      lines.push("", "## Impacted External Stores");
+      for (const si of storeImpacts) {
+        const col = si.store_field ? `.${si.store_field}` : "";
+        lines.push(
+          `- [ ] **[${si.risk_kind} / ${si.severity}]** ` +
+          `\`${si.store_key}${col}\` (${si.program_id}): ${si.reason}`
+        );
+      }
+    }
+
+    return lines.join("\n");
+  }
+
+  function csvCell(value) {
+    const raw = value === null || value === undefined ? "" : String(value);
+    if (raw.includes(",") || raw.includes("\"") || raw.includes("\r") || raw.includes("\n")) {
+      return `"${raw.replace(/"/g, "\"\"")}"`;
+    }
+    return raw;
+  }
+
+  function formatBlastRadiusCsv(report) {
+    const r = report || {};
+    const rows = [
+      "Category,RiskKind,Severity,Program,Target,SectionOrStore,PICOrType,CurrentBytes,ProposedBytes,HopDepth,Channel,CopybookFieldId,Reason",
+    ];
+    const proposed = (r.proposed_byte_length !== null && r.proposed_byte_length !== undefined) ? r.proposed_byte_length : "";
+
+    for (const imp of (r.impacts || [])) {
+      const targetName = imp.qualified_name || imp.field_name || imp.field_id || "";
+      rows.push([
+        "FIELD",
+        imp.risk_kind || "",
+        imp.severity || "",
+        imp.program_id || "",
+        targetName,
+        imp.section || "",
+        imp.pic || imp.usage || "",
+        (imp.current_byte_length !== null && imp.current_byte_length !== undefined) ? imp.current_byte_length : "",
+        proposed,
+        (imp.hop_depth !== null && imp.hop_depth !== undefined) ? imp.hop_depth : "",
+        imp.via_channel || "",
+        imp.copybook_field_id || "",
+        imp.reason || "",
+      ].map(csvCell).join(","));
+    }
+
+    for (const si of (r.store_impacts || [])) {
+      const col = si.store_field ? `.${si.store_field}` : "";
+      rows.push([
+        "STORE",
+        si.risk_kind || "",
+        si.severity || "",
+        si.program_id || "",
+        `${si.store_key || ""}${col}`,
+        si.store_kind || "",
+        si.store_name || "",
+        (si.store_byte_length !== null && si.store_byte_length !== undefined) ? si.store_byte_length : "",
+        proposed,
+        "",
+        si.store_kind || "",
+        "",
+        si.reason || "",
+      ].map(csvCell).join(","));
+    }
+
+    return rows.join("\n");
+  }
+
+  /**
+   * Deep PortfolioStore seam. Delegates uniformly to either the local zero-CORS
+   * StaticGraphAdapter or an optional remote HttpBackendAdapter in future scaling.
+   */
+  function createPortfolioStore(adapter) {
+    return {
+      getSummary: () => adapter.getSummary(),
+      getFieldNode: typeof adapter.getFieldNode === "function" ? q => adapter.getFieldNode(q) : () => null,
+      getDatasetCount: typeof adapter.getDatasetCount === "function"
+        ? opts => adapter.getDatasetCount(opts)
+        : () => (typeof adapter.listDatasets === "function" ? adapter.listDatasets("", 10000).length : 0),
+      getDatastoreCount: typeof adapter.getDatastoreCount === "function"
+        ? () => adapter.getDatastoreCount()
+        : () => (typeof adapter.listDatastores === "function" ? adapter.listDatastores("ALL", "").length : 0),
+      getJobCount: typeof adapter.getJobCount === "function"
+        ? () => adapter.getJobCount()
+        : () => 0,
+      listDatasets: typeof adapter.listDatasets === "function" ? (q, limit, opts) => adapter.listDatasets(q, limit, opts) : () => [],
+      getDatasetRecordFields: typeof adapter.getDatasetRecordFields === "function" ? dsn => adapter.getDatasetRecordFields(dsn) : () => [],
+      searchLineageEntities: typeof adapter.searchLineageEntities === "function"
+        ? (q, limit, opts) => adapter.searchLineageEntities(q, limit, opts)
+        : () => ({ datasets: [], jobs: [], fields: [], total_datasets: 0, total_jobs: 0, total_fields: 0 }),
+      listDatastores: typeof adapter.listDatastores === "function" ? (st, q) => adapter.listDatastores(st, q) : () => [],
+      listCopybooks: typeof adapter.listCopybooks === "function" ? q => adapter.listCopybooks(q) : () => [],
+      traceDatasetLineage: dsn => adapter.traceDatasetLineage(dsn),
+      traceDatastoreLineage: storeName => adapter.traceDatastoreLineage(storeName),
+      getProgramCalls: (programId, direction) => adapter.getProgramCalls(programId, direction),
+      getCopybookUsages: copybookOrFieldId => adapter.getCopybookUsages(copybookOrFieldId),
+      searchFields: (query, limit) => adapter.searchFields(query, limit),
+      analyzeBlastRadius: (targetFieldId, options) => adapter.analyzeBlastRadius(targetFieldId, options),
+    };
+  }
+
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = {
+      createStaticGraphAdapter: createStaticGraphAdapter,
+      createPortfolioStore: createPortfolioStore,
+      estimatePicByteLength: estimatePicByteLength,
+      formatBlastRadiusMarkdown: formatBlastRadiusMarkdown,
+      formatBlastRadiusCsv: formatBlastRadiusCsv,
+    };
+  }
+
+  if (typeof window !== "undefined") {
+    root.createStaticGraphAdapter = createStaticGraphAdapter;
+    root.createPortfolioStore = createPortfolioStore;
+    root.estimatePicByteLength = estimatePicByteLength;
+    root.formatBlastRadiusMarkdown = formatBlastRadiusMarkdown;
+    root.formatBlastRadiusCsv = formatBlastRadiusCsv;
+    const rawGraph = root.COBOLSCOPE_PORTFOLIO_GRAPH || null;
+    const fallbackManifest = typeof manifestData !== "undefined" ? manifestData : {};
+    root.PortfolioStore = createPortfolioStore(createStaticGraphAdapter(rawGraph, fallbackManifest));
+  }
+})(typeof window !== "undefined" ? window : globalThis);

@@ -43,6 +43,7 @@
           return;
         }
 
+        const jobFrag = document.createDocumentFragment();
         filteredJobs.forEach(j => {
           const item = document.createElement("div");
           item.className = "program-item" + (j.job_name === selectedJobName ? " active" : "");
@@ -65,8 +66,9 @@
               <span class="badge badge-artifact">JCL</span>
             </div>
           `;
-          programListEl.appendChild(item);
+          jobFrag.appendChild(item);
         });
+        programListEl.replaceChildren(jobFrag);
         return;
       }
 
@@ -80,7 +82,6 @@
       });
 
       progCountLabel.textContent = `Showing ${filtered.length} of ${programs.length}`;
-      programListEl.innerHTML = "";
 
       if (filtered.length === 0) {
         programListEl.innerHTML = `
@@ -91,6 +92,7 @@
         return;
       }
 
+      const progFrag = document.createDocumentFragment();
       filtered.forEach(p => {
         const item = document.createElement("div");
         item.className = "program-item" + (p.program_id === selectedProgramId ? " active" : "");
@@ -118,8 +120,9 @@
             `}
           </div>
         `;
-        programListEl.appendChild(item);
+        progFrag.appendChild(item);
       });
+      programListEl.replaceChildren(progFrag);
     }
 
     function toggleSidebar(forceOpen) {
@@ -142,10 +145,15 @@
       toggleSidebar(false);
     }
 
+    let _searchDebounceTimer = null;
     function onSearchInput() {
       searchQuery = progSearchInput.value;
       searchClearBtn.style.display = searchQuery ? "inline-flex" : "none";
-      renderProgramList();
+      if (_searchDebounceTimer) clearTimeout(_searchDebounceTimer);
+      _searchDebounceTimer = setTimeout(() => {
+        _searchDebounceTimer = null;
+        renderProgramList();
+      }, 120);
     }
 
     function clearSearch() {

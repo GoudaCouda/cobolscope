@@ -33,15 +33,8 @@
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     }
 
-    .cobol-columns-indicator {
-      display: flex;
-      gap: 8px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    .source-toolbar .cobol-columns-indicator {
       font-size: 11px;
-    }
-
-    .col-guide {
-      color: var(--text-muted);
     }
 
     .source-search-box input {
@@ -61,71 +54,7 @@
       background: #FFFFFF;
     }
 
-    table.cobol-code-table {
-      width: 100%;
-      border-collapse: collapse;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      font-size: 12px;
-      line-height: 1.5;
-    }
-
-    table.cobol-code-table tr td {
-      border-bottom: none !important;
-    }
-
-    table.cobol-code-table tr:hover td {
-      background-color: var(--surface-hover);
-    }
-
-    td.code-line-num {
+    .source-table-wrap td.code-line-num {
       width: 55px;
       min-width: 55px;
-      text-align: right;
-      padding: 0 8px;
-      color: var(--text-muted);
-      background: var(--bg-primary);
-      border-right: 1px solid var(--border-color);
-      border-bottom: none !important;
-      user-select: none;
-      font-size: 11px;
-    }
-
-    td.code-line-text {
-      padding: 0 10px;
-      white-space: pre;
-      color: var(--text-primary);
-      border-bottom: none !important;
-    }
-
-    tr.line-highlighted td.code-line-text {
-      background: var(--primary-light) !important;
-    }
-
-    tr.line-highlighted td.code-line-num {
-      background: var(--primary-border) !important;
-      color: var(--primary);
-      font-weight: 700;
-    }
-
-    .code-word {
-      cursor: pointer;
-      border-radius: 2px;
-      transition: background-color 0.12s ease, box-shadow 0.12s ease;
-    }
-
-    .code-word:hover {
-      background-color: var(--primary-light);
-    }
-
-    .code-word.var-highlight {
-      background-color: #FEF08A !important;
-      color: #854D0E !important;
-      font-weight: 700;
-      border-radius: 3px;
-      box-shadow: 0 0 0 1.5px #FDE047;
-    }
-
-    .code-comment {
-      color: #64748B;
-      font-style: italic;
     }

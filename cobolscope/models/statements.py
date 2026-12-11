@@ -13,6 +13,26 @@ from .base import SourceLocation
 logger = logging.getLogger(__name__)
 
 
+class RefModSpan(BaseModel):
+    """Reference modification substring slice FIELD(offset:length)."""
+    model_config = ConfigDict(populate_by_name=True)
+
+    field_id: Optional[str] = Field(default=None, validation_alias=AliasChoices("fieldId", "field_id"))
+    field_name: str = Field(default="", validation_alias=AliasChoices("fieldName", "field_name"))
+    offset_expr: str = Field(default="", validation_alias=AliasChoices("offsetExpr", "offset_expr"))
+    length_expr: str = Field(default="", validation_alias=AliasChoices("lengthExpr", "length_expr"))
+
+
+class UsingParameterBinding(BaseModel):
+    """Positional USING argument or formal parameter binding."""
+    model_config = ConfigDict(populate_by_name=True)
+
+    ordinal: int = 0
+    name: str = ""
+    field_id: Optional[str] = Field(default=None, validation_alias=AliasChoices("fieldId", "field_id"))
+    mode: str = "BY_REFERENCE"
+
+
 class StatementNode(BaseModel):
     """Base IR statement carrying source traceability and operation classification."""
     model_config = ConfigDict(populate_by_name=True, extra="allow")
@@ -22,6 +42,9 @@ class StatementNode(BaseModel):
     raw_text: Optional[str] = Field(default=None, validation_alias=AliasChoices("rawText", "raw_text"))
     target_field_ids: List[str] = Field(default_factory=list, validation_alias=AliasChoices("targetFieldIds", "target_field_ids"))
     source_field_ids: List[str] = Field(default_factory=list, validation_alias=AliasChoices("sourceFieldIds", "source_field_ids"))
+    literal_values: List[str] = Field(default_factory=list, validation_alias=AliasChoices("literalValues", "literal_values"))
+    condition_88_names: List[str] = Field(default_factory=list, validation_alias=AliasChoices("condition88Names", "condition_88_names"))
+    ref_modifications: List[RefModSpan] = Field(default_factory=list, validation_alias=AliasChoices("refModifications", "ref_modifications"))
 
     def get_child_statements(self) -> List[AnyStatementNode]:
         """
@@ -97,6 +120,7 @@ class CallStatementNode(StatementNode):
     type: Literal["CALL"] = "CALL"
     program: str = Field(default="", validation_alias=AliasChoices("program", "target"))
     using_parameters: List[str] = Field(default_factory=list, validation_alias=AliasChoices("usingParameters", "using_parameters", "using"))
+    call_arguments: List[UsingParameterBinding] = Field(default_factory=list, validation_alias=AliasChoices("callArguments", "call_arguments"))
     giving: Optional[str] = None
     on_exception_statements: List[AnyStatementNode] = Field(default_factory=list, validation_alias=AliasChoices("onExceptionStatements", "on_exception_statements"))
     not_on_exception_statements: List[AnyStatementNode] = Field(default_factory=list, validation_alias=AliasChoices("notOnExceptionStatements", "not_on_exception_statements"))
@@ -129,6 +153,8 @@ class AddStatementNode(StatementNode):
     type: Literal["ADD"] = "ADD"
     operation: str = "ADD"
     expression: str = ""
+    targets: List[str] = Field(default_factory=list)
+    is_corresponding: bool = Field(default=False, validation_alias=AliasChoices("isCorresponding", "is_corresponding"))
     on_size_error_statements: List[AnyStatementNode] = Field(default_factory=list, validation_alias=AliasChoices("onSizeErrorStatements", "on_size_error_statements"))
     not_on_size_error_statements: List[AnyStatementNode] = Field(default_factory=list, validation_alias=AliasChoices("notOnSizeErrorStatements", "not_on_size_error_statements"))
 
@@ -140,6 +166,8 @@ class SubtractStatementNode(StatementNode):
     type: Literal["SUBTRACT"] = "SUBTRACT"
     operation: str = "SUBTRACT"
     expression: str = ""
+    targets: List[str] = Field(default_factory=list)
+    is_corresponding: bool = Field(default=False, validation_alias=AliasChoices("isCorresponding", "is_corresponding"))
     on_size_error_statements: List[AnyStatementNode] = Field(default_factory=list, validation_alias=AliasChoices("onSizeErrorStatements", "on_size_error_statements"))
     not_on_size_error_statements: List[AnyStatementNode] = Field(default_factory=list, validation_alias=AliasChoices("notOnSizeErrorStatements", "not_on_size_error_statements"))
 
@@ -151,6 +179,7 @@ class MultiplyStatementNode(StatementNode):
     type: Literal["MULTIPLY"] = "MULTIPLY"
     operation: str = "MULTIPLY"
     expression: str = ""
+    targets: List[str] = Field(default_factory=list)
     on_size_error_statements: List[AnyStatementNode] = Field(default_factory=list, validation_alias=AliasChoices("onSizeErrorStatements", "on_size_error_statements"))
     not_on_size_error_statements: List[AnyStatementNode] = Field(default_factory=list, validation_alias=AliasChoices("notOnSizeErrorStatements", "not_on_size_error_statements"))
 
@@ -162,6 +191,7 @@ class DivideStatementNode(StatementNode):
     type: Literal["DIVIDE"] = "DIVIDE"
     operation: str = "DIVIDE"
     expression: str = ""
+    targets: List[str] = Field(default_factory=list)
     remainder: Optional[str] = None
     on_size_error_statements: List[AnyStatementNode] = Field(default_factory=list, validation_alias=AliasChoices("onSizeErrorStatements", "on_size_error_statements"))
     not_on_size_error_statements: List[AnyStatementNode] = Field(default_factory=list, validation_alias=AliasChoices("notOnSizeErrorStatements", "not_on_size_error_statements"))
@@ -214,6 +244,8 @@ class RewriteStatementNode(StatementNode):
     type: Literal["REWRITE"] = "REWRITE"
     operation: str = "REWRITE"
     expression: str = ""
+    record: Optional[str] = None
+    from_expr: Optional[str] = Field(default=None, validation_alias=AliasChoices("fromExpr", "from_expr", "from"))
     invalid_key_statements: List[AnyStatementNode] = Field(default_factory=list, validation_alias=AliasChoices("invalidKeyStatements", "invalid_key_statements"))
     not_invalid_key_statements: List[AnyStatementNode] = Field(default_factory=list, validation_alias=AliasChoices("notInvalidKeyStatements", "not_invalid_key_statements"))
 
@@ -303,12 +335,15 @@ class SetStatementNode(StatementNode):
     type: Literal["SET"] = "SET"
     operation: str = "SET"
     expression: str = ""
+    targets: List[str] = Field(default_factory=list)
 
 
 class StringStatementNode(StatementNode):
     type: Literal["STRING"] = "STRING"
     operation: str = "STRING"
     expression: str = ""
+    into: Optional[str] = None
+    targets: List[str] = Field(default_factory=list)
     on_overflow_statements: List[AnyStatementNode] = Field(default_factory=list, validation_alias=AliasChoices("onOverflowStatements", "on_overflow_statements"))
     not_on_overflow_statements: List[AnyStatementNode] = Field(default_factory=list, validation_alias=AliasChoices("notOnOverflowStatements", "not_on_overflow_statements"))
 
@@ -320,6 +355,7 @@ class UnstringStatementNode(StatementNode):
     type: Literal["UNSTRING"] = "UNSTRING"
     operation: str = "UNSTRING"
     expression: str = ""
+    targets: List[str] = Field(default_factory=list)
     on_overflow_statements: List[AnyStatementNode] = Field(default_factory=list, validation_alias=AliasChoices("onOverflowStatements", "on_overflow_statements"))
     not_on_overflow_statements: List[AnyStatementNode] = Field(default_factory=list, validation_alias=AliasChoices("notOnOverflowStatements", "not_on_overflow_statements"))
 

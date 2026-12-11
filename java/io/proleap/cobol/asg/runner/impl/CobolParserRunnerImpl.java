@@ -304,12 +304,11 @@ public class CobolParserRunnerImpl implements CobolParserRunner {
 			tokens.seek(0);
 			parser.reset();
 			parser.getInterpreter().setPredictionMode(PredictionMode.LL);
+			parser.setErrorHandler(new DefaultErrorStrategy());
 
 			if (!params.getIgnoreSyntaxErrors()) {
 				parser.removeErrorListeners();
 				parser.addErrorListener(new ThrowingErrorListener());
-			} else {
-				parser.setErrorHandler(new DefaultErrorStrategy());
 			}
 
 			ctx = parser.startRule();
@@ -324,12 +323,11 @@ public class CobolParserRunnerImpl implements CobolParserRunner {
 			tokens.seek(0);
 			parser.reset();
 			parser.getInterpreter().setPredictionMode(PredictionMode.LL);
+			parser.setErrorHandler(new DefaultErrorStrategy());
 
 			if (!params.getIgnoreSyntaxErrors()) {
 				parser.removeErrorListeners();
 				parser.addErrorListener(new ThrowingErrorListener());
-			} else {
-				parser.setErrorHandler(new DefaultErrorStrategy());
 			}
 
 			ctx = parser.startRule();

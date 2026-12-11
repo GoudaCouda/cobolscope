@@ -16,6 +16,7 @@ body {
       display: flex;
       align-items: center;
       justify-content: space-between;
+      gap: 8px;
       z-index: 10;
     }
 
@@ -36,6 +37,7 @@ body {
       display: flex;
       align-items: center;
       gap: 14px;
+      flex-shrink: 0;
     }
 
     .brand {
@@ -190,6 +192,7 @@ body {
 
     .navbar-center {
       flex: 1;
+      min-width: 120px;
       max-width: 320px;
       margin: 0 16px;
     }
@@ -253,6 +256,7 @@ body {
       display: flex;
       align-items: center;
       gap: 10px;
+      flex-shrink: 0;
     }
 
     .layout-select {
@@ -378,7 +382,7 @@ body {
       position: relative;
       background: #FAFAFA;
       overflow: hidden;
-      min-width: 250px;
+      min-width: 200px;
     }
 
     #cy-container {
@@ -396,6 +400,7 @@ body {
       position: absolute;
       bottom: 16px;
       left: 16px;
+      max-width: calc(100% - 80px);
       background: rgba(255, 255, 255, 0.94);
       border: 1px solid var(--border-color);
       border-radius: 8px;
@@ -463,6 +468,7 @@ body {
     }
 
     {% include "call_graph/splitters.css.j2" %}
+    {% include "shared/code_viewer.css.j2" %}
     {% include "call_graph/code_viewer.css.j2" %}
     {% include "call_graph/inspector.css.j2" %}
     {% include "call_graph/modals.css.j2" %}

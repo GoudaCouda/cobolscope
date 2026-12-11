@@ -1,3 +1,191 @@
+(function (root) {
+        "use strict";
+
+        function csvCell(value) {
+            const raw = value === null || value === undefined ? "" : String(value);
+            if (raw.includes(",") || raw.includes("\"") || raw.includes("\r") || raw.includes("\n")) {
+                return `"${raw.replace(/"/g, "\"\"")}"`;
+            }
+            return raw;
+        }
+
+        function formatPosRange(startPos, endPos, byteLength) {
+            const s = Number(startPos) || 1;
+            const e = Number(endPos) || s;
+            const len = Number(byteLength) || 0;
+            if (len <= 0 || s === e) {
+                return String(s);
+            }
+            return `${s}-${e}`;
+        }
+
+        function formatDataDictionaryCsv(dictRows) {
+            const rowsList = Array.isArray(dictRows) ? dictRows : [];
+            const lines = [
+                [
+                    "Section",
+                    "Level",
+                    "Field Name",
+                    "Field ID",
+                    "Qualified Path",
+                    "Logical Type",
+                    "PIC",
+                    "USAGE",
+                    "Byte Offset",
+                    "Relative Offset",
+                    "Byte Length",
+                    "Occurs",
+                    "Redefines",
+                    "Initial Value",
+                    "Level 88 Conditions",
+                    "Referencing Paragraphs",
+                    "Is Filler",
+                ],
+            ];
+            for (const r of rowsList) {
+                const condsStr = (r.conditions_88 || [])
+                    .map(c => `${c.name || ""} = ${(c.values || []).join(",")}`)
+                    .join("; ");
+                const refsStr = (r.references || []).join("; ");
+                lines.push([
+                    r.section || "",
+                    r.level !== undefined && r.level !== null ? r.level : "",
+                    r.name || "",
+                    r.id || "",
+                    r.qualified_name || "",
+                    r.logical_type || "",
+                    r.pic || "",
+                    r.usage || "",
+                    r.byte_offset !== undefined && r.byte_offset !== null ? r.byte_offset : 0,
+                    r.relative_offset !== undefined && r.relative_offset !== null ? r.relative_offset : 0,
+                    r.byte_length !== undefined && r.byte_length !== null ? r.byte_length : 0,
+                    r.occurs || "",
+                    r.redefines || "",
+                    r.initial_value || "",
+                    condsStr,
+                    refsStr,
+                    r.is_filler ? "True" : "False",
+                ]);
+            }
+            return lines.map(row => row.map(csvCell).join(",")).join("\n") + "\n";
+        }
+
+        function _formatSlotPicUsage(slot) {
+            if (slot && slot.pic) {
+                return `${slot.pic} (${slot.usage || "DISPLAY"})`;
+            }
+            return (slot && slot.usage) || "DISPLAY";
+        }
+
+        function _formatSlotNotes(slot) {
+            const parts = [];
+            if (slot && slot.is_filler) {
+                parts.push("FILLER");
+            } else if (slot && slot.logical_type) {
+                parts.push(slot.logical_type);
+            }
+            if (slot && slot.occurs) {
+                parts.push(`OCCURS ${slot.occurs}`);
+            }
+            if (slot && Array.isArray(slot.conditions_88) && slot.conditions_88.length > 0) {
+                const condStr = slot.conditions_88
+                    .map(c => `${c.name || ""}=${(c.values || []).join(",")}`)
+                    .join("; ");
+                parts.push(`88: ${condStr}`);
+            }
+            return parts.join(" | ");
+        }
+
+        function formatRecordLayoutsCsv(layouts, options) {
+            const opts = options || {};
+            const dirFilter = String(opts.direction || "ALL").toUpperCase().trim();
+            const includeRaw = Boolean(opts.includeRawBuffers);
+            const selected = (Array.isArray(layouts) ? layouts : []).filter(rl => (
+                (includeRaw || !rl.is_raw_buffer) &&
+                (dirFilter === "ALL" || String(rl.direction || "").toUpperCase() === dirFilter)
+            ));
+            if (selected.length === 0) {
+                return "";
+            }
+
+            const lines = [];
+            selected.forEach((rl, idx) => {
+                if (idx > 0) {
+                    lines.push([]);
+                }
+                const srcLabel = (!rl.layout_source || rl.layout_source === "FD_RECORD" || !rl.associated_fd_record)
+                    ? (rl.layout_source || "FD_RECORD")
+                    : `${rl.layout_source} (FD: ${rl.associated_fd_record})`;
+                const meta = [
+                    "=== RECORD LAYOUT ===",
+                    `Program: ${rl.program_id || ""}`,
+                    `Direction: ${rl.direction || ""}`,
+                    `File (FD): ${rl.fd_name || ""}`,
+                    `Record: ${rl.record_name || ""}`,
+                    `Source: ${srcLabel}`,
+                    `Length: ${rl.byte_length !== undefined && rl.byte_length !== null ? rl.byte_length : 0} bytes`,
+                ];
+                if (rl.length_mismatch && rl.fd_byte_length) {
+                    meta.push(`FD Length Mismatch: FD is ${rl.fd_byte_length} bytes`);
+                }
+                if (Array.isArray(rl.dsns) && rl.dsns.length > 0) {
+                    meta.push(`DSN: ${rl.dsns.join("; ")}`);
+                }
+                lines.push(meta);
+
+                for (const track of (rl.tracks || [])) {
+                    const slots = Array.isArray(track.slots) ? track.slots : [];
+                    if (slots.length === 0) {
+                        continue;
+                    }
+                    if (track.track_kind !== "PRIMARY") {
+                        lines.push([]);
+                        const posLabel = track.end_pos > track.start_pos
+                            ? `Pos ${track.start_pos}-${track.end_pos}`
+                            : `Pos ${track.start_pos}`;
+                        if (track.track_kind === "REDEFINES") {
+                            lines.push([
+                                "=== REDEFINES OVERLAY ===",
+                                `REDEFINES ${track.redefines_target || ""}`.trim(),
+                                posLabel,
+                            ]);
+                        } else {
+                            lines.push([
+                                "=== OCCURS ELEMENT ===",
+                                track.label || "",
+                                posLabel,
+                            ]);
+                        }
+                    }
+
+                    lines.push(["Track", ...slots.map(s => `Pos ${formatPosRange(s.start_pos, s.end_pos, s.byte_length)}`)]);
+                    lines.push(["Field Name", ...slots.map(s => s.field_name || "")]);
+                    lines.push(["PIC / Usage", ...slots.map(_formatSlotPicUsage)]);
+                    lines.push(["Length (Bytes)", ...slots.map(s => (s.byte_length !== undefined && s.byte_length !== null ? s.byte_length : 0))]);
+                    lines.push(["Type / Notes", ...slots.map(_formatSlotNotes)]);
+                }
+            });
+
+            return lines.map(row => (row.length === 0 ? "" : row.map(csvCell).join(","))).join("\n") + "\n";
+        }
+
+        if (typeof module !== "undefined" && module.exports) {
+            module.exports = {
+                csvCell: csvCell,
+                formatPosRange: formatPosRange,
+                formatDataDictionaryCsv: formatDataDictionaryCsv,
+                formatRecordLayoutsCsv: formatRecordLayoutsCsv,
+            };
+        }
+        root.csvCell = csvCell;
+        root.formatPosRange = formatPosRange;
+        root.formatDataDictionaryCsv = formatDataDictionaryCsv;
+        root.formatRecordLayoutsCsv = formatRecordLayoutsCsv;
+
+        if (typeof document === "undefined") {
+            return;
+        }
+
         const searchInput = document.getElementById('searchInput');
         const sectionFilter = document.getElementById('sectionFilter');
         const typeFilter = document.getElementById('typeFilter');
@@ -19,13 +207,82 @@
         // Embedded source code & routine locations
         const embeddedSourceEl = document.getElementById('embeddedSourceCode');
         const rawSource = embeddedSourceEl ? JSON.parse(embeddedSourceEl.textContent || '""') : '';
-        const codeLines = rawSource ? rawSource.split(/\r?\n/) : [];
 
         const embeddedLocsEl = document.getElementById('embeddedParagraphLocations');
         const paragraphLocations = embeddedLocsEl ? JSON.parse(embeddedLocsEl.textContent || '{}') : {};
 
+        const embeddedDictRowsEl = document.getElementById('embeddedDictionaryRows');
+        const embeddedDictionaryRows = embeddedDictRowsEl ? JSON.parse(embeddedDictRowsEl.textContent || '[]') : [];
+
+        const embeddedRecLayoutsEl = document.getElementById('embeddedRecordLayouts');
+        const embeddedRecordLayouts = embeddedRecLayoutsEl ? JSON.parse(embeddedRecLayoutsEl.textContent || '[]') : [];
+
+        const btnExportDictCsv = document.getElementById('btnExportDictCsv');
+        const recordLayoutsCard = document.getElementById('recordLayoutsCard');
+        const btnExportRecordLayoutsCsv = document.getElementById('btnExportRecordLayoutsCsv');
+        let activeRecordDir = 'ALL';
+
+        function triggerFileDownload(filename, content, mimeType) {
+            if (typeof Blob === "undefined") return false;
+            const blob = new Blob([content], { type: mimeType || "text/plain;charset=utf-8" });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = filename;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            setTimeout(() => URL.revokeObjectURL(url), 100);
+            return true;
+        }
+
+        function getProgramSlug() {
+            const cardProg = recordLayoutsCard ? recordLayoutsCard.getAttribute("data-program-id") : "";
+            const firstRowProg = rows.length > 0 ? rows[0].getAttribute("data-program-id") : "";
+            const raw = (cardProg || firstRowProg || "program").trim();
+            return raw.replace(/[^A-Za-z0-9_-]+/g, "_") || "program";
+        }
+
+        function isTableFilterActive() {
+            return Boolean(
+                (searchInput && searchInput.value.trim()) ||
+                (sectionFilter && sectionFilter.value !== "ALL") ||
+                (typeFilter && typeFilter.value !== "ALL")
+            );
+        }
+
+        function getVisibleDictionaryRows() {
+            const tbodyEl = document.getElementById("dictTableBody");
+            const liveRows = tbodyEl ? tbodyEl.querySelectorAll("tr.dict-row-clickable") : rows;
+            const visible = [];
+            liveRows.forEach(r => {
+                if (r.style.display === "none") return;
+                const idx = parseInt(r.getAttribute("data-row-index"), 10);
+                if (!isNaN(idx) && embeddedDictionaryRows[idx]) {
+                    visible.push(embeddedDictionaryRows[idx]);
+                }
+            });
+            return visible;
+        }
+
+        function syncExportDictButton() {
+            if (!btnExportDictCsv) return;
+            const visibleCount = getVisibleDictionaryRows().length;
+            btnExportDictCsv.disabled = visibleCount === 0;
+            btnExportDictCsv.title = isTableFilterActive()
+                ? `Export ${visibleCount} filtered rows to CSV`
+                : `Export all ${visibleCount} rows to CSV`;
+        }
+
         let isCodeSplitOpen = false;
-        let activeHighlightedWord = null;
+        const dictCodeViewer = window.CobolScopeCodeViewer.createCodeViewer({
+            tbody: dictCobolCodeTbody,
+            table: dictCobolCodeTable,
+            emptyState: dictCodeEmptyState,
+            lineCountEl: dictCodeLineCountInfo,
+            badgeEl: dictCurrentBadge,
+            lineIdPrefix: "dict-code-line-",
+        });
 
         function filterRows() {
             const query = searchInput.value.toLowerCase().trim();
@@ -43,6 +300,7 @@
 
                 r.style.display = (matchQuery && matchSec && matchTyp) ? '' : 'none';
             });
+            syncExportDictButton();
         }
 
         searchInput.addEventListener('input', filterRows);
@@ -89,159 +347,24 @@
                 }
             }
         }
-
-        function escapeHtml(text) {
-            if (!text) return "";
-            return String(text)
-                .replace(/&/g, "&amp;")
-                .replace(/</g, "&lt;")
-                .replace(/>/g, "&gt;");
-        }
-
-        function formatCodeLineHtml(lineText) {
-            if (!lineText) return "";
-            if (lineText.length >= 7 && (lineText[6] === "*" || lineText[6] === "/")) {
-                return `<span class="code-comment">${escapeHtml(lineText)}</span>`;
-            }
-            const escaped = escapeHtml(lineText);
-            return escaped.replace(/&(?:amp|lt|gt);|\b([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)\b/g, (match, word) => {
-                if (word) {
-                    return `<span class="code-word" data-word="${word.toUpperCase()}">${word}</span>`;
-                }
-                return match;
-            });
-        }
-
-        // Render source lines
-        function renderSourceLines() {
-            if (!dictCobolCodeTbody) return;
-
-            if (!codeLines || codeLines.length === 0) {
-                if (dictCodeEmptyState) dictCodeEmptyState.style.display = "block";
-                if (dictCobolCodeTable) dictCobolCodeTable.style.display = "none";
-                if (dictCodeLineCountInfo) dictCodeLineCountInfo.textContent = "0 lines";
-                return;
-            }
-
-            if (dictCodeEmptyState) dictCodeEmptyState.style.display = "none";
-            if (dictCobolCodeTable) dictCobolCodeTable.style.display = "table";
-            if (dictCodeLineCountInfo) dictCodeLineCountInfo.textContent = `${codeLines.length} lines`;
-
-            const fragment = document.createDocumentFragment();
-            for (let i = 0; i < codeLines.length; i++) {
-                const lineNum = i + 1;
-                const rawText = codeLines[i];
-
-                const tr = document.createElement("tr");
-                tr.id = `dict-code-line-${lineNum}`;
-                tr.className = "code-line-row";
-
-                const tdNum = document.createElement("td");
-                tdNum.className = "code-line-num";
-                tdNum.textContent = lineNum;
-                tdNum.title = `Line ${lineNum}`;
-                tdNum.onclick = () => focusSingleLine(lineNum);
-
-                const tdText = document.createElement("td");
-                tdText.className = "code-line-text";
-
-                const codeEl = document.createElement("code");
-                codeEl.innerHTML = formatCodeLineHtml(rawText);
-                tdText.appendChild(codeEl);
-
-                tr.appendChild(tdNum);
-                tr.appendChild(tdText);
-                fragment.appendChild(tr);
-            }
-
-            dictCobolCodeTbody.innerHTML = "";
-            dictCobolCodeTbody.appendChild(fragment);
-
-            // Word occurrence click handler
-            dictCobolCodeTbody.onclick = (e) => {
-                const wordEl = e.target.closest(".code-word");
-                if (wordEl && wordEl.dataset.word) {
-                    const w = wordEl.dataset.word;
-                    if (w.length >= 2 || /^[A-Z0-9]/.test(w)) {
-                        if (w === activeHighlightedWord) {
-                            highlightWordInCode(null);
-                        } else {
-                            highlightWordInCode(w, true);
-                        }
-                    }
-                } else if (!e.target.closest(".code-line-num")) {
-                    highlightWordInCode(null);
-                }
-            };
-        }
+        root.sortTable = sortTable;
 
         function highlightWordInCode(wordToHighlight, forceState) {
-            const norm = (wordToHighlight || "").toUpperCase().trim();
-            if (!dictCobolCodeTbody) return;
-
-            dictCobolCodeTbody.querySelectorAll(".code-word.var-highlight").forEach(el => {
-                el.classList.remove("var-highlight");
-            });
-
-            if (!norm) {
-                activeHighlightedWord = null;
-                return;
-            }
-
-            if (forceState === undefined && norm === activeHighlightedWord) {
-                activeHighlightedWord = null;
-                return;
-            }
-
-            activeHighlightedWord = norm;
-            const matches = dictCobolCodeTbody.querySelectorAll(`.code-word[data-word="${norm}"]`);
-            matches.forEach(el => el.classList.add("var-highlight"));
+            dictCodeViewer.highlightWord(wordToHighlight, forceState);
         }
 
         function highlightCodeLines(startLine, endLine) {
-            if (!dictCobolCodeTbody) return;
-
-            const prev = dictCobolCodeTbody.querySelectorAll(".line-highlighted, .line-highlight-start");
-            prev.forEach(el => el.classList.remove("line-highlighted", "line-highlight-start"));
-
-            if (startLine > 0) {
-                const effectiveEnd = (endLine && endLine >= startLine) ? endLine : startLine;
-                for (let l = startLine; l <= effectiveEnd; l++) {
-                    const row = document.getElementById(`dict-code-line-${l}`);
-                    if (row) {
-                        row.classList.add("line-highlighted");
-                        if (l === startLine) {
-                            row.classList.add("line-highlight-start");
-                        }
-                    }
-                }
-
-                const firstRow = document.getElementById(`dict-code-line-${startLine}`);
-                if (firstRow) {
-                    firstRow.scrollIntoView({ behavior: "smooth", block: "center" });
-                }
-            }
+            dictCodeViewer.highlightLines(startLine, endLine);
         }
 
         function focusSingleLine(lineNum) {
-            highlightCodeLines(lineNum, lineNum);
-            if (dictCurrentBadge) {
-                dictCurrentBadge.textContent = `[LINE] ${lineNum}`;
-            }
+            dictCodeViewer.focusLine(lineNum);
         }
 
         function findAndFocusWord(word) {
-            if (!word || !codeLines || codeLines.length === 0) return;
-            const q = word.toUpperCase();
-            let foundLine = 0;
-            for (let i = 0; i < codeLines.length; i++) {
-                if (codeLines[i].toUpperCase().includes(q)) {
-                    foundLine = i + 1;
-                    break;
-                }
-            }
+            const foundLine = dictCodeViewer.findText(word);
             if (foundLine > 0) {
-                highlightCodeLines(foundLine, foundLine);
+                dictCodeViewer.highlightLines(foundLine, foundLine);
             }
         }
 
@@ -272,62 +395,27 @@
             if (dictTableContainer) dictTableContainer.style.flex = "1 1 0px";
 
             rows.forEach(r => r.classList.remove("selected-var-row"));
-            highlightWordInCode(null);
-            if (dictCobolCodeTbody) {
-                dictCobolCodeTbody.querySelectorAll(".line-highlighted, .line-highlight-start").forEach(el => {
-                    el.classList.remove("line-highlighted", "line-highlight-start");
-                });
-            }
+            dictCodeViewer.clearWordHighlight();
+            dictCodeViewer.clearLineHighlights();
         }
 
         function setupDictSplitter() {
             if (!dictSplitter || !dictWorkspace || !dictTableContainer || !dictCodePane) return;
-            let isDragging = false;
-
-            dictSplitter.addEventListener("pointerdown", (e) => {
-                isDragging = true;
-                dictSplitter.setPointerCapture(e.pointerId);
-                document.body.classList.add("is-resizing");
-                dictSplitter.classList.add("active");
-                e.preventDefault();
+            window.CobolScopeCodeViewer.createSplitResizer({
+                splitterEl: dictSplitter,
+                onResize: (e) => {
+                    const rect = dictWorkspace.getBoundingClientRect();
+                    const currentX = e.clientX - rect.left;
+                    const ratio = Math.max(25, Math.min(75, (currentX / rect.width) * 100));
+                    dictTableContainer.style.flex = `${ratio} 1 0px`;
+                    dictCodePane.style.flex = `${100 - ratio} 1 0px`;
+                    localStorage.setItem("cobolscope_dict_split_ratio", ratio.toFixed(1));
+                },
             });
-
-            dictSplitter.addEventListener("pointermove", (e) => {
-                if (!isDragging) return;
-                const rect = dictWorkspace.getBoundingClientRect();
-                const currentX = e.clientX - rect.left;
-                let ratio = (currentX / rect.width) * 100;
-                ratio = Math.max(25, Math.min(75, ratio));
-
-                dictTableContainer.style.flex = `${ratio} 1 0px`;
-                dictCodePane.style.flex = `${100 - ratio} 1 0px`;
-
-                localStorage.setItem("cobolscope_dict_split_ratio", ratio.toFixed(1));
-            });
-
-            const stopDrag = (e) => {
-                if (isDragging) {
-                    isDragging = false;
-                    document.body.classList.remove("is-resizing");
-                    dictSplitter.classList.remove("active");
-                    try { dictSplitter.releasePointerCapture(e.pointerId); } catch (_) {}
-                }
-            };
-
-            dictSplitter.addEventListener("pointerup", stopDrag);
-            dictSplitter.addEventListener("pointercancel", stopDrag);
         }
 
-        // Open code for a variable row
-        function openCodeForVar(rowEl) {
-            if (!rowEl) return;
-            const varName = rowEl.getAttribute("data-var-name") || "";
-            const startLine = parseInt(rowEl.getAttribute("data-start-line"), 10) || 0;
-            const endLine = parseInt(rowEl.getAttribute("data-end-line"), 10) || 0;
-
-            rows.forEach(r => r.classList.remove("selected-var-row"));
-            rowEl.classList.add("selected-var-row");
-
+        // Open code for a field name & optional line range
+        function openCodeForField(varName, startLine, endLine) {
             openDictCodePane();
 
             const lineSpanText = startLine > 0 ? ` (L${startLine}${endLine > startLine ? `-L${endLine}` : ""})` : "";
@@ -344,6 +432,19 @@
             if (varName) {
                 highlightWordInCode(varName, true);
             }
+        }
+
+        // Open code for a variable row
+        function openCodeForVar(rowEl) {
+            if (!rowEl) return;
+            const varName = rowEl.getAttribute("data-var-name") || "";
+            const startLine = parseInt(rowEl.getAttribute("data-start-line"), 10) || 0;
+            const endLine = parseInt(rowEl.getAttribute("data-end-line"), 10) || 0;
+
+            rows.forEach(r => r.classList.remove("selected-var-row"));
+            rowEl.classList.add("selected-var-row");
+
+            openCodeForField(varName, startLine, endLine);
         }
 
         // Handle Where-Used routine breadcrumb click
@@ -381,19 +482,135 @@
             }
         };
 
-        // Table row click delegation
+        // Table row click delegation & Blast Radius triggers
         const dictTableBody = document.getElementById("dictTableBody");
+        const contextMenu = document.getElementById("dictFieldContextMenu");
+        const standaloneNotice = document.getElementById("dictStandaloneNotice");
+        const standaloneNoticeText = document.getElementById("dictStandaloneNoticeText");
+        const standalonePortalLink = document.getElementById("dictStandalonePortalLink");
+        const btnCloseStandaloneNotice = document.getElementById("btnCloseStandaloneNotice");
+        let contextTargetRow = null;
+
+        function buildBlastPayload(rowEl) {
+            if (!rowEl) return null;
+            const progId = (rowEl.getAttribute("data-program-id") || "").trim();
+            const fieldId = (rowEl.getAttribute("data-field-id") || "").trim();
+            const fieldName = (rowEl.getAttribute("data-var-name") || "").trim();
+            const pic = (rowEl.getAttribute("data-pic") || "").trim();
+            const usage = (rowEl.getAttribute("data-usage") || "DISPLAY").trim();
+            const byteLen = parseInt(rowEl.getAttribute("data-byte-length"), 10) || 0;
+            const key = progId && (fieldId || fieldName) ? `${progId}:${fieldId || fieldName}` : (fieldId || fieldName);
+            return {
+                key: key,
+                program_id: progId,
+                field_id: fieldId,
+                field_name: fieldName,
+                pic: pic,
+                usage: usage,
+                byte_length: byteLen
+            };
+        }
+
+        function launchBlastRadiusForRow(rowEl) {
+            const payload = buildBlastPayload(rowEl);
+            if (!payload || !payload.key) return;
+
+            if (window.parent && window.parent !== window) {
+                window.parent.postMessage({
+                    type: "COBOLSCOPE_OPEN_BLAST_RADIUS",
+                    key: payload.key,
+                    program_id: payload.program_id,
+                    field_id: payload.field_id,
+                    field_name: payload.field_name,
+                    pic: payload.pic,
+                    usage: payload.usage
+                }, "*");
+                return;
+            }
+
+            if (standaloneNotice && standalonePortalLink) {
+                const hash = `view=blast_radius&field=${encodeURIComponent(payload.key)}`;
+                standalonePortalLink.href = `index.html#${hash}`;
+                if (standaloneNoticeText) {
+                    standaloneNoticeText.textContent = `Inspect ${payload.program_id}.${payload.field_name} in Documentation Portal:`;
+                }
+                standaloneNotice.hidden = false;
+            }
+        }
+
+        function closeFieldContextMenu() {
+            if (contextMenu) contextMenu.hidden = true;
+            contextTargetRow = null;
+        }
+
+        function openFieldContextMenu(rowEl, clientX, clientY) {
+            if (!contextMenu || !rowEl) return;
+            contextTargetRow = rowEl;
+            const left = Math.min(clientX, Math.max(8, window.innerWidth - 236));
+            const top = Math.min(clientY, Math.max(8, window.innerHeight - 130));
+            contextMenu.style.left = `${left}px`;
+            contextMenu.style.top = `${top}px`;
+            contextMenu.hidden = false;
+        }
+
         if (dictTableBody) {
             dictTableBody.addEventListener("click", (e) => {
                 if (e.target.closest(".ref-breadcrumb")) {
                     return; // Handled by handleBreadcrumbClick
+                }
+                const blastBtn = e.target.closest(".btn-field-blast");
+                if (blastBtn) {
+                    e.stopPropagation();
+                    const blastRow = blastBtn.closest("tr.dict-row-clickable");
+                    launchBlastRadiusForRow(blastRow);
+                    return;
                 }
                 const row = e.target.closest("tr.dict-row-clickable");
                 if (row) {
                     openCodeForVar(row);
                 }
             });
+
+            dictTableBody.addEventListener("contextmenu", (e) => {
+                const row = e.target.closest("tr.dict-row-clickable");
+                if (!row) return;
+                e.preventDefault();
+                openFieldContextMenu(row, e.clientX, e.clientY);
+            });
         }
+
+        if (contextMenu) {
+            contextMenu.addEventListener("click", (e) => {
+                const item = e.target.closest("[data-ctx-action]");
+                if (!item || !contextTargetRow) return;
+                const action = item.getAttribute("data-ctx-action");
+                const targetRow = contextTargetRow;
+                closeFieldContextMenu();
+
+                if (action === "blast-radius") {
+                    launchBlastRadiusForRow(targetRow);
+                } else if (action === "inspect-code") {
+                    openCodeForVar(targetRow);
+                } else if (action === "copy-key") {
+                    const p = buildBlastPayload(targetRow);
+                    if (p && p.key && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+                        navigator.clipboard.writeText(p.key).catch(() => {});
+                    }
+                }
+            });
+        }
+
+        if (btnCloseStandaloneNotice && standaloneNotice) {
+            btnCloseStandaloneNotice.addEventListener("click", () => {
+                standaloneNotice.hidden = true;
+            });
+        }
+
+        document.addEventListener("click", (e) => {
+            if (contextMenu && !contextMenu.hidden && !contextMenu.contains(e.target)) {
+                closeFieldContextMenu();
+            }
+        });
 
         if (btnCloseDictCode) {
             btnCloseDictCode.addEventListener("click", closeDictCodePane);
@@ -403,24 +620,20 @@
             dictCodeJumpLineInput.addEventListener("keydown", (e) => {
                 if (e.key === "Enter") {
                     e.preventDefault();
-                    const val = (dictCodeJumpLineInput.value || "").trim();
-                    if (!val) return;
-                    if (/^\d+$/.test(val)) {
-                        const lineNum = parseInt(val, 10);
-                        if (lineNum >= 1 && lineNum <= codeLines.length) {
-                            focusSingleLine(lineNum);
-                        }
-                    } else {
-                        findAndFocusWord(val);
-                        highlightWordInCode(val, true);
-                    }
+                    dictCodeViewer.jumpOrSearch(dictCodeJumpLineInput.value, { highlightMatch: true });
                 }
             });
         }
 
         document.addEventListener("keydown", (e) => {
-            if (e.key === "Escape" && isCodeSplitOpen) {
-                closeDictCodePane();
+            if (e.key === "Escape") {
+                if (contextMenu && !contextMenu.hidden) {
+                    closeFieldContextMenu();
+                    return;
+                }
+                if (isCodeSplitOpen) {
+                    closeDictCodePane();
+                }
             }
         });
 
@@ -449,6 +662,75 @@
             }
         }
 
-        // Initialize code viewer and splitter
-        renderSourceLines();
+        // Initialize code viewer, splitter, and export controls
+        dictCodeViewer.setSource(rawSource);
         setupDictSplitter();
+        syncExportDictButton();
+
+        if (btnExportDictCsv) {
+            btnExportDictCsv.addEventListener("click", () => {
+                const visibleRows = getVisibleDictionaryRows();
+                if (visibleRows.length === 0) return;
+                const csvText = formatDataDictionaryCsv(visibleRows);
+                const slug = getProgramSlug();
+                const suffix = isTableFilterActive() ? "_dict_filtered.csv" : "_dict.csv";
+                triggerFileDownload(`${slug}${suffix}`, csvText, "text/csv;charset=utf-8");
+            });
+        }
+
+        function syncRecordLayoutsView() {
+            if (!recordLayoutsCard) return;
+            const items = recordLayoutsCard.querySelectorAll(".record-layout-item");
+            let visibleCount = 0;
+            items.forEach(item => {
+                const isRaw = item.getAttribute("data-raw-buffer") === "true";
+                const itemDir = (item.getAttribute("data-direction") || "").toUpperCase();
+                const show = !isRaw && (activeRecordDir === "ALL" || itemDir === activeRecordDir);
+                item.style.display = show ? "" : "none";
+                if (show) visibleCount += 1;
+            });
+            if (btnExportRecordLayoutsCsv) {
+                btnExportRecordLayoutsCsv.disabled = visibleCount === 0;
+                btnExportRecordLayoutsCsv.title = activeRecordDir === "ALL"
+                    ? `Export ${visibleCount} record layout(s) as horizontal CSV`
+                    : `Export ${visibleCount} ${activeRecordDir} record layout(s) as horizontal CSV`;
+            }
+        }
+
+        if (recordLayoutsCard) {
+            syncRecordLayoutsView();
+            recordLayoutsCard.addEventListener("click", (e) => {
+                const pill = e.target.closest(".record-dir-pill");
+                if (pill) {
+                    activeRecordDir = (pill.getAttribute("data-dir") || "ALL").toUpperCase();
+                    recordLayoutsCard.querySelectorAll(".record-dir-pill").forEach(p => {
+                        p.classList.toggle("active", p === pill);
+                    });
+                    syncRecordLayoutsView();
+                    return;
+                }
+                const slotBtn = e.target.closest(".byte-slot");
+                if (slotBtn) {
+                    const varName = slotBtn.getAttribute("data-var-name") || "";
+                    const startLine = parseInt(slotBtn.getAttribute("data-start-line"), 10) || 0;
+                    const endLine = parseInt(slotBtn.getAttribute("data-end-line"), 10) || 0;
+                    openCodeForField(varName, startLine, endLine);
+                }
+            });
+        }
+
+        if (btnExportRecordLayoutsCsv) {
+            btnExportRecordLayoutsCsv.addEventListener("click", () => {
+                const csvText = formatRecordLayoutsCsv(embeddedRecordLayouts, {
+                    direction: activeRecordDir,
+                    includeRawBuffers: false,
+                });
+                if (!csvText) return;
+                const slug = getProgramSlug();
+                const dirSlug = activeRecordDir === "ALL"
+                    ? ""
+                    : `_${activeRecordDir.toLowerCase().replace(/[^a-z0-9]+/g, "")}`;
+                triggerFileDownload(`${slug}_record_layouts${dirSlug}.csv`, csvText, "text/csv;charset=utf-8");
+            });
+        }
+})(typeof window !== "undefined" ? window : globalThis);

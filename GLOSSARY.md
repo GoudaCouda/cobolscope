@@ -27,3 +27,11 @@ _Avoid_: Output directory, build artifacts, dist
 **Canonical IR**:
 The standard JSON representation of a program's AST and data dictionary extracted from the ProLeap parser bridge.
 _Avoid_: AST dump, raw JSON, parse tree
+
+**Memory Alias**:
+A physical byte-interval overlap between two data fields within the same memory section or record buffer caused by `REDEFINES`, group-to-child containment, or Level-66 `RENAMES`.
+_Avoid_: Pointer alias, shadow variable, buffer union
+
+**Blast Radius**:
+The transitive set of data fields, records, copybooks, programs, job steps, datasets, and subsystem columns impacted by modifying a field's definition or `PIC` layout.
+_Avoid_: Impact list, change set, dependency tree

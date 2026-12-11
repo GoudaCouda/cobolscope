@@ -1,8 +1,13 @@
+import io.proleap.cobol.asg.metamodel.call.Call;
 import io.proleap.cobol.asg.metamodel.data.datadescription.DataDescriptionEntry;
+import io.proleap.cobol.asg.metamodel.procedure.ByReference;
+import io.proleap.cobol.asg.metamodel.procedure.ByValue;
 import io.proleap.cobol.asg.metamodel.procedure.Paragraph;
 import io.proleap.cobol.asg.metamodel.procedure.ProcedureDivision;
 import io.proleap.cobol.asg.metamodel.procedure.Section;
 import io.proleap.cobol.asg.metamodel.procedure.Statement;
+import io.proleap.cobol.asg.metamodel.procedure.UsingParameter;
+import io.proleap.cobol.asg.metamodel.valuestmt.CallValueStmt;
 
 import java.util.*;
 
@@ -19,6 +24,67 @@ public class ProcedureDivisionExtractor {
             Map<String, String> nameToIdMap) {
 
         if (procDiv == null) return;
+
+        StatementMapper.setSymbolContext(model.dataDictionary, entryToIdMap, nameToIdMap);
+        try {
+            extractUsingAndGivingClauses(procDiv, model, entryToIdMap, nameToIdMap);
+            extractBody(procDiv, model, entryToIdMap, nameToIdMap);
+        } finally {
+            StatementMapper.clearSymbolContext();
+        }
+    }
+
+    private static void extractUsingAndGivingClauses(
+            ProcedureDivision procDiv,
+            IrModel.ProgramModelDto model,
+            Map<DataDescriptionEntry, String> entryToIdMap,
+            Map<String, String> nameToIdMap) {
+        if (procDiv.getUsingClause() != null && procDiv.getUsingClause().getUsingParameters() != null) {
+            int ordinal = 0;
+            for (UsingParameter up : procDiv.getUsingClause().getUsingParameters()) {
+                if (up.getByReferencePhrase() != null && up.getByReferencePhrase().getByReferences() != null) {
+                    for (ByReference br : up.getByReferencePhrase().getByReferences()) {
+                        Call refCall = br.getReferenceCall();
+                        String pName = refCall != null
+                                ? (refCall.getName() != null ? refCall.getName() : CobolTextCleaner.cleanContextText(refCall.getCtx()))
+                                : CobolTextCleaner.cleanContextText(br.getCtx());
+                        String fid = StatementMapper.resolveFieldId(refCall, entryToIdMap, nameToIdMap);
+                        model.usingParameters.add(new IrModel.UsingParameterDto(ordinal++, pName, fid, "BY_REFERENCE"));
+                    }
+                } else if (up.getByValuePhrase() != null && up.getByValuePhrase().getByValues() != null) {
+                    for (ByValue bv : up.getByValuePhrase().getByValues()) {
+                        String pName = CobolTextCleaner.cleanContextText(bv.getCtx());
+                        String fid = null;
+                        if (bv.getValueValueStmt() instanceof CallValueStmt) {
+                            Call vc = ((CallValueStmt) bv.getValueValueStmt()).getCall();
+                            pName = vc.getName() != null ? vc.getName() : CobolTextCleaner.cleanContextText(vc.getCtx());
+                            fid = StatementMapper.resolveFieldId(vc, entryToIdMap, nameToIdMap);
+                        }
+                        model.usingParameters.add(new IrModel.UsingParameterDto(ordinal++, pName, fid, "BY_VALUE"));
+                    }
+                } else if (up.getCtx() != null) {
+                    String pName = CobolTextCleaner.cleanContextText(up.getCtx());
+                    String fid = nameToIdMap != null ? nameToIdMap.get(pName.toUpperCase().trim()) : null;
+                    model.usingParameters.add(new IrModel.UsingParameterDto(ordinal++, pName, fid, "BY_REFERENCE"));
+                }
+            }
+        }
+        if (procDiv.getGivingClause() != null) {
+            Call gc = procDiv.getGivingClause().getGivingCall();
+            if (gc != null) {
+                model.givingParameter = gc.getName() != null ? gc.getName() : CobolTextCleaner.cleanContextText(gc.getCtx());
+                model.givingFieldId = StatementMapper.resolveFieldId(gc, entryToIdMap, nameToIdMap);
+            } else if (procDiv.getGivingClause().getCtx() != null) {
+                model.givingParameter = CobolTextCleaner.cleanContextText(procDiv.getGivingClause().getCtx());
+            }
+        }
+    }
+
+    private static void extractBody(
+            ProcedureDivision procDiv,
+            IrModel.ProgramModelDto model,
+            Map<DataDescriptionEntry, String> entryToIdMap,
+            Map<String, String> nameToIdMap) {
 
         // Extract Standard Sections
         if (procDiv.getSections() != null) {

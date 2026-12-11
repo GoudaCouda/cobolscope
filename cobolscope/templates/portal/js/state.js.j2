@@ -13,6 +13,7 @@
     let selectedProgramId = null;
     let selectedJobName = null;
     let activeArtifactType = "call_graph"; // "call_graph" | "source" | "data_dictionary" | "jcl_graph" | "jcl_steps"
+    let activePortfolioView = null; // null | "lineage" | "blast_radius" | "subsystems"
     let currentStatusFilter = "all";
     let searchQuery = "";
 
@@ -35,11 +36,18 @@
     const tabGraph = document.getElementById("tab-graph");
     const tabSource = document.getElementById("tab-source");
     const tabDict = document.getElementById("tab-dict");
+    const tabLineage = document.getElementById("tab-lineage");
+    const tabBlastRadius = document.getElementById("tab-blast-radius");
+    const tabSubsystems = document.getElementById("tab-subsystems");
     const viewerContainer = document.getElementById("viewer-container");
     const singlePaneView = document.getElementById("single-pane-view");
     const sourceContainer = document.getElementById("source-container");
     const portalSourceTbody = document.getElementById("portal-source-tbody");
     const portalSourceSearch = document.getElementById("portal-source-search");
+    const portfolioViewsContainer = document.getElementById("portfolio-views-container");
+    const panelLineage = document.getElementById("panel-lineage");
+    const panelBlastRadius = document.getElementById("panel-blast-radius");
+    const panelSubsystems = document.getElementById("panel-subsystems");
     const sidebarTitle = document.getElementById("sidebar-title");
     const btnScopePrograms = document.getElementById("btn-scope-programs");
     const btnScopeJobs = document.getElementById("btn-scope-jobs");
@@ -57,6 +65,7 @@
 
     // URL Hash Deep Linking
     function updateUrlHash() {
+      if (activePortfolioView) return;
       if (currentScope === "programs" && selectedProgramId) {
         location.hash = `program=${encodeURIComponent(selectedProgramId)}&tab=${encodeURIComponent(activeArtifactType)}`;
       } else if (currentScope === "jobs" && selectedJobName) {
@@ -69,6 +78,20 @@
       if (!hash) return;
 
       const params = new URLSearchParams(hash);
+      const viewName = params.get("view");
+      if (viewName && ["lineage", "blast_radius", "subsystems"].includes(viewName) && typeof switchPortfolioView === "function") {
+        const ctx = {};
+        if (params.get("dsn")) ctx.dsn = params.get("dsn");
+        if (params.get("job")) ctx.job = params.get("job");
+        if (params.get("field")) ctx.field = params.get("field");
+        if (params.get("pic")) ctx.new_pic = params.get("pic");
+        if (params.get("dir")) ctx.direction = params.get("dir");
+        if (params.get("store")) ctx.store = params.get("store");
+        if (params.get("type")) ctx.type = params.get("type");
+        switchPortfolioView(viewName, ctx);
+        return;
+      }
+
       const progId = params.get("program");
       const jobName = params.get("job");
       const tab = params.get("tab");
@@ -85,7 +108,14 @@
     function showBlankState() {
       selectedProgramId = null;
       selectedJobName = null;
+      activePortfolioView = null;
       document.querySelectorAll(".program-item").forEach(el => el.classList.remove("active"));
+      [tabLineage, tabBlastRadius, tabSubsystems].forEach(t => {
+        if (t) {
+          t.setAttribute("aria-selected", "false");
+          t.removeAttribute("focusgroupstart");
+        }
+      });
       if (tabGraph) {
         tabGraph.disabled = true;
         tabGraph.classList.remove("active");
@@ -106,6 +136,10 @@
       }
       if (sourceContainer) sourceContainer.style.display = "none";
       if (messageContainer) messageContainer.style.display = "none";
+      if (portfolioViewsContainer) portfolioViewsContainer.style.display = "none";
+      [panelLineage, panelBlastRadius, panelSubsystems].forEach(p => {
+        if (p) p.hidden = "until-found";
+      });
       if (singlePaneView) singlePaneView.style.display = "flex";
 
       const blankStateEl = document.getElementById("blank-state-container");
@@ -116,6 +150,9 @@
     window.addEventListener("DOMContentLoaded", () => {
       setupSidebarSplitter();
       renderProgramList();
+      if (typeof initPortfolioExplorers === "function") {
+        initPortfolioExplorers();
+      }
 
       // Check if URL hash specifies initial selection
       if (location.hash) {
@@ -123,6 +160,8 @@
       } else if (programs.length > 0) {
         // Start blank: require user to click onto a program first
         showBlankState();
+      } else if (typeof PortfolioStore !== "undefined" && (typeof PortfolioStore.getDatasetCount === "function" ? PortfolioStore.getDatasetCount() : PortfolioStore.listDatasets("", 1).length) > 0) {
+        switchPortfolioView("lineage");
       } else {
         showErrorMessage(
           "No Programs Found",

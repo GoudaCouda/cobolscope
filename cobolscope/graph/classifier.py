@@ -7,9 +7,10 @@ Heuristic subsystem classifier and cluster visual themes for COBOL procedures.
 
 from __future__ import annotations
 import re
-from typing import Dict
+from typing import Dict, List, Optional
 
 from cobolscope.models import (
+    AnyStatementNode,
     ParagraphNode,
     ReadStatementNode,
     WriteStatementNode,

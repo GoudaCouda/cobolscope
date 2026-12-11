@@ -1,0 +1,321 @@
+(function (root) {
+  "use strict";
+
+  function escapeHtml(text) {
+    if (!text) return "";
+    return String(text)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
+  }
+
+  function cssEscapeToken(value) {
+    const raw = String(value || "");
+    if (typeof CSS !== "undefined" && typeof CSS.escape === "function") {
+      return CSS.escape(raw);
+    }
+    return raw.replace(/["\\]/g, "\\$&");
+  }
+
+  function formatCodeLineHtml(lineText) {
+    if (!lineText) return "";
+    if (lineText.length >= 7 && (lineText[6] === "*" || lineText[6] === "/")) {
+      return `<span class="code-comment">${escapeHtml(lineText)}</span>`;
+    }
+    const escaped = escapeHtml(lineText);
+    return escaped.replace(/&(?:amp|lt|gt);|\b([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)\b/g, (match, word) => {
+      if (word) {
+        return `<span class="code-word" data-word="${word.toUpperCase()}">${word}</span>`;
+      }
+      return match;
+    });
+  }
+
+  function createCodeViewer(config) {
+    const cfg = config || {};
+    const tbody = cfg.tbody || null;
+    const table = cfg.table || null;
+    const emptyState = cfg.emptyState || null;
+    const lineCountEl = cfg.lineCountEl || null;
+    const badgeEl = cfg.badgeEl || null;
+    const lineIdPrefix = cfg.lineIdPrefix || "code-line-";
+    const deferredThreshold = typeof cfg.deferredThreshold === "number" ? cfg.deferredThreshold : 80;
+    const enableLineClick = cfg.enableLineClick !== false;
+    const onLineClick = cfg.onLineClick || null;
+    const onWordClick = cfg.onWordClick || null;
+    const doc = cfg.document || (tbody && tbody.ownerDocument) || (typeof document !== "undefined" ? document : null);
+
+    let lines = [];
+    let activeWord = null;
+
+    function clearWordHighlight() {
+      if (tbody) {
+        tbody.querySelectorAll(".code-word.var-highlight").forEach(el => {
+          el.classList.remove("var-highlight");
+        });
+      }
+      activeWord = null;
+    }
+
+    function highlightWord(wordToHighlight, forceState) {
+      const norm = String(wordToHighlight || "").toUpperCase().trim();
+      if (!tbody) return;
+
+      tbody.querySelectorAll(".code-word.var-highlight").forEach(el => {
+        el.classList.remove("var-highlight");
+      });
+
+      if (!norm) {
+        activeWord = null;
+        return;
+      }
+
+      if (forceState === undefined && norm === activeWord) {
+        activeWord = null;
+        return;
+      }
+
+      activeWord = norm;
+      const matches = tbody.querySelectorAll(`.code-word[data-word="${cssEscapeToken(norm)}"]`);
+      matches.forEach(el => el.classList.add("var-highlight"));
+    }
+
+    function clearLineHighlights() {
+      if (!tbody) return;
+      tbody.querySelectorAll(".line-highlighted, .line-highlight-start").forEach(el => {
+        el.classList.remove("line-highlighted", "line-highlight-start");
+      });
+    }
+
+    function highlightLines(startLine, endLine, options) {
+      if (!tbody || !doc) return;
+      clearLineHighlights();
+
+      const opts = options || {};
+      if (badgeEl && opts.badgeText !== undefined) {
+        badgeEl.textContent = opts.badgeText;
+      }
+
+      const start = parseInt(startLine, 10) || 0;
+      const effectiveEnd = (endLine && parseInt(endLine, 10) >= start) ? parseInt(endLine, 10) : start;
+      if (start <= 0) return;
+
+      for (let l = start; l <= effectiveEnd; l++) {
+        const row = doc.getElementById(`${lineIdPrefix}${l}`);
+        if (row) {
+          row.classList.add("line-highlighted");
+          if (l === start) {
+            row.classList.add("line-highlight-start");
+          }
+        }
+      }
+
+      if (opts.scroll !== false) {
+        const firstRow = doc.getElementById(`${lineIdPrefix}${start}`);
+        if (firstRow && typeof firstRow.scrollIntoView === "function") {
+          firstRow.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+      }
+    }
+
+    function focusLine(lineNum, badgeText) {
+      const ln = parseInt(lineNum, 10) || 0;
+      if (ln <= 0) return;
+      const resolvedBadge = badgeText !== undefined ? badgeText : `[LINE] ${ln}`;
+      highlightLines(ln, ln, { badgeText: badgeEl ? resolvedBadge : undefined });
+    }
+
+    function findText(query) {
+      const q = String(query || "").toUpperCase();
+      if (!q || !lines.length) return 0;
+      for (let i = 0; i < lines.length; i++) {
+        if (lines[i].toUpperCase().includes(q)) {
+          return i + 1;
+        }
+      }
+      return 0;
+    }
+
+    function jumpOrSearch(rawQuery, options) {
+      const val = String(rawQuery || "").trim();
+      if (!val) return 0;
+
+      const opts = options || {};
+      if (/^\d+$/.test(val)) {
+        const lineNum = parseInt(val, 10);
+        if (lineNum >= 1 && lineNum <= lines.length) {
+          focusLine(lineNum);
+          return lineNum;
+        }
+        return 0;
+      }
+
+      const foundLine = findText(val);
+      if (foundLine > 0) {
+        focusLine(foundLine);
+      }
+      if (opts.highlightMatch) {
+        highlightWord(val, true);
+      }
+      return foundLine;
+    }
+
+    function setSource(sourceText) {
+      lines = sourceText ? String(sourceText).split(/\r?\n/) : [];
+      activeWord = null;
+      if (!tbody || !doc) return;
+
+      if (lines.length === 0) {
+        if (emptyState) emptyState.style.display = "block";
+        if (table) table.style.display = "none";
+        if (lineCountEl) lineCountEl.textContent = "0 lines";
+        tbody.replaceChildren();
+        return;
+      }
+
+      if (emptyState) emptyState.style.display = "none";
+      if (table) table.style.display = "table";
+      if (lineCountEl) lineCountEl.textContent = `${lines.length} lines`;
+
+      const fragment = doc.createDocumentFragment();
+      for (let i = 0; i < lines.length; i++) {
+        const lineNum = i + 1;
+        const tr = doc.createElement("tr");
+        tr.id = `${lineIdPrefix}${lineNum}`;
+        tr.className = lineNum > deferredThreshold
+          ? "code-line-row code-line-row-deferred"
+          : "code-line-row";
+
+        const tdNum = doc.createElement("td");
+        tdNum.className = "code-line-num";
+        tdNum.textContent = lineNum;
+        tdNum.dataset.lineNum = String(lineNum);
+        if (enableLineClick) {
+          tdNum.title = `Line ${lineNum} (Click to select)`;
+        }
+
+        const tdText = doc.createElement("td");
+        tdText.className = "code-line-text";
+
+        const codeEl = doc.createElement("code");
+        codeEl.innerHTML = formatCodeLineHtml(lines[i]);
+        tdText.appendChild(codeEl);
+
+        tr.appendChild(tdNum);
+        tr.appendChild(tdText);
+        fragment.appendChild(tr);
+      }
+
+      tbody.replaceChildren(fragment);
+    }
+
+    if (tbody) {
+      tbody.addEventListener("click", (e) => {
+        const target = e && e.target;
+        const wordEl = target && typeof target.closest === "function" ? target.closest(".code-word") : null;
+        if (wordEl && wordEl.dataset && wordEl.dataset.word) {
+          const w = wordEl.dataset.word;
+          if (w.length >= 2 || /^[A-Z0-9]/.test(w)) {
+            if (typeof onWordClick === "function") {
+              onWordClick(w, wordEl, e);
+            } else {
+              highlightWord(w);
+            }
+          }
+          return;
+        }
+
+        if (enableLineClick) {
+          const numEl = target && typeof target.closest === "function" ? target.closest(".code-line-num") : null;
+          if (numEl) {
+            const ln = parseInt((numEl.dataset && numEl.dataset.lineNum) || numEl.textContent, 10) || 0;
+            if (ln > 0) {
+              if (typeof onLineClick === "function") {
+                onLineClick(ln, e);
+              } else {
+                focusLine(ln);
+              }
+            }
+            return;
+          }
+        }
+
+        clearWordHighlight();
+      });
+    }
+
+    return {
+      setSource,
+      getLines: () => lines.slice(),
+      clearWordHighlight,
+      highlightWord,
+      clearLineHighlights,
+      highlightLines,
+      focusLine,
+      findText,
+      jumpOrSearch,
+      getActiveWord: () => activeWord,
+    };
+  }
+
+  function createSplitResizer(config) {
+    const cfg = config || {};
+    const splitterEl = cfg.splitterEl || null;
+    const onResize = cfg.onResize || null;
+    const onResizeEnd = cfg.onResizeEnd || null;
+    const doc = cfg.document || (splitterEl && splitterEl.ownerDocument) || (typeof document !== "undefined" ? document : null);
+    if (!splitterEl || typeof onResize !== "function") return;
+
+    let isDragging = false;
+
+    splitterEl.addEventListener("pointerdown", (e) => {
+      isDragging = true;
+      if (typeof splitterEl.setPointerCapture === "function") {
+        splitterEl.setPointerCapture(e.pointerId);
+      }
+      if (doc && doc.body) doc.body.classList.add("is-resizing");
+      splitterEl.classList.add("active");
+      e.preventDefault();
+    });
+
+    splitterEl.addEventListener("pointermove", (e) => {
+      if (!isDragging) return;
+      onResize(e);
+    });
+
+    const stopDrag = (e) => {
+      if (!isDragging) return;
+      isDragging = false;
+      if (doc && doc.body) doc.body.classList.remove("is-resizing");
+      splitterEl.classList.remove("active");
+      try {
+        if (typeof splitterEl.releasePointerCapture === "function") {
+          splitterEl.releasePointerCapture(e.pointerId);
+        }
+      } catch (_) {}
+      if (typeof onResizeEnd === "function") {
+        onResizeEnd(e);
+      }
+    };
+
+    splitterEl.addEventListener("pointerup", stopDrag);
+    splitterEl.addEventListener("pointercancel", stopDrag);
+  }
+
+  const api = {
+    escapeHtml,
+    formatCodeLineHtml,
+    cssEscapeToken,
+    createCodeViewer,
+    createSplitResizer,
+  };
+
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = api;
+  }
+
+  if (root) {
+    root.CobolScopeCodeViewer = api;
+    root.escapeHtml = escapeHtml;
+  }
+})(typeof window !== "undefined" ? window : globalThis);

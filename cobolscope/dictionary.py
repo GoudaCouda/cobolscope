@@ -8,132 +8,18 @@ from __future__ import annotations
 import csv
 import io
 import json
-from typing import List, Dict, Optional, Any, Set, Tuple, Union
+from typing import List, Dict, Optional, Any
 from pathlib import Path
 
 import jinja2
 
 from cobolscope.models import (
     ProgramModel,
-    DataDictionary,
     DataField,
-    Condition88,
-    FileControlEntry,
-    FileDescriptionEntry,
+    RecordLayout,
+    extract_program_record_layouts,
+    infer_logical_type,
 )
-
-
-# ---------------------------------------------------------
-# Logical / Business Type Inference
-# ---------------------------------------------------------
-
-def infer_logical_type(field: DataField) -> str:
-    """
-    Translates raw COBOL PIC and USAGE into human-readable logical business types.
-    Examples:
-      - PIC X(30) DISPLAY -> Alphanumeric(30)
-      - PIC S9(7)V99 COMP-3 -> Decimal(9, 2) Packed
-      - PIC 9(4) COMP -> SmallInt (16-bit)
-      - Group with children -> Group
-    """
-    if field.logical_type:
-        return field.logical_type
-
-    if field.children:
-        if field.occurs_max and field.occurs_max > 1:
-            return f"Group Array [{field.occurs_max}]"
-        return "Group"
-
-    pic = (field.pic or "").upper().strip()
-    usage = (field.usage or "DISPLAY").upper().replace("-", "_")
-
-    if not pic:
-        if usage in ("POINTER", "PROCEDURE_POINTER"):
-            return "Memory Pointer (4 bytes)"
-        if usage == "INDEX":
-            return "Table Index (4 bytes)"
-        if usage == "COMP_1":
-            return "Float (Single Precision, 4 bytes)"
-        if usage == "COMP_2":
-            return "Double (Double Precision, 8 bytes)"
-        return "Group" if field.children else "Elementary"
-
-    # Analyze PIC string
-    is_signed = "S" in pic
-    has_decimal = "V" in pic or "." in pic
-
-    # Count integer and decimal digits
-    if has_decimal:
-        parts = pic.split("V") if "V" in pic else pic.split(".")
-        int_part = _expand_pic(parts[0])
-        dec_part = _expand_pic(parts[1]) if len(parts) > 1 else ""
-        int_digits = _count_digits(int_part)
-        dec_digits = _count_digits(dec_part)
-        total_digits = int_digits + dec_digits
-    else:
-        expanded = _expand_pic(pic)
-        int_digits = _count_digits(expanded)
-        dec_digits = 0
-        total_digits = int_digits
-
-    # Check for text/alphanumeric
-    if "X" in pic or "A" in pic:
-        expanded = _expand_pic(pic)
-        length = len(expanded)
-        return f"Alphanumeric ({length} chars)"
-
-    # Numeric & Computational types
-    if usage in ("COMP_3", "PACKED_DECIMAL"):
-        sign_str = "Signed " if is_signed else ""
-        if has_decimal:
-            return f"{sign_str}Decimal({total_digits}, {dec_digits}) Packed"
-        return f"{sign_str}Integer({total_digits}) Packed"
-
-    if usage in ("COMP", "COMP_4", "COMP_5", "BINARY"):
-        sign_str = "Signed " if is_signed else "Unsigned "
-        if total_digits <= 4:
-            return f"{sign_str}SmallInt (16-bit Binary)"
-        elif total_digits <= 9:
-            return f"{sign_str}Integer (32-bit Binary)"
-        else:
-            return f"{sign_str}BigInt (64-bit Binary)"
-
-    if usage == "COMP_1":
-        return "Float (Single Precision, 4 bytes)"
-    if usage == "COMP_2":
-        return "Double (Double Precision, 8 bytes)"
-
-    # Display numeric
-    sign_str = "Signed " if is_signed else ""
-    if has_decimal:
-        return f"{sign_str}Decimal Display ({total_digits}, {dec_digits})"
-    return f"{sign_str}Numeric Display ({total_digits} digits)"
-
-
-def _expand_pic(pic: str) -> str:
-    res = []
-    i = 0
-    while i < len(pic):
-        c = pic[i]
-        if c == '(':
-            close = pic.find(')', i)
-            if close != -1 and res:
-                num_str = pic[i + 1:close].strip()
-                prev = res[-1]
-                try:
-                    count = int(num_str)
-                    res.extend([prev] * (count - 1))
-                except ValueError:
-                    pass
-                i = close + 1
-                continue
-        res.append(c)
-        i += 1
-    return "".join(res)
-
-
-def _count_digits(expanded: str) -> int:
-    return sum(1 for c in expanded if c in "9Z*+-$")
 
 
 # ---------------------------------------------------------
@@ -314,6 +200,16 @@ class DataDictionaryGenerator:
         self.usage_index = program.get_field_usage_index()
         self.rows: List[DictionaryRow] = []
         self._collect_rows()
+        self.record_layouts: List[RecordLayout] = extract_program_record_layouts(
+            program,
+            file_mappings=self.file_mappings,
+            hide_fillers=hide_fillers,
+        )
+        self.fd_directions: Dict[str, str] = {}
+        for rl in self.record_layouts:
+            sec_key = f"FILE: {rl.fd_name}"
+            if sec_key not in self.fd_directions:
+                self.fd_directions[sec_key] = rl.direction
 
     def _collect_rows(self) -> None:
         dd = self.program.data_dictionary
@@ -428,6 +324,9 @@ class DataDictionaryGenerator:
             "file_mappings": self.file_mappings,
             "sections": sections,
             "rows": self.rows,
+            "dictionary_rows": [r.to_dict() for r in self.rows],
+            "record_layouts": [rl.model_dump(mode="json") for rl in self.record_layouts],
+            "fd_directions": self.fd_directions,
             "available_sections": available_sections,
             "available_types": available_types,
         }
@@ -492,6 +391,100 @@ class DataDictionaryGenerator:
             ])
         return output.getvalue()
 
+    def to_record_layout_csv(
+        self,
+        direction: Optional[str] = None,
+        include_raw_buffers: bool = False,
+    ) -> str:
+        """Renders horizontal (across-the-top) 1-based COBOL record layouts as RFC-4180 CSV."""
+        dir_filter = direction.upper().strip() if direction else "ALL"
+        selected = [
+            rl
+            for rl in self.record_layouts
+            if (include_raw_buffers or not rl.is_raw_buffer)
+            and (dir_filter == "ALL" or rl.direction.upper() == dir_filter)
+        ]
+        if not selected:
+            return ""
+
+        output = io.StringIO()
+        writer = csv.writer(output, lineterminator="\n")
+
+        def _fmt_pic_usage(slot: Any) -> str:
+            if slot.pic:
+                return f"{slot.pic} ({slot.usage})"
+            return slot.usage
+
+        def _fmt_notes(slot: Any) -> str:
+            parts: List[str] = []
+            if slot.is_filler:
+                parts.append("FILLER")
+            elif slot.logical_type:
+                parts.append(slot.logical_type)
+            if slot.occurs:
+                parts.append(f"OCCURS {slot.occurs}")
+            if slot.conditions_88:
+                cond_str = "; ".join(
+                    f"{c['name']}={','.join(c['values'])}"
+                    for c in slot.conditions_88
+                )
+                parts.append(f"88: {cond_str}")
+            return " | ".join(parts)
+
+        for idx, rl in enumerate(selected):
+            if idx > 0:
+                writer.writerow([])
+            src_label = (
+                rl.layout_source
+                if rl.layout_source == "FD_RECORD" or not rl.associated_fd_record
+                else f"{rl.layout_source} (FD: {rl.associated_fd_record})"
+            )
+            meta = [
+                "=== RECORD LAYOUT ===",
+                f"Program: {rl.program_id}",
+                f"Direction: {rl.direction}",
+                f"File (FD): {rl.fd_name}",
+                f"Record: {rl.record_name}",
+                f"Source: {src_label}",
+                f"Length: {rl.byte_length} bytes",
+            ]
+            if rl.length_mismatch and rl.fd_byte_length:
+                meta.append(f"FD Length Mismatch: FD is {rl.fd_byte_length} bytes")
+            if rl.dsns:
+                meta.append(f"DSN: {'; '.join(rl.dsns)}")
+            writer.writerow(meta)
+
+            for track in rl.tracks:
+                if not track.slots:
+                    continue
+                if track.track_kind != "PRIMARY":
+                    writer.writerow([])
+                    pos_label = (
+                        f"Pos {track.start_pos}-{track.end_pos}"
+                        if track.end_pos > track.start_pos
+                        else f"Pos {track.start_pos}"
+                    )
+                    if track.track_kind == "REDEFINES":
+                        writer.writerow([
+                            "=== REDEFINES OVERLAY ===",
+                            f"REDEFINES {track.redefines_target or ''}".strip(),
+                            pos_label,
+                        ])
+                    else:
+                        writer.writerow([
+                            "=== OCCURS ELEMENT ===",
+                            track.label,
+                            pos_label,
+                        ])
+
+                writer.writerow(["Track", *(f"Pos {s.pos_range}" for s in track.slots)])
+                writer.writerow(["Field Name", *(s.field_name for s in track.slots)])
+                writer.writerow(["PIC / Usage", *(_fmt_pic_usage(s) for s in track.slots)])
+                writer.writerow(["Length (Bytes)", *(s.byte_length for s in track.slots)])
+                writer.writerow(["Type / Notes", *(_fmt_notes(s) for s in track.slots)])
+
+        return output.getvalue()
+
     def to_json(self, indent: int = 2) -> str:
         """Renders structured JSON representation."""
         data = {
@@ -542,10 +535,12 @@ def generate_data_dictionary(
         content = gen.to_html()
     elif fmt == "csv":
         content = gen.to_csv()
+    elif fmt == "record_csv":
+        content = gen.to_record_layout_csv()
     elif fmt == "json":
         content = gen.to_json()
     else:
-        raise ValueError(f"Unknown format '{format}'. Supported: markdown, html, csv, json")
+        raise ValueError(f"Unknown format '{format}'. Supported: markdown, html, csv, record_csv, json")
 
     if output_path:
         out = Path(output_path)

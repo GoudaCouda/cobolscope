@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sys
 import time
 from pathlib import Path
@@ -42,6 +43,24 @@ logger = logging.getLogger(__name__)
 
 COBOL_EXTENSIONS = (".cbl", ".cob", ".cobol")
 JCL_EXTENSIONS = (".jcl", ".job", ".cntl")
+
+
+def resolve_output_path(raw_path: Union[str, Path]) -> Tuple[Path, Optional[str]]:
+    """
+    Resolves an output destination path cleanly across platforms.
+    On Windows, interprets accidental leading-slash paths without a drive letter
+    or UNC prefix (e.g. '/output_full') relative to the current working directory.
+    """
+    if os.name == "nt":
+        raw_str = str(raw_path).strip()
+        if raw_str.startswith(("/", "\\")) and not raw_str.startswith("\\\\") and not Path(raw_str).drive:
+            rel = raw_str.lstrip("/\\")
+            resolved = (Path.cwd() / rel).resolve() if rel else Path.cwd().resolve()
+            return (
+                resolved,
+                f"Interpreting Windows leading-slash path '{raw_str}' relative to current directory -> '{resolved}' (pass an explicit drive letter like 'C:\\{rel}' to target the drive root).",
+            )
+    return (Path(raw_path).resolve(), None)
 
 
 class AnalysisPipeline:
@@ -123,7 +142,9 @@ class AnalysisPipeline:
         out_dir: Optional[Path] = None
         out_file: Optional[Path] = None
         if output_dir:
-            out_p = Path(output_dir).resolve()
+            out_p, out_note = resolve_output_path(output_dir)
+            if out_note:
+                emit(ProgressEventType.LOG_MESSAGE, out_note, level="WARNING")
             if is_batch:
                 out_dir = out_p
             else:
@@ -154,7 +175,11 @@ class AnalysisPipeline:
 
         # 3. Cache setup
         cache_dir = self.config.cache_dir
-        if not cache_dir:
+        if cache_dir:
+            cache_dir, cache_note = resolve_output_path(cache_dir)
+            if cache_note:
+                emit(ProgressEventType.LOG_MESSAGE, cache_note, level="WARNING")
+        else:
             if out_dir:
                 cache_dir = out_dir / ".cache"
             else:
@@ -392,12 +417,16 @@ class AnalysisPipeline:
         # 6. Portfolio Cross-Reference Linking
         portfolio: Optional[PortfolioModel] = None
         portfolio_dict: Optional[Dict[str, Any]] = None
-        if hydrated_programs and hydrated_jobs:
-            emit(ProgressEventType.PORTFOLIO_LINKED, "Cross-referencing JCL batch jobs with COBOL programs and datasets...")
+        if (hydrated_programs and hydrated_jobs) or (is_batch and hydrated_programs):
+            emit(ProgressEventType.PORTFOLIO_LINKED, "Cross-referencing JCL batch jobs with COBOL programs, calls, copybooks, and datasets...")
             portfolio = link_portfolio(hydrated_programs, hydrated_jobs)
             portfolio_dict = {
-                "summary": portfolio.summary.model_dump(),
-                "lineage": {k: v.model_dump() for k, v in portfolio.lineage.items()},
+                "summary": portfolio.summary.model_dump(mode="json"),
+                "lineage": {k: v.model_dump(mode="json") for k, v in portfolio.lineage.items()},
+                "call_bindings": [c.model_dump(mode="json") for c in portfolio.call_bindings],
+                "utility_bridges": [u.model_dump(mode="json") for u in portfolio.utility_bridges],
+                "copybook_usages": {k: v.model_dump(mode="json") for k, v in portfolio.copybook_usages.items()},
+                "datastore_lineage": {k: v.model_dump(mode="json") for k, v in portfolio.datastore_lineage.items()},
             }
             emit(
                 ProgressEventType.PORTFOLIO_LINKED,
@@ -428,16 +457,17 @@ class AnalysisPipeline:
             manifest_programs = []
             for p_res in program_results.values():
                 if p_res.status == "FAILED" or not p_res.model:
+                    err_msg = p_res.error if (p_res.error and str(p_res.error).strip().lower() not in ("null", "none", "unknown")) else "Failed during Java AST extraction or missing copybook"
                     manifest_programs.append({
                         "program_id": p_res.program_id,
                         "status": "FAILED",
-                        "error": p_res.error or "Unknown error",
+                        "error": err_msg,
                         "artifacts": {},
                     })
                 else:
                     m = p_res.model
-                    prog_file_mappings = [m_entry.model_dump() for m_entry in portfolio.get_program_datasets(p_res.program_id)] if portfolio else []
-                    prog_invocations = portfolio.get_program_jobs(p_res.program_id) if portfolio else []
+                    prog_file_mappings = [m_entry.model_dump(mode="json") for m_entry in portfolio.get_program_datasets(p_res.program_id)] if portfolio else []
+                    prog_invocations = [inv.to_manifest_dict() for inv in portfolio.get_program_jobs(p_res.program_id)] if portfolio else []
                     total_stmts = sum(len(p.statements) for p in m.paragraphs)
                     manifest_programs.append({
                         "program_id": p_res.program_id,
@@ -463,16 +493,34 @@ class AnalysisPipeline:
                     })
 
             total_dur_ms = round((time.perf_counter() - start_time) * 1000, 2)
+            batch_summary: Dict[str, Any] = {
+                "source_directory": str(target_path),
+                "total_programs_found": len(cobol_files),
+                "succeeded": sum(1 for p in program_results.values() if p.status == "SUCCESS"),
+                "failed": sum(1 for p in program_results.values() if p.status == "FAILED"),
+                "total_jobs_found": len(jcl_files),
+                "format": self.config.format,
+                "duration_ms": total_dur_ms,
+            }
+
+            if portfolio is not None:
+                portfolio_graph = portfolio.to_portfolio_graph()
+                graph_dict = portfolio_graph.to_compact_dict()
+                graph_json_path = out_dir / "portfolio_graph.json"
+                graph_json_text = json.dumps(graph_dict, separators=(",", ":"))
+                graph_json_path.write_text(graph_json_text, encoding="utf-8")
+
+                graph_js_path = out_dir / "portfolio_graph.js"
+                safe_js_payload = graph_json_text.replace("</", "<\\/")
+                graph_js_path.write_text(
+                    f"window.COBOLSCOPE_PORTFOLIO_GRAPH = {safe_js_payload};\n",
+                    encoding="utf-8",
+                )
+                batch_summary["portfolio_graph_json"] = graph_json_path.name
+                batch_summary["portfolio_graph_js"] = graph_js_path.name
+
             manifest_data = {
-                "batch_summary": {
-                    "source_directory": str(target_path),
-                    "total_programs_found": len(cobol_files),
-                    "succeeded": sum(1 for p in program_results.values() if p.status == "SUCCESS"),
-                    "failed": sum(1 for p in program_results.values() if p.status == "FAILED"),
-                    "total_jobs_found": len(jcl_files),
-                    "format": self.config.format,
-                    "duration_ms": total_dur_ms,
-                },
+                "batch_summary": batch_summary,
                 "programs": manifest_programs,
                 "jobs": manifest_jobs,
                 "portfolio": portfolio_dict,
@@ -567,14 +615,18 @@ class AnalysisPipeline:
             except Exception:
                 pass
 
-            prog_file_mappings = [m.model_dump() for m in portfolio.get_program_datasets(prog_id)] if portfolio else []
+            prog_file_mappings = [m.model_dump(mode="json") for m in portfolio.get_program_datasets(prog_id)] if portfolio else []
 
             # 1. Data Dictionary
             if gen_dict:
                 try:
                     dict_fmt = self.config.dict_format.lower()
-                    ext = "md" if dict_fmt in ("markdown", "md") else dict_fmt
-                    dict_filename = f"{prog_id}_dict.{ext}"
+                    if dict_fmt == "record_csv":
+                        ext = "csv"
+                        dict_filename = f"{prog_id}_record_layouts.csv"
+                    else:
+                        ext = "md" if dict_fmt in ("markdown", "md") else dict_fmt
+                        dict_filename = f"{prog_id}_dict.{ext}"
                     dict_content = generate_data_dictionary(
                         model,
                         format=dict_fmt,

@@ -49,6 +49,7 @@ public class IrModel {
     }
 
     public static class ProgramModelDto {
+        public int irSchemaVersion = 3;
         public String programId;
         public String author;
         public String installation;
@@ -57,9 +58,56 @@ public class IrModel {
         public String sourceFile;
         public String format;
         public DataDictionaryDto dataDictionary = new DataDictionaryDto();
+        public List<UsingParameterDto> usingParameters = new ArrayList<>();
+        public String givingParameter;
+        public String givingFieldId;
         public List<SectionDto> sections = new ArrayList<>();
         public List<ParagraphDto> paragraphs = new ArrayList<>();
         public AsgAuditSummaryDto asgAuditSummary;
+    }
+
+    public static class UsingParameterDto {
+        public int ordinal;
+        public String name;
+        public String fieldId;
+        public String mode;
+
+        public UsingParameterDto() {}
+
+        public UsingParameterDto(int ordinal, String name, String fieldId, String mode) {
+            this.ordinal = ordinal;
+            this.name = name;
+            this.fieldId = fieldId;
+            this.mode = mode;
+        }
+    }
+
+    public static class RefModDto {
+        public String fieldId;
+        public String fieldName;
+        public String offsetExpr;
+        public String lengthExpr;
+
+        public RefModDto() {}
+
+        public RefModDto(String fieldId, String fieldName, String offsetExpr, String lengthExpr) {
+            this.fieldId = fieldId;
+            this.fieldName = fieldName;
+            this.offsetExpr = offsetExpr;
+            this.lengthExpr = lengthExpr;
+        }
+    }
+
+    public static class ValueIntervalDto {
+        public String from;
+        public String thru;
+
+        public ValueIntervalDto() {}
+
+        public ValueIntervalDto(String from, String thru) {
+            this.from = from;
+            this.thru = thru;
+        }
     }
 
     public static class AsgAuditSummaryDto {
@@ -87,9 +135,16 @@ public class IrModel {
     public static class FileDescriptionDto {
         public String name;
         public String selectName;
+        public String assignTo;
         public String recordingMode;
         public SourceLocationDto location;
         public List<DataFieldDto> records = new ArrayList<>();
+    }
+
+    public static class DataSqlBlockDto {
+        public String rawSql;
+        public String section;
+        public SourceLocationDto location;
     }
 
     public static class DataDictionaryDto {
@@ -98,24 +153,38 @@ public class IrModel {
         public List<DataFieldDto> workingStorageSection = new ArrayList<>();
         public List<DataFieldDto> linkageSection = new ArrayList<>();
         public List<DataFieldDto> localStorageSection = new ArrayList<>();
+        public List<DataSqlBlockDto> sqlDeclarations = new ArrayList<>();
         public int workingStorageBytes;
     }
 
     public static class Condition88Dto {
+        public String id;
+        public String parentFieldId;
         public String name;
         public List<String> values = new ArrayList<>();
+        public List<ValueIntervalDto> valueIntervals = new ArrayList<>();
         public SourceLocationDto location;
+
+        public transient DataDescriptionEntry asgEntry;
     }
 
     public static class DataFieldDto {
         public String id;
         public String qualifiedName;
+        public String copybookFieldId;
         public int level;
         public String name;
         public String pic;
+        public Integer integerDigits;
+        public Integer scaleDigits;
+        public Boolean isSigned;
         public String usage;
         public String value;
         public String redefines;
+        public String renamesFrom;
+        public String renamesFromFieldId;
+        public String renamesThru;
+        public String renamesThruFieldId;
         public String logicalType;
         public int byteOffset;
         public int relativeOffset;
@@ -172,6 +241,9 @@ public class IrModel {
 
         public List<String> sourceFieldIds = new ArrayList<>();
         public List<String> targetFieldIds = new ArrayList<>();
+        public List<String> literalValues = new ArrayList<>();
+        public List<String> condition88Names = new ArrayList<>();
+        public List<RefModDto> refModifications = new ArrayList<>();
 
         // MOVE
         public String fromExpr;
@@ -202,6 +274,7 @@ public class IrModel {
         // CALL
         public String program;
         public List<String> usingParameters;
+        public List<UsingParameterDto> callArguments = new ArrayList<>();
         public String giving;
         public List<StatementDto> onExceptionStatements;
         public List<StatementDto> notOnExceptionStatements;

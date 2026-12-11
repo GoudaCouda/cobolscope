@@ -20,33 +20,44 @@ Whether you need to trace an unfamiliar business routine, verify exact variable 
    - [Filtering & Searching Data Items](#filtering--searching-data-items)
    - [Side Split Code Panel & Variable Highlighting](#side-split-code-panel--variable-highlighting)
    - [Where-Used Routine Navigation](#where-used-routine-navigation)
-5. [Occurrence Highlighting Across Code Viewers](#occurrence-highlighting-across-code-viewers)
-6. [Multi-Program Documentation Portal](#multi-program-documentation-portal)
-7. [Custom Rules & Terminal Traps (`cobolscope-rules.yaml`)](#custom-rules--terminal-traps)
-8. [Tips & Keyboard Shortcuts](#tips--keyboard-shortcuts)
+5. [JCL Batch Pipelines & Dataset Lineage](#jcl-batch-pipelines--dataset-lineage)
+   - [Job Steps and Execution Flow](#job-steps-and-execution-flow)
+   - [Dataset Dispositions and Lifecycle](#dataset-dispositions-and-lifecycle)
+6. [Portfolio Cross-Referencing](#portfolio-cross-referencing)
+   - [Correlating JCL Steps to Programs](#correlating-jcl-steps-to-programs)
+   - [Dataset Lineage Chains Across Jobs](#dataset-lineage-chains-across-jobs)
+7. [Occurrence Highlighting Across Code Viewers](#occurrence-highlighting-across-code-viewers)
+8. [Multi-Program Documentation Portal](#multi-program-documentation-portal)
+9. [Custom Rules & Terminal Traps (`cobolscope-rules.yaml`)](#custom-rules--terminal-traps)
+10. [Tips & Keyboard Shortcuts](#tips--keyboard-shortcuts)
 
 ---
 
 ## What CobolScope Does
 
-Mainframe COBOL programs often span thousands of lines, with deep paragraph fall-throughs, `PERFORM ... THRU` ranges, complex memory overlays, and legacy abnormal termination routines.
+Mainframe applications span COBOL source programs, copybook data structures, and JCL batch streams with complex execution dependencies, paragraph fall-throughs, `PERFORM ... THRU` ranges, memory overlays, and legacy abnormal termination routines.
 
-CobolScope parses COBOL using a rigorous, compiler-grade AST parser (ProLeap) and provides:
+CobolScope parses COBOL and JCL using rigorous ANTLR4 parsers and provides:
 
 - **Architectural Call Graphs**: See the routine hierarchy, execution flows, and functional clusters without getting lost in the code.
 - **Binary Memory Data Dictionaries**: See exact byte offsets, lengths, data types, and `REDEFINES` overlays verified against compiler symbol tables.
+- **JCL Batch Pipeline Graphs**: Inspect job step execution sequences, `EXEC PGM` invocations, `DD` dataset allocations, and temporary dataset lifecycles.
+- **Portfolio Cross-Referencing**: Trace dataset flows across jobs, link JCL `EXEC PGM` steps to COBOL `PROGRAM-ID` modules, and correlate `DD` names with `SELECT ... ASSIGN` clauses.
 - **Embedded Source Code Split Views**: Inspect the actual COBOL lines alongside the diagrams and tables—with automatic line positioning and identifier occurrence highlighting.
 - **Dead Code & Reachability Analysis**: Discover dead or uncalled paragraphs using a Pushdown Automaton.
-- **Multi-Program Portals**: Generate a unified browsable website for an entire folder of COBOL programs.
+- **Multi-Program Portals**: Generate a unified browsable website for an entire portfolio of COBOL programs and JCL jobs.
 
 ---
 
 ## Quick Start Cheat Sheet
 
-### 1. Inspect a Single Program
+### 1. Inspect a Single Program or JCL Job
 ```bash
 # Generate an interactive HTML Call Graph
 cobolscope program.cbl --graph -o program_graph.html
+
+# Generate an interactive HTML JCL Pipeline Graph
+cobolscope job.jcl --graph -o job_pipeline.html
 
 # Generate an interactive HTML Data Dictionary
 cobolscope program.cbl --dict --dict-format html -o program_dict.html
@@ -56,12 +67,12 @@ cobolscope program.cbl --dict --dict-format md -o program_dict.md
 cobolscope program.cbl --dict --dict-format csv -o program_dict.csv
 ```
 
-### 2. Generate a Complete Documentation Portal for a Folder
-If you have a folder with multiple COBOL files and copybooks:
+### 2. Generate a Complete Documentation Portal for a Portfolio
+If you have a folder containing COBOL files, copybooks, and JCL job streams:
 ```bash
-cobolscope path/to/cobol_folder/ -I path/to/copybooks/ -o docs_portal/ --portal
+cobolscope path/to/mainframe_sources/ -I path/to/copybooks/ -o docs_portal/ --portal
 ```
-Open `docs_portal/index.html` in any web browser to access all programs, call graphs, source code, and data dictionaries in a single interface.
+Open `docs_portal/index.html` in any web browser to access all programs, jobs, call graphs, pipelines, source code, and data dictionaries in a single interface.
 
 ---
 
@@ -151,6 +162,37 @@ In the **Where-Used (Paragraphs)** column:
 
 ---
 
+## JCL Batch Pipelines & Dataset Lineage
+
+Open any generated JCL pipeline visualization or navigate to the JCL tab in the documentation portal.
+
+### Job Steps and Execution Flow
+The pipeline models mainframe batch streams:
+- **Job Containers**: Each JCL file is represented as an isolated execution graph framing its constituent steps.
+- **Job Steps**: Distinct rectangular nodes representing `EXEC PGM=<NAME>` or `EXEC PROC=<NAME>` steps, ordered by sequential execution precedence.
+- **Conditional Gating**: Displays step condition codes (`COND=(4,LT)`) determining whether a step runs or skips upon antecedent failure.
+
+### Dataset Dispositions and Lifecycle
+- **Input Datasets (`DISP=SHR`, `DISP=OLD`)**: Green directed edges flowing into the job step.
+- **Output Datasets (`DISP=(NEW,CATLG)`, `DISP=MOD`)**: Orange/amber directed edges flowing out from the job step.
+- **Temporary Datasets (`&&TEMP`)**: Dashed borders indicating scratch storage passed between sequential steps within the same job.
+
+---
+
+## Portfolio Cross-Referencing
+
+When analyzing an entire portfolio, CobolScope correlates JCL batch jobs with COBOL programs:
+
+### Correlating JCL Steps to Programs
+- **Program Invocation**: Clicking an `EXEC PGM` step in the JCL pipeline reveals a direct link to open the corresponding COBOL program's Call Graph and Data Dictionary.
+- **DD-to-File Matching**: Matches JCL `//DDNAME DD DSN=...` declarations to COBOL `SELECT internal-file ASSIGN TO DDNAME` statements, establishing physical dataset bindings to internal file handlers.
+
+### Dataset Lineage Chains Across Jobs
+- **Producer-Consumer Chains**: Discovers when Job A produces a dataset (e.g. `CUST.DAILY.EXTRACT`) that is subsequently consumed by Job B or Job C.
+- **Dataset Pipeline View**: Provides an interactive topological graph of data movement across all jobs in the portfolio.
+
+---
+
 ## Occurrence Highlighting Across Code Viewers
 
 All code viewers in CobolScope (Data Dictionary code pane, Call Graph split view, and the Portal code viewer) support **interactive occurrence highlighting**:
@@ -165,14 +207,16 @@ This makes it effortless to track variable assignments, loop counters, and proce
 
 ## Multi-Program Documentation Portal
 
-When running on an entire repository (`--portal`), CobolScope generates a standalone documentation portal (`index.html`):
+When running on an entire portfolio (`--portal`), CobolScope generates a standalone documentation portal (`index.html`):
 
-- **Sidebar Explorer**: Filter and select any COBOL program in the system.
+- **Sidebar Explorer**: Filter and select any COBOL program or JCL job in the portfolio with type badges and status indicators.
 - **Top Navigation Tabs**:
   - **Call Graph**: Interactive visual architecture and procedure flow.
   - **Source Code**: Full source viewer with line numbers, COBOL column guides (Area A/B), and instant line jumping.
   - **Data Dictionary**: The complete binary memory layout and Where-Used cross-reference.
-- **Deep Linking**: Share URLs with colleagues using hash links (e.g., `portal.html#program=INQCUST&tab=dictionary`), which automatically opens the exact program and tab.
+  - **JCL Pipeline**: Interactive job step flow and dataset allocation graphs for batch jobs.
+  - **Portfolio Lineage**: Cross-reference map connecting JCL jobs, steps, programs, and shared datasets.
+- **Deep Linking**: Share URLs with colleagues using hash links (e.g., `portal.html#program=INQCUST&tab=dictionary` or `#job=DAILY01&tab=jcl_graph`), which automatically opens the exact program/job and tab.
 
 ---
 

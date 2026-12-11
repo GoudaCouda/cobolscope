@@ -7,7 +7,7 @@ Interprocedural Pushdown Reachability Analysis Engine executing a LIFO worklist 
 
 from __future__ import annotations
 import re
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Dict, List, Optional, Set, Tuple, Union
 
 from cobolscope.models import (
     AnyStatementNode,

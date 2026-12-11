@@ -10,7 +10,7 @@ from .models import (
     JobResult,
     PipelineResult,
 )
-from .engine import AnalysisPipeline, run_batch_directory
+from .engine import AnalysisPipeline, resolve_output_path, run_batch_directory
 
 __all__ = [
     "ProgressEventType",
@@ -20,5 +20,6 @@ __all__ = [
     "JobResult",
     "PipelineResult",
     "AnalysisPipeline",
+    "resolve_output_path",
     "run_batch_directory",
 ]

@@ -11,6 +11,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 ASSETS_DIR = REPO_ROOT / "cobolscope" / "templates" / "assets"
 TEMPLATES_CG = REPO_ROOT / "cobolscope" / "templates" / "call_graph"
+TEMPLATES_SHARED = REPO_ROOT / "cobolscope" / "templates" / "shared"
 
 VENDOR_URLS = [
     ("cytoscape.min.js", "https://cdnjs.cloudflare.com/ajax/libs/cytoscape/3.28.1/cytoscape.min.js"),
@@ -50,6 +51,7 @@ def main():
         TEMPLATES_CG / "splitters.css.j2",
         TEMPLATES_CG / "inspector.css.j2",
         TEMPLATES_CG / "modals.css.j2",
+        TEMPLATES_SHARED / "code_viewer.css.j2",
         TEMPLATES_CG / "code_viewer.css.j2",
     ]
     css_parts = []
@@ -177,7 +179,12 @@ body {
   populateDataIsland();
 """)
 
-    # Append client logic modules
+    # Append shared & client logic modules
+    shared_js = TEMPLATES_SHARED / "code_viewer.js.j2"
+    if shared_js.exists():
+        js_parts.append("\n/* --- shared/code_viewer.js.j2 --- */\n")
+        js_parts.append(shared_js.read_text(encoding="utf-8"))
+
     js_modules = [
         "diagnostics.js.j2",
         "cyto_call_graph.js.j2",

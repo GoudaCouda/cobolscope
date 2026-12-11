@@ -58,7 +58,7 @@
       display: flex;
       flex-direction: column;
       background: #FFFFFF;
-      min-width: 520px;
+      min-width: 240px;
       overflow: hidden;
       position: relative;
       z-index: 5;
@@ -178,21 +178,6 @@
       color: var(--text-muted);
     }
 
-    .cobol-columns-indicator {
-      display: flex;
-      gap: 8px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      font-size: 0.65rem;
-    }
-
-    .col-guide {
-      color: var(--text-muted);
-    }
-
-    .col-guide:hover {
-      color: var(--text-secondary);
-    }
-
     .code-line-info {
       font-size: 0.68rem;
       font-weight: 500;
@@ -211,82 +196,4 @@
       text-align: center;
       color: var(--text-muted);
       font-size: 0.8rem;
-    }
-
-    table.cobol-code-table {
-      width: 100%;
-      border-collapse: collapse;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      font-size: 0.78rem;
-      line-height: 1.5;
-    }
-
-    table.cobol-code-table tr {
-      transition: background-color 0.1s ease;
-    }
-
-    table.cobol-code-table tr:hover td {
-      background-color: var(--surface-hover);
-    }
-
-    td.code-line-num {
-      width: 50px;
-      min-width: 50px;
-      text-align: right;
-      padding: 0 8px;
-      color: var(--text-muted);
-      background: var(--bg-primary);
-      border-right: 1px solid var(--border-color);
-      user-select: none;
-      cursor: pointer;
-      font-size: 0.72rem;
-    }
-
-    td.code-line-num:hover {
-      color: var(--primary);
-    }
-
-    td.code-line-text {
-      padding: 0 10px;
-      white-space: pre;
-      color: var(--text-primary);
-    }
-
-    tr.line-highlighted td.code-line-text {
-      background: var(--primary-light) !important;
-      color: var(--text-primary);
-    }
-
-    tr.line-highlighted td.code-line-num {
-      background: var(--primary-border) !important;
-      color: var(--primary);
-      font-weight: 700;
-    }
-
-    tr.line-highlight-start td.code-line-text {
-      border-left: 3px solid var(--primary);
-      font-weight: 600;
-    }
-
-    .code-word {
-      cursor: pointer;
-      border-radius: 2px;
-      transition: background-color 0.12s ease, box-shadow 0.12s ease;
-    }
-
-    .code-word:hover {
-      background-color: var(--primary-light);
-    }
-
-    .code-word.var-highlight {
-      background-color: #FEF08A !important;
-      color: #854D0E !important;
-      font-weight: 700;
-      border-radius: 3px;
-      box-shadow: 0 0 0 1.5px #FDE047;
-    }
-
-    .code-comment {
-      color: #64748B;
-      font-style: italic;
     }

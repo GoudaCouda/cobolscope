@@ -9,10 +9,28 @@ Represents Jobs, Steps, DD statements, execution parameters, and dataset binding
 from __future__ import annotations
 
 from enum import Enum
-from typing import Any, Dict, List, Optional
+import re
+from typing import Any, Dict, List, Optional, Tuple
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .base import SourceLocation
+
+JCL_SCHEMA_VERSION = 2
+
+_RE_GDG_DSN = re.compile(r"^(.+?)\(([+-]\d+|[+-]?0)\)$")
+
+
+def split_gdg_dsn(dsn: Optional[str]) -> Tuple[Optional[str], Optional[str]]:
+    """Splits a GDG reference like 'PROD.TRANS(+1)' into ('PROD.TRANS', '+1')."""
+    if not dsn:
+        return None, None
+    clean = dsn.upper().strip()
+    if not clean:
+        return None, None
+    m = _RE_GDG_DSN.match(clean)
+    if m:
+        return m.group(1).strip(), m.group(2).strip()
+    return clean, None
 
 
 class DatasetIOType(str, Enum):
@@ -38,6 +56,8 @@ class JclDdStatementNode(BaseModel):
 
     dd_name: str
     dsn: Optional[str] = None
+    base_dsn: Optional[str] = None
+    gdg_generation: Optional[str] = None
     disp: List[str] = Field(default_factory=list)
     io_type: DatasetIOType = DatasetIOType.INPUT
     is_temporary: bool = False
@@ -55,9 +75,16 @@ class JclDdStatementNode(BaseModel):
         if isinstance(data, dict):
             dsn = data.get("dsn")
             disp = data.get("disp") or []
+            if isinstance(dsn, str) and dsn.strip():
+                if "base_dsn" not in data or data.get("base_dsn") is None:
+                    base, gen = split_gdg_dsn(dsn)
+                    data["base_dsn"] = base
+                    if "gdg_generation" not in data or data.get("gdg_generation") is None:
+                        data["gdg_generation"] = gen
             if "is_temporary" not in data or data.get("is_temporary") is None:
                 is_temp = False
-                if dsn and isinstance(dsn, str) and dsn.strip().startswith("&&"):
+                dsn_str = dsn.strip() if isinstance(dsn, str) else ""
+                if dsn_str and (dsn_str.startswith("&") or dsn_str.startswith("*.")):
                     is_temp = True
                 elif isinstance(disp, list) and any(str(d).upper().strip() == "PASS" for d in disp):
                     is_temp = True
@@ -108,6 +135,7 @@ class JclStepNode(BaseModel):
     name: str
     step_type: str = "PGM"  # "PGM" or "PROC"
     target: str  # Program ID or Procedure name
+    proc_name: Optional[str] = None  # Enclosing in-stream PROC name if expanded
     actual_program: Optional[str] = None  # Resolved COBOL program ID (e.g. from TSO/DB2 SYSTSIN)
     db2_plan: Optional[str] = None  # DB2 Plan name if executed via DSN RUN
     parm: Optional[str] = None
@@ -144,12 +172,14 @@ class JclJobModel(BaseModel):
     location: Optional[SourceLocation] = None
 
     def get_step(self, step_name: str) -> Optional[JclStepNode]:
-        """Finds a step by name (case-insensitive)."""
+        """Finds a step by exact name or unique '.STEP' suffix (case-insensitive)."""
         target = step_name.upper().strip()
         for s in self.steps:
             if s.name.upper().strip() == target:
                 return s
-        return None
+        suffix = f".{target}"
+        matches = [s for s in self.steps if s.name.upper().strip().endswith(suffix)]
+        return matches[0] if len(matches) == 1 else None
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> JclJobModel:

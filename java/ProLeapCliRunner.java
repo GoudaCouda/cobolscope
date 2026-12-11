@@ -150,7 +150,8 @@ public class ProLeapCliRunner {
                 }
 
             } catch (Exception e) {
-                System.err.println("ERROR: Extraction failed: " + e.getMessage());
+                String errorDetail = formatException(e);
+                System.err.println("ERROR: Extraction failed: " + errorDetail);
                 e.printStackTrace(System.err);
                 System.exit(4);
             }
@@ -238,10 +239,43 @@ public class ProLeapCliRunner {
                 System.out.flush();
             } catch (Exception e) {
                 int current = processedCounter.incrementAndGet();
-                System.err.println("ERROR: [" + current + "/" + totalFiles + "] " + file.getName() + ": " + e.getMessage());
+                String errorDetail = formatException(e);
+                System.err.println("ERROR: [" + current + "/" + totalFiles + "] " + file.getName() + ": " + errorDetail);
                 System.err.flush();
             }
         });
+    }
+
+    public static String formatException(Throwable t) {
+        if (t == null) {
+            return "Unknown error";
+        }
+        if (t instanceof org.antlr.v4.runtime.RecognitionException) {
+            org.antlr.v4.runtime.RecognitionException re = (org.antlr.v4.runtime.RecognitionException) t;
+            if (re.getOffendingToken() != null) {
+                return "Syntax error at line " + re.getOffendingToken().getLine() + ":"
+                        + re.getOffendingToken().getCharPositionInLine()
+                        + " near '" + re.getOffendingToken().getText() + "'";
+            }
+        }
+        if (t.getCause() instanceof org.antlr.v4.runtime.RecognitionException) {
+            org.antlr.v4.runtime.RecognitionException re = (org.antlr.v4.runtime.RecognitionException) t.getCause();
+            if (re.getOffendingToken() != null) {
+                return "Syntax error at line " + re.getOffendingToken().getLine() + ":"
+                        + re.getOffendingToken().getCharPositionInLine()
+                        + " near '" + re.getOffendingToken().getText() + "'";
+            }
+        }
+        String msg = t.getMessage();
+        if (msg != null && !msg.trim().isEmpty() && !"null".equalsIgnoreCase(msg.trim())) {
+            return msg.trim();
+        }
+        Throwable cause = t.getCause();
+        if (cause != null && cause != t) {
+            String causeMsg = formatException(cause);
+            return t.getClass().getSimpleName() + " caused by " + causeMsg;
+        }
+        return t.getClass().getSimpleName();
     }
 
     // =========================================================================

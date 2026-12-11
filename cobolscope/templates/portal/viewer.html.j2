@@ -9,10 +9,18 @@
             </button>
           </div>
 
-          <div class="artifact-tab-group" id="artifact-tabs">
-            <button id="tab-graph" class="tab-btn active" onclick="switchArtifact('call_graph')">Call Graph</button>
-            <button id="tab-source" class="tab-btn" onclick="switchArtifact('source')">Source Code</button>
-            <button id="tab-dict" class="tab-btn" onclick="switchArtifact('data_dictionary')">Data Dictionary</button>
+          <div class="toolbar-tabs-scroll">
+            <div class="artifact-tab-group" id="artifact-tabs">
+              <button type="button" id="tab-graph" class="tab-btn active" onclick="switchArtifact('call_graph')">Call Graph</button>
+              <button type="button" id="tab-source" class="tab-btn" onclick="switchArtifact('source')">Source Code</button>
+              <button type="button" id="tab-dict" class="tab-btn" onclick="switchArtifact('data_dictionary')">Data Dictionary</button>
+            </div>
+            <div class="toolbar-divider" aria-hidden="true"></div>
+            <div class="portfolio-tab-group" id="portfolio-tabs" role="tablist" focusgroup="tablist nomemory" aria-label="Portfolio Explorers">
+              <button type="button" id="tab-lineage" class="tab-btn portfolio-tab-btn" role="tab" aria-selected="false" focusgroupstart onclick="switchPortfolioView('lineage')">Datasets &amp; Jobs <span class="tab-count-badge" id="badge-lineage-count">0</span></button>
+              <button type="button" id="tab-blast-radius" class="tab-btn portfolio-tab-btn" role="tab" aria-selected="false" onclick="switchPortfolioView('blast_radius')">Blast Radius</button>
+              <button type="button" id="tab-subsystems" class="tab-btn portfolio-tab-btn" role="tab" aria-selected="false" onclick="switchPortfolioView('subsystems')">Subsystems <span class="tab-count-badge" id="badge-subsystems-count">0</span></button>
+            </div>
           </div>
 
           <div class="content-actions">
@@ -46,6 +54,14 @@
                   <div class="shortcut-item">
                     <span class="shortcut-keys"><kbd>Esc</kbd></span>
                     <span class="shortcut-label">Close inspectors or clear search filters</span>
+                  </div>
+                </div>
+                <div class="workbench-explorers-strip">
+                  <div class="workbench-explorers-label">Portfolio Analysis Views</div>
+                  <div class="workbench-explorers-buttons">
+                    <button type="button" class="btn-secondary" onclick="switchPortfolioView('lineage')">Datasets &amp; Jobs Explorer</button>
+                    <button type="button" class="btn-secondary" onclick="switchPortfolioView('blast_radius')">Blast Radius Inspector</button>
+                    <button type="button" class="btn-secondary" onclick="switchPortfolioView('subsystems')">Subsystem Visualizer</button>
                   </div>
                 </div>
               </div>
@@ -82,6 +98,12 @@
                 <p id="message-text">Please select a program from the sidebar to inspect its Call Graph, Source Code, or Data Dictionary.</p>
                 <div class="error-trace" id="message-trace" style="display:none;"></div>
               </div>
+            </div>
+
+            <div id="portfolio-views-container" class="portfolio-views-container" style="display:none;">
+              {% include "portal/lineage.html.j2" %}
+              {% include "portal/blast_radius.html.j2" %}
+              {% include "portal/subsystems.html.j2" %}
             </div>
           </div>
         </div>

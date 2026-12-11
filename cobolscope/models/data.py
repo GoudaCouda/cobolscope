@@ -8,12 +8,26 @@ from pydantic import BaseModel, ConfigDict, Field, AliasChoices
 from .base import SourceLocation
 
 
+class ConditionValueInterval(BaseModel):
+    """Represents a discrete literal value or THRU range inside a Level-88 condition."""
+    model_config = ConfigDict(populate_by_name=True)
+
+    from_value: str = Field(default="", validation_alias=AliasChoices("from", "fromValue", "from_value"))
+    thru_value: Optional[str] = Field(default=None, validation_alias=AliasChoices("thru", "thruValue", "thru_value"))
+
+
 class Condition88(BaseModel):
     """Represents Level-88 condition names and valid value intervals."""
     model_config = ConfigDict(populate_by_name=True)
 
+    id: Optional[str] = None
+    parent_field_id: Optional[str] = Field(default=None, validation_alias=AliasChoices("parentFieldId", "parent_field_id"))
     name: str = ""
     values: List[str] = Field(default_factory=list)
+    value_intervals: List[ConditionValueInterval] = Field(
+        default_factory=list,
+        validation_alias=AliasChoices("valueIntervals", "value_intervals"),
+    )
     location: Optional[SourceLocation] = None
 
 
@@ -27,9 +41,13 @@ class DataField(BaseModel):
 
     id: Optional[str] = None
     qualified_name: Optional[str] = Field(default=None, validation_alias=AliasChoices("qualifiedName", "qualified_name"))
+    copybook_field_id: Optional[str] = Field(default=None, validation_alias=AliasChoices("copybookFieldId", "copybook_field_id"))
     level: int = 1
     name: str = "FILLER"
     pic: Optional[str] = None
+    integer_digits: Optional[int] = Field(default=None, validation_alias=AliasChoices("integerDigits", "integer_digits"))
+    scale_digits: Optional[int] = Field(default=None, validation_alias=AliasChoices("scaleDigits", "scale_digits"))
+    is_signed: Optional[bool] = Field(default=None, validation_alias=AliasChoices("isSigned", "is_signed"))
     usage: str = "DISPLAY"
     value: Optional[str] = None
 
@@ -42,6 +60,10 @@ class DataField(BaseModel):
 
     # Structural Bindings
     redefines: Optional[str] = None
+    renames_from: Optional[str] = Field(default=None, validation_alias=AliasChoices("renamesFrom", "renames_from"))
+    renames_from_field_id: Optional[str] = Field(default=None, validation_alias=AliasChoices("renamesFromFieldId", "renames_from_field_id"))
+    renames_thru: Optional[str] = Field(default=None, validation_alias=AliasChoices("renamesThru", "renames_thru"))
+    renames_thru_field_id: Optional[str] = Field(default=None, validation_alias=AliasChoices("renamesThruFieldId", "renames_thru_field_id"))
     occurs_min: Optional[int] = Field(default=None, validation_alias=AliasChoices("occursMin", "occurs_min"))
     occurs_max: Optional[int] = Field(default=None, validation_alias=AliasChoices("occursMax", "occurs_max"))
     depending_on: Optional[str] = Field(default=None, validation_alias=AliasChoices("dependingOn", "depending_on"))
@@ -79,11 +101,24 @@ class FileDescriptionEntry(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     name: str = ""
+    select_name: Optional[str] = Field(default=None, validation_alias=AliasChoices("selectName", "select_name"))
+    assign_to: Optional[str] = Field(default=None, validation_alias=AliasChoices("assignTo", "assign_to"))
+    recording_mode: Optional[str] = Field(default=None, validation_alias=AliasChoices("recordingMode", "recording_mode"))
     is_external: bool = Field(default=False, validation_alias=AliasChoices("isExternal", "is_external"))
     is_global: bool = Field(default=False, validation_alias=AliasChoices("isGlobal", "is_global"))
     block_contains: Optional[str] = Field(default=None, validation_alias=AliasChoices("blockContains", "block_contains"))
     record_contains: Optional[str] = Field(default=None, validation_alias=AliasChoices("recordContains", "record_contains"))
+    location: Optional[SourceLocation] = None
     records: List[DataField] = Field(default_factory=list)
+
+
+class DataSqlBlock(BaseModel):
+    """Embedded SQL block captured from DATA DIVISION (e.g. DECLARE TABLE, DECLARE CURSOR, INCLUDE)."""
+    model_config = ConfigDict(populate_by_name=True)
+
+    raw_sql: str = Field(default="", validation_alias=AliasChoices("rawSql", "raw_sql"))
+    section: str = "WORKING_STORAGE"
+    location: Optional[SourceLocation] = None
 
 
 class DataDictionary(BaseModel):
@@ -95,4 +130,5 @@ class DataDictionary(BaseModel):
     linkage_section: List[DataField] = Field(default_factory=list, validation_alias=AliasChoices("linkageSection", "linkage_section"))
     local_storage_section: List[DataField] = Field(default_factory=list, validation_alias=AliasChoices("localStorageSection", "local_storage_section"))
     file_section: List[FileDescriptionEntry] = Field(default_factory=list, validation_alias=AliasChoices("fileSection", "file_section"))
+    sql_declarations: List[DataSqlBlock] = Field(default_factory=list, validation_alias=AliasChoices("sqlDeclarations", "sql_declarations"))
     working_storage_bytes: int = Field(default=0, validation_alias=AliasChoices("workingStorageBytes", "working_storage_bytes"))

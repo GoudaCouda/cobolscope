@@ -103,7 +103,7 @@ class DataDictionaryValidator:
         if field.children:
             child_sum = 0
             for child in field.children:
-                if child.redefines is None:
+                if child.redefines is None and child.level != 66 and child.renames_from is None:
                     child_sum += child.byte_length
 
             multiplier = field.occurs_max if (field.occurs_max and field.occurs_max > 0) else 1
@@ -218,6 +218,8 @@ class DataDictionaryValidator:
         running_high_water_mark = 0
 
         for current in siblings:
+            if current.level == 66 or current.renames_from is not None:
+                continue
             if current.redefines is not None:
                 # Overlays share base offset with redefined item, but may extend high water mark
                 overlay_end = current.byte_offset + current.byte_length

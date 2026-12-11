@@ -6,6 +6,7 @@ Loads pre-parsed JSON IR from tests/.cache/ if available; otherwise parses once 
 import json
 from pathlib import Path
 from typing import Dict, Optional
+from cobolscope.cache.manager import IR_SCHEMA_VERSION
 from cobolscope.models import ProgramModel
 from cobolscope.parser import parse
 
@@ -48,9 +49,10 @@ def get_test_model(cobol_path: str, force_parse: bool = False) -> ProgramModel:
     if not force_parse and cache_file.exists():
         try:
             raw = json.loads(cache_file.read_text(encoding="utf-8"))
-            model = ProgramModel.from_dict(raw)
-            _MEMORY_STORE[stem] = model
-            return model
+            if raw.get("irSchemaVersion") == IR_SCHEMA_VERSION:
+                model = ProgramModel.from_dict(raw)
+                _MEMORY_STORE[stem] = model
+                return model
         except Exception:
             pass
 

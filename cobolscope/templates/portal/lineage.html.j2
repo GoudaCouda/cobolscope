@@ -1,0 +1,29 @@
+<div id="panel-lineage" class="portfolio-tabpanel" role="tabpanel" aria-labelledby="tab-lineage" hidden="until-found">
+  <div class="portfolio-panel-inner lineage-layout">
+    <aside class="portfolio-master-rail" aria-label="Datasets and Jobs Index">
+      <div class="rail-controls">
+        <label class="sr-only" for="lineage-search-input">Search Dataset, JCL Job, Program, or Field</label>
+        <div class="search-input-wrapper">
+          <input type="search" id="lineage-search-input" placeholder="Search dataset, JCL job, program, or field..." autocomplete="off" />
+        </div>
+        <div class="rail-scope-chips" role="group" aria-label="Browse Scope">
+          <button type="button" class="filter-chip active" data-lineage-scope="datasets">Datasets <span class="scope-count" id="lineage-scope-datasets-count"></span></button>
+          <button type="button" class="filter-chip" data-lineage-scope="jobs">Jobs <span class="scope-count" id="lineage-scope-jobs-count"></span></button>
+          <button type="button" class="filter-chip" data-lineage-scope="fields" title="Search individual COBOL data fields across the entire codebase">Fields <span class="scope-count" id="lineage-scope-fields-count"></span></button>
+        </div>
+        <div class="rail-meta-bar">
+          <span id="lineage-entity-count">0 datasets</span>
+          <label class="inline-toggle-label"><input type="checkbox" id="lineage-show-temp-toggle" /> Temp DSNs</label>
+        </div>
+      </div>
+      <div class="master-entity-list" id="lineage-entity-list" role="listbox" aria-label="Datasets and Jobs List"></div>
+    </aside>
+
+    <div class="portfolio-detail-stage" id="lineage-detail-stage" tabindex="0">
+      <div class="portal-empty-stage">
+        <h3>Datasets, Jobs &amp; Where-Used Explorer</h3>
+        <p>Select a physical dataset on the left to see every JCL job and COBOL program that creates, reads, or copies it &mdash; plus how the file data maps into COBOL program fields.</p>
+      </div>
+    </div>
+  </div>
+</div>

@@ -11,33 +11,12 @@
         }
       }
 
-      let isDragging = false;
-
-      sidebarSplitter.addEventListener("pointerdown", (e) => {
-        isDragging = true;
-        sidebarSplitter.setPointerCapture(e.pointerId);
-        sidebarSplitter.classList.add("active");
-        document.body.classList.add("is-resizing");
-        e.preventDefault();
+      window.CobolScopeCodeViewer.createSplitResizer({
+        splitterEl: sidebarSplitter,
+        onResize: (e) => {
+          const clampedWidth = Math.max(220, Math.min(600, e.clientX));
+          portalSidebar.style.width = `${clampedWidth}px`;
+          localStorage.setItem("cobolscope_portal_sidebar_width", clampedWidth.toString());
+        },
       });
-
-      sidebarSplitter.addEventListener("pointermove", (e) => {
-        if (!isDragging) return;
-        const newWidth = e.clientX;
-        const clampedWidth = Math.max(220, Math.min(600, newWidth));
-        portalSidebar.style.width = `${clampedWidth}px`;
-        localStorage.setItem("cobolscope_portal_sidebar_width", clampedWidth.toString());
-      });
-
-      const stopDrag = (e) => {
-        if (isDragging) {
-          isDragging = false;
-          sidebarSplitter.classList.remove("active");
-          document.body.classList.remove("is-resizing");
-          try { sidebarSplitter.releasePointerCapture(e.pointerId); } catch (_) {}
-        }
-      };
-
-      sidebarSplitter.addEventListener("pointerup", stopDrag);
-      sidebarSplitter.addEventListener("pointercancel", stopDrag);
     }

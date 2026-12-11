@@ -10648,6 +10648,331 @@ module.exports = Worker;
   populateDataIsland();
 
 
+/* --- shared/code_viewer.js.j2 --- */
+
+(function (root) {
+  "use strict";
+
+  function escapeHtml(text) {
+    if (!text) return "";
+    return String(text)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
+  }
+
+  function cssEscapeToken(value) {
+    const raw = String(value || "");
+    if (typeof CSS !== "undefined" && typeof CSS.escape === "function") {
+      return CSS.escape(raw);
+    }
+    return raw.replace(/["\\]/g, "\\$&");
+  }
+
+  function formatCodeLineHtml(lineText) {
+    if (!lineText) return "";
+    if (lineText.length >= 7 && (lineText[6] === "*" || lineText[6] === "/")) {
+      return `<span class="code-comment">${escapeHtml(lineText)}</span>`;
+    }
+    const escaped = escapeHtml(lineText);
+    return escaped.replace(/&(?:amp|lt|gt);|\b([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)\b/g, (match, word) => {
+      if (word) {
+        return `<span class="code-word" data-word="${word.toUpperCase()}">${word}</span>`;
+      }
+      return match;
+    });
+  }
+
+  function createCodeViewer(config) {
+    const cfg = config || {};
+    const tbody = cfg.tbody || null;
+    const table = cfg.table || null;
+    const emptyState = cfg.emptyState || null;
+    const lineCountEl = cfg.lineCountEl || null;
+    const badgeEl = cfg.badgeEl || null;
+    const lineIdPrefix = cfg.lineIdPrefix || "code-line-";
+    const deferredThreshold = typeof cfg.deferredThreshold === "number" ? cfg.deferredThreshold : 80;
+    const enableLineClick = cfg.enableLineClick !== false;
+    const onLineClick = cfg.onLineClick || null;
+    const onWordClick = cfg.onWordClick || null;
+    const doc = cfg.document || (tbody && tbody.ownerDocument) || (typeof document !== "undefined" ? document : null);
+
+    let lines = [];
+    let activeWord = null;
+
+    function clearWordHighlight() {
+      if (tbody) {
+        tbody.querySelectorAll(".code-word.var-highlight").forEach(el => {
+          el.classList.remove("var-highlight");
+        });
+      }
+      activeWord = null;
+    }
+
+    function highlightWord(wordToHighlight, forceState) {
+      const norm = String(wordToHighlight || "").toUpperCase().trim();
+      if (!tbody) return;
+
+      tbody.querySelectorAll(".code-word.var-highlight").forEach(el => {
+        el.classList.remove("var-highlight");
+      });
+
+      if (!norm) {
+        activeWord = null;
+        return;
+      }
+
+      if (forceState === undefined && norm === activeWord) {
+        activeWord = null;
+        return;
+      }
+
+      activeWord = norm;
+      const matches = tbody.querySelectorAll(`.code-word[data-word="${cssEscapeToken(norm)}"]`);
+      matches.forEach(el => el.classList.add("var-highlight"));
+    }
+
+    function clearLineHighlights() {
+      if (!tbody) return;
+      tbody.querySelectorAll(".line-highlighted, .line-highlight-start").forEach(el => {
+        el.classList.remove("line-highlighted", "line-highlight-start");
+      });
+    }
+
+    function highlightLines(startLine, endLine, options) {
+      if (!tbody || !doc) return;
+      clearLineHighlights();
+
+      const opts = options || {};
+      if (badgeEl && opts.badgeText !== undefined) {
+        badgeEl.textContent = opts.badgeText;
+      }
+
+      const start = parseInt(startLine, 10) || 0;
+      const effectiveEnd = (endLine && parseInt(endLine, 10) >= start) ? parseInt(endLine, 10) : start;
+      if (start <= 0) return;
+
+      for (let l = start; l <= effectiveEnd; l++) {
+        const row = doc.getElementById(`${lineIdPrefix}${l}`);
+        if (row) {
+          row.classList.add("line-highlighted");
+          if (l === start) {
+            row.classList.add("line-highlight-start");
+          }
+        }
+      }
+
+      if (opts.scroll !== false) {
+        const firstRow = doc.getElementById(`${lineIdPrefix}${start}`);
+        if (firstRow && typeof firstRow.scrollIntoView === "function") {
+          firstRow.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+      }
+    }
+
+    function focusLine(lineNum, badgeText) {
+      const ln = parseInt(lineNum, 10) || 0;
+      if (ln <= 0) return;
+      const resolvedBadge = badgeText !== undefined ? badgeText : `[LINE] ${ln}`;
+      highlightLines(ln, ln, { badgeText: badgeEl ? resolvedBadge : undefined });
+    }
+
+    function findText(query) {
+      const q = String(query || "").toUpperCase();
+      if (!q || !lines.length) return 0;
+      for (let i = 0; i < lines.length; i++) {
+        if (lines[i].toUpperCase().includes(q)) {
+          return i + 1;
+        }
+      }
+      return 0;
+    }
+
+    function jumpOrSearch(rawQuery, options) {
+      const val = String(rawQuery || "").trim();
+      if (!val) return 0;
+
+      const opts = options || {};
+      if (/^\d+$/.test(val)) {
+        const lineNum = parseInt(val, 10);
+        if (lineNum >= 1 && lineNum <= lines.length) {
+          focusLine(lineNum);
+          return lineNum;
+        }
+        return 0;
+      }
+
+      const foundLine = findText(val);
+      if (foundLine > 0) {
+        focusLine(foundLine);
+      }
+      if (opts.highlightMatch) {
+        highlightWord(val, true);
+      }
+      return foundLine;
+    }
+
+    function setSource(sourceText) {
+      lines = sourceText ? String(sourceText).split(/\r?\n/) : [];
+      activeWord = null;
+      if (!tbody || !doc) return;
+
+      if (lines.length === 0) {
+        if (emptyState) emptyState.style.display = "block";
+        if (table) table.style.display = "none";
+        if (lineCountEl) lineCountEl.textContent = "0 lines";
+        tbody.replaceChildren();
+        return;
+      }
+
+      if (emptyState) emptyState.style.display = "none";
+      if (table) table.style.display = "table";
+      if (lineCountEl) lineCountEl.textContent = `${lines.length} lines`;
+
+      const fragment = doc.createDocumentFragment();
+      for (let i = 0; i < lines.length; i++) {
+        const lineNum = i + 1;
+        const tr = doc.createElement("tr");
+        tr.id = `${lineIdPrefix}${lineNum}`;
+        tr.className = lineNum > deferredThreshold
+          ? "code-line-row code-line-row-deferred"
+          : "code-line-row";
+
+        const tdNum = doc.createElement("td");
+        tdNum.className = "code-line-num";
+        tdNum.textContent = lineNum;
+        tdNum.dataset.lineNum = String(lineNum);
+        if (enableLineClick) {
+          tdNum.title = `Line ${lineNum} (Click to select)`;
+        }
+
+        const tdText = doc.createElement("td");
+        tdText.className = "code-line-text";
+
+        const codeEl = doc.createElement("code");
+        codeEl.innerHTML = formatCodeLineHtml(lines[i]);
+        tdText.appendChild(codeEl);
+
+        tr.appendChild(tdNum);
+        tr.appendChild(tdText);
+        fragment.appendChild(tr);
+      }
+
+      tbody.replaceChildren(fragment);
+    }
+
+    if (tbody) {
+      tbody.addEventListener("click", (e) => {
+        const target = e && e.target;
+        const wordEl = target && typeof target.closest === "function" ? target.closest(".code-word") : null;
+        if (wordEl && wordEl.dataset && wordEl.dataset.word) {
+          const w = wordEl.dataset.word;
+          if (w.length >= 2 || /^[A-Z0-9]/.test(w)) {
+            if (typeof onWordClick === "function") {
+              onWordClick(w, wordEl, e);
+            } else {
+              highlightWord(w);
+            }
+          }
+          return;
+        }
+
+        if (enableLineClick) {
+          const numEl = target && typeof target.closest === "function" ? target.closest(".code-line-num") : null;
+          if (numEl) {
+            const ln = parseInt((numEl.dataset && numEl.dataset.lineNum) || numEl.textContent, 10) || 0;
+            if (ln > 0) {
+              if (typeof onLineClick === "function") {
+                onLineClick(ln, e);
+              } else {
+                focusLine(ln);
+              }
+            }
+            return;
+          }
+        }
+
+        clearWordHighlight();
+      });
+    }
+
+    return {
+      setSource,
+      getLines: () => lines.slice(),
+      clearWordHighlight,
+      highlightWord,
+      clearLineHighlights,
+      highlightLines,
+      focusLine,
+      findText,
+      jumpOrSearch,
+      getActiveWord: () => activeWord,
+    };
+  }
+
+  function createSplitResizer(config) {
+    const cfg = config || {};
+    const splitterEl = cfg.splitterEl || null;
+    const onResize = cfg.onResize || null;
+    const onResizeEnd = cfg.onResizeEnd || null;
+    const doc = cfg.document || (splitterEl && splitterEl.ownerDocument) || (typeof document !== "undefined" ? document : null);
+    if (!splitterEl || typeof onResize !== "function") return;
+
+    let isDragging = false;
+
+    splitterEl.addEventListener("pointerdown", (e) => {
+      isDragging = true;
+      if (typeof splitterEl.setPointerCapture === "function") {
+        splitterEl.setPointerCapture(e.pointerId);
+      }
+      if (doc && doc.body) doc.body.classList.add("is-resizing");
+      splitterEl.classList.add("active");
+      e.preventDefault();
+    });
+
+    splitterEl.addEventListener("pointermove", (e) => {
+      if (!isDragging) return;
+      onResize(e);
+    });
+
+    const stopDrag = (e) => {
+      if (!isDragging) return;
+      isDragging = false;
+      if (doc && doc.body) doc.body.classList.remove("is-resizing");
+      splitterEl.classList.remove("active");
+      try {
+        if (typeof splitterEl.releasePointerCapture === "function") {
+          splitterEl.releasePointerCapture(e.pointerId);
+        }
+      } catch (_) {}
+      if (typeof onResizeEnd === "function") {
+        onResizeEnd(e);
+      }
+    };
+
+    splitterEl.addEventListener("pointerup", stopDrag);
+    splitterEl.addEventListener("pointercancel", stopDrag);
+  }
+
+  const api = {
+    escapeHtml,
+    formatCodeLineHtml,
+    cssEscapeToken,
+    createCodeViewer,
+    createSplitResizer,
+  };
+
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = api;
+  }
+
+  if (root) {
+    root.CobolScopeCodeViewer = api;
+    root.escapeHtml = escapeHtml;
+  }
+})(typeof window !== "undefined" ? window : globalThis);
+
+
 /* --- diagnostics.js.j2 --- */
 
 // Diagnostic Telemetry & Error Handling Subsystem
@@ -12261,7 +12586,6 @@ function renderCfgInspectorSection(node) {
 // Split-Screen Source Code Viewer & Workspace Resizers
 (function() {
   const sourceCode = typeof sourceCodeRaw !== "undefined" ? sourceCodeRaw : "";
-  const codeLines = sourceCode ? sourceCode.split(/\r?\n/) : [];
 
   const canvasEl = document.getElementById("canvas");
   const codeSplitPane = document.getElementById("codeSplitPane");
@@ -12283,110 +12607,20 @@ function renderCfgInspectorSection(node) {
   let currentStartLine = 0;
   let currentEndLine = 0;
 
-  function escapeHtml(text) {
-    if (!text) return "";
-    return String(text)
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;");
-  }
-
-  function formatCodeLineHtml(lineText) {
-    if (!lineText) return "";
-    if (lineText.length >= 7 && (lineText[6] === "*" || lineText[6] === "/")) {
-      return `<span class="code-comment">${escapeHtml(lineText)}</span>`;
-    }
-    const escaped = escapeHtml(lineText);
-    return escaped.replace(/&(?:amp|lt|gt);|\b([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)\b/g, (match, word) => {
-      if (word) {
-        return `<span class="code-word" data-word="${word.toUpperCase()}">${word}</span>`;
-      }
-      return match;
-    });
-  }
-
-  let activeHighlightedWord = null;
+  const codeViewer = window.CobolScopeCodeViewer.createCodeViewer({
+    tbody: cobolCodeTbody,
+    table: cobolCodeTable,
+    emptyState: codeEmptyState,
+    lineCountEl: codeLineCountInfo,
+    badgeEl: codeCurrentRoutineBadge,
+    lineIdPrefix: "code-line-",
+  });
 
   window.highlightWordInCode = function(wordToHighlight, forceState) {
-    const norm = (wordToHighlight || "").toUpperCase().trim();
-    if (!cobolCodeTbody) return;
-
-    cobolCodeTbody.querySelectorAll(".code-word.var-highlight").forEach(el => {
-      el.classList.remove("var-highlight");
-    });
-
-    if (!norm) {
-      activeHighlightedWord = null;
-      return;
-    }
-
-    if (forceState === undefined && norm === activeHighlightedWord) {
-      activeHighlightedWord = null;
-      return;
-    }
-
-    activeHighlightedWord = norm;
-    const matches = cobolCodeTbody.querySelectorAll(`.code-word[data-word="${norm}"]`);
-    matches.forEach(el => el.classList.add("var-highlight"));
+    codeViewer.highlightWord(wordToHighlight, forceState);
   };
 
-  // 1. Initial Render of Code Lines
-  function renderSourceLines() {
-    if (!codeLines || codeLines.length === 0) {
-      if (codeEmptyState) codeEmptyState.style.display = "block";
-      if (cobolCodeTable) cobolCodeTable.style.display = "none";
-      if (codeLineCountInfo) codeLineCountInfo.textContent = "0 lines";
-      return;
-    }
-
-    if (codeEmptyState) codeEmptyState.style.display = "none";
-    if (cobolCodeTable) cobolCodeTable.style.display = "table";
-    if (codeLineCountInfo) codeLineCountInfo.textContent = `${codeLines.length} lines`;
-
-    const fragment = document.createDocumentFragment();
-    for (let i = 0; i < codeLines.length; i++) {
-      const lineNum = i + 1;
-      const rawText = codeLines[i];
-
-      const tr = document.createElement("tr");
-      tr.id = `code-line-${lineNum}`;
-      tr.className = "code-line-row";
-
-      const tdNum = document.createElement("td");
-      tdNum.className = "code-line-num";
-      tdNum.textContent = lineNum;
-      tdNum.title = `Line ${lineNum} (Click to select)`;
-      tdNum.onclick = () => focusSingleLine(lineNum);
-
-      const tdText = document.createElement("td");
-      tdText.className = "code-line-text";
-
-      const codeEl = document.createElement("code");
-      codeEl.innerHTML = formatCodeLineHtml(rawText);
-      tdText.appendChild(codeEl);
-
-      tr.appendChild(tdNum);
-      tr.appendChild(tdText);
-      fragment.appendChild(tr);
-    }
-
-    cobolCodeTbody.innerHTML = "";
-    cobolCodeTbody.appendChild(fragment);
-
-    cobolCodeTbody.onclick = (e) => {
-      const wordEl = e.target.closest(".code-word");
-      if (wordEl && wordEl.dataset.word) {
-        const w = wordEl.dataset.word;
-        if (w.length >= 2 || /^[A-Z0-9]/.test(w)) {
-          highlightWordInCode(w);
-        }
-      } else if (!e.target.closest(".code-line-num")) {
-        highlightWordInCode(null);
-      }
-    };
-  }
-
-  // 2. Toggle Code Split Pane (Default: 65% Graph / 35% Code)
+  // 2. Toggle Code Split Pane (Default: 42% Graph / 58% Code)
   window.toggleCodeSplit = function(forceState) {
     const targetState = forceState !== undefined ? forceState : !isCodeSplitOpen;
     isCodeSplitOpen = targetState;
@@ -12396,7 +12630,6 @@ function renderCfgInspectorSection(node) {
       splitterCanvasCode.style.display = "block";
       if (btnToggleCodeSplit) btnToggleCodeSplit.classList.add("active");
 
-      // Retrieve persisted ratio or use comfortable 42% Graph / 58% Code default
       let ratio = 42;
       const savedRatio = localStorage.getItem("cobolscope_code_split_ratio");
       if (savedRatio) {
@@ -12432,11 +12665,8 @@ function renderCfgInspectorSection(node) {
 
   // 3. Highlight Procedure / Routine Lines
   window.highlightRoutineInCode = function(startLine, endLine, routineName, sourceFile) {
+    const codeLines = codeViewer.getLines();
     if (!codeLines || codeLines.length === 0) return;
-
-    // Clear previous line highlights
-    const prevHighlighted = cobolCodeTbody.querySelectorAll(".line-highlighted, .line-highlight-start");
-    prevHighlighted.forEach(el => el.classList.remove("line-highlighted", "line-highlight-start"));
 
     currentStartLine = startLine || 0;
     currentEndLine = endLine || 0;
@@ -12456,67 +12686,17 @@ function renderCfgInspectorSection(node) {
     }
 
     if (!isCopybook && currentStartLine > 0 && currentEndLine >= currentStartLine) {
-      for (let l = currentStartLine; l <= currentEndLine; l++) {
-        const row = document.getElementById(`code-line-${l}`);
-        if (row) {
-          row.classList.add("line-highlighted");
-          if (l === currentStartLine) {
-            row.classList.add("line-highlight-start");
-          }
-        }
-      }
-
-      // Scroll smoothly to start line
-      const firstRow = document.getElementById(`code-line-${currentStartLine}`);
-      if (firstRow) {
-        firstRow.scrollIntoView({ behavior: "smooth", block: "center" });
-      }
+      codeViewer.highlightLines(currentStartLine, currentEndLine);
+    } else {
+      codeViewer.clearLineHighlights();
     }
   };
-
-  function focusSingleLine(lineNum) {
-    const prevHighlighted = cobolCodeTbody.querySelectorAll(".line-highlighted, .line-highlight-start");
-    prevHighlighted.forEach(el => el.classList.remove("line-highlighted", "line-highlight-start"));
-
-    const row = document.getElementById(`code-line-${lineNum}`);
-    if (row) {
-      row.classList.add("line-highlighted", "line-highlight-start");
-      row.scrollIntoView({ behavior: "smooth", block: "center" });
-      codeCurrentRoutineBadge.textContent = `[LINE] ${lineNum}`;
-    }
-  }
-
-  // 4. Jump to Line or Search in Code
-  function handleCodeJumpOrSearch() {
-    const val = (codeJumpLineInput.value || "").trim();
-    if (!val) return;
-
-    if (/^\d+$/.test(val)) {
-      const lineNum = parseInt(val, 10);
-      if (lineNum >= 1 && lineNum <= codeLines.length) {
-        focusSingleLine(lineNum);
-      }
-    } else {
-      // Text search in source lines
-      const q = val.toUpperCase();
-      let foundLine = 0;
-      for (let i = 0; i < codeLines.length; i++) {
-        if (codeLines[i].toUpperCase().includes(q)) {
-          foundLine = i + 1;
-          break;
-        }
-      }
-      if (foundLine > 0) {
-        focusSingleLine(foundLine);
-      }
-    }
-  }
 
   if (codeJumpLineInput) {
     codeJumpLineInput.addEventListener("keydown", (e) => {
       if (e.key === "Enter") {
         e.preventDefault();
-        handleCodeJumpOrSearch();
+        codeViewer.jumpOrSearch(codeJumpLineInput.value);
       }
     });
   }
@@ -12543,59 +12723,27 @@ function renderCfgInspectorSection(node) {
   // 5. Draggable Divider: Graph Canvas <-> Code Split Pane
   function setupCanvasCodeSplitter() {
     if (!splitterCanvasCode || !canvasEl || !codeSplitPane || !workspaceMain) return;
-
-    let isDragging = false;
-
-    splitterCanvasCode.addEventListener("pointerdown", (e) => {
-      isDragging = true;
-      splitterCanvasCode.setPointerCapture(e.pointerId);
-      document.body.classList.add("is-resizing");
-      splitterCanvasCode.classList.add("active");
-      e.preventDefault();
+    window.CobolScopeCodeViewer.createSplitResizer({
+      splitterEl: splitterCanvasCode,
+      onResize: (e) => {
+        const rect = workspaceMain.getBoundingClientRect();
+        const currentX = e.clientX - rect.left;
+        const ratio = Math.max(20, Math.min(80, (currentX / rect.width) * 100));
+        canvasEl.style.flex = `${ratio} 1 0px`;
+        codeSplitPane.style.flex = `${100 - ratio} 1 0px`;
+        localStorage.setItem("cobolscope_code_split_ratio", ratio.toFixed(1));
+        if (cy) cy.resize();
+      },
+      onResizeEnd: () => {
+        if (cy) cy.resize();
+      },
     });
-
-    splitterCanvasCode.addEventListener("pointermove", (e) => {
-      if (!isDragging) return;
-      const rect = workspaceMain.getBoundingClientRect();
-      const currentX = e.clientX - rect.left;
-      let ratio = (currentX / rect.width) * 100;
-
-      // Bound ratio strictly between 20% and 80%
-      ratio = Math.max(20, Math.min(80, ratio));
-
-      canvasEl.style.flex = `${ratio} 1 0px`;
-      codeSplitPane.style.flex = `${100 - ratio} 1 0px`;
-
-      localStorage.setItem("cobolscope_code_split_ratio", ratio.toFixed(1));
-
-      if (cy) {
-        cy.resize();
-      }
-    });
-
-    const stopDrag = (e) => {
-      if (isDragging) {
-        isDragging = false;
-        document.body.classList.remove("is-resizing");
-        splitterCanvasCode.classList.remove("active");
-        try { splitterCanvasCode.releasePointerCapture(e.pointerId); } catch (_) {}
-        if (cy) {
-          cy.resize();
-        }
-      }
-    };
-
-    splitterCanvasCode.addEventListener("pointerup", stopDrag);
-    splitterCanvasCode.addEventListener("pointercancel", stopDrag);
   }
 
   // 6. Draggable Divider: Workspace Main <-> Inspector Sidebar
   function setupInspectorSplitter() {
     if (!splitterInspector || !inspectorEl) return;
 
-    let isDragging = false;
-
-    // Restore saved inspector width
     const savedWidth = localStorage.getItem("cobolscope_inspector_width");
     if (savedWidth) {
       const parsed = parseInt(savedWidth, 10);
@@ -12604,44 +12752,19 @@ function renderCfgInspectorSection(node) {
       }
     }
 
-    splitterInspector.addEventListener("pointerdown", (e) => {
-      isDragging = true;
-      splitterInspector.setPointerCapture(e.pointerId);
-      document.body.classList.add("is-resizing");
-      splitterInspector.classList.add("active");
-      e.preventDefault();
+    window.CobolScopeCodeViewer.createSplitResizer({
+      splitterEl: splitterInspector,
+      onResize: (e) => {
+        const workspaceRect = document.querySelector(".workspace").getBoundingClientRect();
+        const clampedWidth = Math.max(260, Math.min(600, workspaceRect.right - e.clientX));
+        inspectorEl.style.width = `${clampedWidth}px`;
+        localStorage.setItem("cobolscope_inspector_width", clampedWidth.toString());
+        if (cy) cy.resize();
+      },
+      onResizeEnd: () => {
+        if (cy) cy.resize();
+      },
     });
-
-    splitterInspector.addEventListener("pointermove", (e) => {
-      if (!isDragging) return;
-      const workspaceRect = document.querySelector(".workspace").getBoundingClientRect();
-      const newWidth = workspaceRect.right - e.clientX;
-
-      // Bounds: 260px - 600px
-      const clampedWidth = Math.max(260, Math.min(600, newWidth));
-      inspectorEl.style.width = `${clampedWidth}px`;
-
-      localStorage.setItem("cobolscope_inspector_width", clampedWidth.toString());
-
-      if (cy) {
-        cy.resize();
-      }
-    });
-
-    const stopDrag = (e) => {
-      if (isDragging) {
-        isDragging = false;
-        document.body.classList.remove("is-resizing");
-        splitterInspector.classList.remove("active");
-        try { splitterInspector.releasePointerCapture(e.pointerId); } catch (_) {}
-        if (cy) {
-          cy.resize();
-        }
-      }
-    };
-
-    splitterInspector.addEventListener("pointerup", stopDrag);
-    splitterInspector.addEventListener("pointercancel", stopDrag);
   }
 
   // 7. Global Keyboard Shortcut [Alt+C] to toggle Code View
@@ -12653,11 +12776,10 @@ function renderCfgInspectorSection(node) {
   });
 
   // Initialize
-  renderSourceLines();
+  codeViewer.setSource(sourceCode);
   setupCanvasCodeSplitter();
   setupInspectorSplitter();
 
-  // Restore split view state if user previously had it open and source exists
   const wasOpen = localStorage.getItem("cobolscope_code_split_open") === "true";
   if (wasOpen && sourceCode) {
     toggleCodeSplit(true);

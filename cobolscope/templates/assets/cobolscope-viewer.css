@@ -40,6 +40,7 @@ body {
       display: flex;
       align-items: center;
       justify-content: space-between;
+      gap: 8px;
       z-index: 10;
     }
 
@@ -60,6 +61,7 @@ body {
       display: flex;
       align-items: center;
       gap: 14px;
+      flex-shrink: 0;
     }
 
     .brand {
@@ -214,6 +216,7 @@ body {
 
     .navbar-center {
       flex: 1;
+      min-width: 120px;
       max-width: 320px;
       margin: 0 16px;
     }
@@ -277,6 +280,7 @@ body {
       display: flex;
       align-items: center;
       gap: 10px;
+      flex-shrink: 0;
     }
 
     .layout-select {
@@ -402,7 +406,7 @@ body {
       position: relative;
       background: #FAFAFA;
       overflow: hidden;
-      min-width: 250px;
+      min-width: 200px;
     }
 
     #cy-container {
@@ -420,6 +424,7 @@ body {
       position: absolute;
       bottom: 16px;
       left: 16px;
+      max-width: calc(100% - 80px);
       background: rgba(255, 255, 255, 0.94);
       border: 1px solid var(--border-color);
       border-radius: 8px;
@@ -533,6 +538,8 @@ body {
     /* Inspector Sidebar */
 .inspector {
       width: var(--sidebar-width);
+      min-width: 220px;
+      max-width: 45%;
       background: var(--bg-surface);
       border-left: 1px solid var(--border-color);
       display: flex;
@@ -849,6 +856,116 @@ body {
       position: relative;
     }
 
+    /* Shared COBOL Source Code Viewer & Deferred Line Rendering */
+    .cobol-columns-indicator {
+      display: flex;
+      gap: 8px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.68rem;
+    }
+
+    .col-guide {
+      color: var(--text-muted);
+    }
+
+    .col-guide:hover {
+      color: var(--text-secondary);
+    }
+
+    table.cobol-code-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.78rem;
+      line-height: 1.5;
+    }
+
+    table.cobol-code-table tr {
+      transition: background-color 0.1s ease;
+    }
+
+    tr.code-line-row-deferred {
+      content-visibility: auto;
+      contain-intrinsic-size: auto none auto 19px;
+    }
+
+    table.cobol-code-table tr td {
+      border-bottom: none !important;
+      padding: 0;
+    }
+
+    table.cobol-code-table tr:hover td {
+      background-color: var(--surface-hover);
+    }
+
+    td.code-line-num {
+      width: 50px;
+      min-width: 50px;
+      text-align: right;
+      padding: 0 8px !important;
+      color: var(--text-muted);
+      background: var(--bg-primary);
+      border-right: 1px solid var(--border-color);
+      border-bottom: none !important;
+      user-select: none;
+      cursor: pointer;
+      font-size: 0.72rem;
+      line-height: 1.5;
+      vertical-align: middle;
+    }
+
+    td.code-line-num:hover {
+      color: var(--primary);
+    }
+
+    td.code-line-text {
+      padding: 0 10px !important;
+      white-space: pre;
+      color: var(--text-primary);
+      border-bottom: none !important;
+      line-height: 1.5;
+      vertical-align: middle;
+    }
+
+    tr.line-highlighted td.code-line-text {
+      background: var(--primary-light) !important;
+      color: var(--text-primary);
+    }
+
+    tr.line-highlighted td.code-line-num {
+      background: var(--primary-border) !important;
+      color: var(--primary);
+      font-weight: 700;
+    }
+
+    tr.line-highlight-start td.code-line-text {
+      border-left: 3px solid var(--primary);
+      font-weight: 600;
+    }
+
+    .code-word {
+      cursor: pointer;
+      border-radius: 2px;
+      transition: background-color 0.12s ease, box-shadow 0.12s ease;
+    }
+
+    .code-word:hover {
+      background-color: var(--primary-light);
+    }
+
+    .code-word.var-highlight {
+      background-color: #FEF08A !important;
+      color: #854D0E !important;
+      font-weight: 700;
+      border-radius: 3px;
+      box-shadow: 0 0 0 1.5px #FDE047;
+    }
+
+    .code-comment {
+      color: #64748B;
+      font-style: italic;
+    }
+
     /* Code Split View Toggle Buttons */
     .btn-code-toggle {
       height: 28px;
@@ -909,7 +1026,7 @@ body {
       display: flex;
       flex-direction: column;
       background: #FFFFFF;
-      min-width: 520px;
+      min-width: 240px;
       overflow: hidden;
       position: relative;
       z-index: 5;
@@ -1029,21 +1146,6 @@ body {
       color: var(--text-muted);
     }
 
-    .cobol-columns-indicator {
-      display: flex;
-      gap: 8px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      font-size: 0.65rem;
-    }
-
-    .col-guide {
-      color: var(--text-muted);
-    }
-
-    .col-guide:hover {
-      color: var(--text-secondary);
-    }
-
     .code-line-info {
       font-size: 0.68rem;
       font-weight: 500;
@@ -1062,82 +1164,4 @@ body {
       text-align: center;
       color: var(--text-muted);
       font-size: 0.8rem;
-    }
-
-    table.cobol-code-table {
-      width: 100%;
-      border-collapse: collapse;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      font-size: 0.78rem;
-      line-height: 1.5;
-    }
-
-    table.cobol-code-table tr {
-      transition: background-color 0.1s ease;
-    }
-
-    table.cobol-code-table tr:hover td {
-      background-color: var(--surface-hover);
-    }
-
-    td.code-line-num {
-      width: 50px;
-      min-width: 50px;
-      text-align: right;
-      padding: 0 8px;
-      color: var(--text-muted);
-      background: var(--bg-primary);
-      border-right: 1px solid var(--border-color);
-      user-select: none;
-      cursor: pointer;
-      font-size: 0.72rem;
-    }
-
-    td.code-line-num:hover {
-      color: var(--primary);
-    }
-
-    td.code-line-text {
-      padding: 0 10px;
-      white-space: pre;
-      color: var(--text-primary);
-    }
-
-    tr.line-highlighted td.code-line-text {
-      background: var(--primary-light) !important;
-      color: var(--text-primary);
-    }
-
-    tr.line-highlighted td.code-line-num {
-      background: var(--primary-border) !important;
-      color: var(--primary);
-      font-weight: 700;
-    }
-
-    tr.line-highlight-start td.code-line-text {
-      border-left: 3px solid var(--primary);
-      font-weight: 600;
-    }
-
-    .code-word {
-      cursor: pointer;
-      border-radius: 2px;
-      transition: background-color 0.12s ease, box-shadow 0.12s ease;
-    }
-
-    .code-word:hover {
-      background-color: var(--primary-light);
-    }
-
-    .code-word.var-highlight {
-      background-color: #FEF08A !important;
-      color: #854D0E !important;
-      font-weight: 700;
-      border-radius: 3px;
-      box-shadow: 0 0 0 1.5px #FDE047;
-    }
-
-    .code-comment {
-      color: #64748B;
-      font-style: italic;
     }

@@ -5,6 +5,7 @@ import io.proleap.cobol.asg.metamodel.call.Call;
 import io.proleap.cobol.asg.metamodel.data.DataDivision;
 import io.proleap.cobol.asg.metamodel.data.datadescription.DataDescriptionEntry;
 import io.proleap.cobol.asg.metamodel.data.datadescription.DataDescriptionEntryCondition;
+import io.proleap.cobol.asg.metamodel.data.datadescription.DataDescriptionEntryExecSql;
 import io.proleap.cobol.asg.metamodel.data.datadescription.DataDescriptionEntryGroup;
 import io.proleap.cobol.asg.metamodel.data.file.FileDescriptionEntry;
 import io.proleap.cobol.asg.metamodel.procedure.Paragraph;
@@ -106,6 +107,7 @@ public class AsgSemanticAuditor {
             Set<DataDescriptionEntry> visited) {
 
         if (entry == null || !visited.add(entry)) return;
+        if (entry instanceof DataDescriptionEntryExecSql) return;
 
         Integer level = entry.getLevelNumber();
         String name = entry.getName();

@@ -65,7 +65,8 @@
       align-items: center;
       justify-content: space-between;
       flex-shrink: 0;
-      gap: 12px;
+      flex-wrap: wrap;
+      gap: 8px 12px;
     }
 
     .header-left {
@@ -193,10 +194,21 @@
       display: flex;
       position: relative;
       overflow: hidden;
+      min-width: 0;
+    }
+
+    .graph-canvas-wrap {
+      flex: 1;
+      min-width: 0;
+      height: 100%;
+      position: relative;
+      overflow: hidden;
+      display: flex;
     }
 
     #cy {
       flex: 1;
+      min-width: 0;
       height: 100%;
       background: #FFFFFF;
     }
@@ -205,8 +217,10 @@
       position: absolute;
       bottom: 16px;
       left: 16px;
+      max-width: calc(100% - 32px);
       z-index: 10;
       display: flex;
+      flex-wrap: wrap;
       gap: 6px;
       background: rgba(255, 255, 255, 0.95);
       padding: 4px 6px;
@@ -233,6 +247,8 @@
 
     .graph-inspector {
       width: 360px;
+      min-width: 240px;
+      max-width: 40%;
       background: var(--bg-surface);
       border-left: 1px solid var(--border-color);
       display: flex;
@@ -432,31 +448,33 @@
     <!-- Tab 1: Cytoscape Graph -->
     <div class="view-pane active" id="pane-graph">
       <div class="graph-container">
-        <div id="cy"></div>
+        <div class="graph-canvas-wrap">
+          <div id="cy"></div>
 
-        <div class="graph-controls">
-          <div style="display:flex; align-items:center; gap:6px; margin-right:4px;">
-            <label for="view-mode-select" style="font-size:11px; font-weight:700; color:var(--text-secondary);">View:</label>
-            <select id="view-mode-select" class="ctrl-btn" onchange="changeViewMode(this.value)" style="padding:3px 6px; font-weight:600; cursor:pointer;">
-              <option value="data-pipeline" selected>Data Pipeline (DAG)</option>
-              <option value="execution-flow">Execution Flow (Sequence)</option>
-              <option value="combined">Combined (Hybrid)</option>
-            </select>
+          <div class="graph-controls">
+            <div style="display:flex; align-items:center; gap:6px; margin-right:4px;">
+              <label for="view-mode-select" style="font-size:11px; font-weight:700; color:var(--text-secondary);">View:</label>
+              <select id="view-mode-select" class="ctrl-btn" onchange="changeViewMode(this.value)" style="padding:3px 6px; font-weight:600; cursor:pointer;">
+                <option value="data-pipeline" selected>Data Pipeline (DAG)</option>
+                <option value="execution-flow">Execution Flow (Sequence)</option>
+                <option value="combined">Combined (Hybrid)</option>
+              </select>
+            </div>
+            <div style="display:flex; align-items:center; gap:6px; margin-right:4px;">
+              <label for="engine-select" style="font-size:11px; font-weight:700; color:var(--text-secondary);">Layout:</label>
+              <select id="engine-select" class="ctrl-btn" onchange="changeEngine(this.value)" style="padding:3px 6px; font-weight:600; cursor:pointer;">
+                <option value="dagre" selected>Dagre (Hierarchical)</option>
+                <option value="elk">ELK (Layered)</option>
+                <option value="breadthfirst">Breadthfirst</option>
+                <option value="cose">CoSE (Force)</option>
+              </select>
+            </div>
+            <button class="ctrl-btn" onclick="cy.fit(40)">Fit</button>
+            <button class="ctrl-btn" onclick="cy.zoom(cy.zoom() * 1.25)">Zoom +</button>
+            <button class="ctrl-btn" onclick="cy.zoom(cy.zoom() * 0.8)">Zoom -</button>
+            <button class="ctrl-btn" id="btn-toggle-filter" onclick="toggleDatasetFilter()">Filter: Handoffs Only</button>
+            <button class="ctrl-btn" onclick="runLayout()">Relayout</button>
           </div>
-          <div style="display:flex; align-items:center; gap:6px; margin-right:4px;">
-            <label for="engine-select" style="font-size:11px; font-weight:700; color:var(--text-secondary);">Layout:</label>
-            <select id="engine-select" class="ctrl-btn" onchange="changeEngine(this.value)" style="padding:3px 6px; font-weight:600; cursor:pointer;">
-              <option value="dagre" selected>Dagre (Hierarchical)</option>
-              <option value="elk">ELK (Layered)</option>
-              <option value="breadthfirst">Breadthfirst</option>
-              <option value="cose">CoSE (Force)</option>
-            </select>
-          </div>
-          <button class="ctrl-btn" onclick="cy.fit(40)">Fit</button>
-          <button class="ctrl-btn" onclick="cy.zoom(cy.zoom() * 1.25)">Zoom +</button>
-          <button class="ctrl-btn" onclick="cy.zoom(cy.zoom() * 0.8)">Zoom -</button>
-          <button class="ctrl-btn" id="btn-toggle-filter" onclick="toggleDatasetFilter()">Filter: Handoffs Only</button>
-          <button class="ctrl-btn" onclick="runLayout()">Relayout</button>
         </div>
 
         <aside class="graph-inspector" id="graph-inspector">

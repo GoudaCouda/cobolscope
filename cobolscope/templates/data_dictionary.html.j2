@@ -6,6 +6,7 @@
     <title>Data Dictionary - {{ program.program_id }}</title>
     <style>
         {% include "data_dictionary/styles.css.j2" %}
+        {% include "shared/code_viewer.css.j2" %}
     </style>
 </head>
 <body>
@@ -70,12 +71,80 @@
         </div>
         {% endif %}
 
+        {% if record_layouts and record_layouts | length > 0 %}
+        {% set ns = namespace(visible_count=0, input_count=0, output_count=0, io_count=0) %}
+        {% for rl in record_layouts %}
+            {% if not rl.is_raw_buffer %}
+                {% set ns.visible_count = ns.visible_count + 1 %}
+                {% if rl.direction == 'INPUT' %}{% set ns.input_count = ns.input_count + 1 %}{% endif %}
+                {% if rl.direction == 'OUTPUT' %}{% set ns.output_count = ns.output_count + 1 %}{% endif %}
+                {% if rl.direction == 'I-O' %}{% set ns.io_count = ns.io_count + 1 %}{% endif %}
+            {% endif %}
+        {% endfor %}
+        <section class="record-layouts-card" id="recordLayoutsCard" data-program-id="{{ program.program_id }}">
+            <div class="record-layouts-header">
+                <div class="record-layouts-title-wrap">
+                    <span class="record-layouts-title">File Record Layouts (1-Based COBOL Positions)</span>
+                    <span class="record-layouts-subtitle">SDSF / File Manager byte ranges for FD &amp; associated READ INTO / WRITE FROM records</span>
+                </div>
+                <div class="record-layouts-controls">
+                    <div class="record-dir-pills" role="group" aria-label="Filter Record Layouts by Direction">
+                        <button type="button" class="record-dir-pill active" data-dir="ALL">All ({{ ns.visible_count }})</button>
+                        <button type="button" class="record-dir-pill" data-dir="INPUT">INPUT ({{ ns.input_count }})</button>
+                        <button type="button" class="record-dir-pill" data-dir="OUTPUT">OUTPUT ({{ ns.output_count }})</button>
+                        <button type="button" class="record-dir-pill" data-dir="I-O">I-O ({{ ns.io_count }})</button>
+                    </div>
+                    <button type="button" id="btnExportRecordLayoutsCsv" class="btn-export-csv" title="Export visible file record layouts as horizontal CSV">Export Record Layout CSV</button>
+                </div>
+            </div>
+            <div class="record-layouts-list" id="recordLayoutsList">
+                {% for rl in record_layouts %}
+                <div class="record-layout-item" data-direction="{{ rl.direction }}" data-raw-buffer="{{ 'true' if rl.is_raw_buffer else 'false' }}"{% if rl.is_raw_buffer %} style="display:none;"{% endif %}>
+                    <div class="record-meta-bar">
+                        <span class="dir-badge dir-badge-{{ rl.direction | lower | replace('-', '') }}">{{ rl.direction }}</span>
+                        <span class="record-meta-fd font-mono">{{ rl.fd_name }}</span>
+                        <span class="record-meta-sep">&rsaquo;</span>
+                        <span class="record-meta-name font-mono">{{ rl.record_name }}</span>
+                        <span class="source-pill">{{ rl.layout_source }}{% if rl.associated_fd_record %} &larr; {{ rl.associated_fd_record }}{% endif %}</span>
+                        <span class="record-meta-len">{{ rl.byte_length }} bytes</span>
+                        {% if rl.length_mismatch and rl.fd_byte_length %}
+                        <span class="mismatch-pill" title="FD buffer is {{ rl.fd_byte_length }} bytes">FD Size: {{ rl.fd_byte_length }}B</span>
+                        {% endif %}
+                        {% for dsn in rl.dsns %}
+                        <span class="dsn-pill font-mono">{{ dsn }}</span>
+                        {% endfor %}
+                    </div>
+                    {% for track in rl.tracks %}
+                    {% if track.slots %}
+                    {% if track.track_kind != 'PRIMARY' %}
+                    <div class="byte-ruler-track-label">{{ track.label }}</div>
+                    {% endif %}
+                    <div class="byte-ruler-scroll">
+                        <div class="byte-ruler-track">
+                            {% for slot in track.slots %}
+                            {% set flex_grow = slot.byte_length if slot.byte_length > 0 else 1 %}
+                            <button type="button" class="byte-slot{% if slot.is_filler %} byte-slot-filler{% endif %}" style="flex: {{ flex_grow }} 0 auto;" data-var-name="{{ slot.field_name }}" data-start-line="{{ slot.start_line or '' }}" data-end-line="{{ slot.end_line or '' }}" title="{{ slot.qualified_name }} | Pos {{ slot.start_pos }}{% if slot.end_pos > slot.start_pos %}-{{ slot.end_pos }}{% endif %} ({{ slot.byte_length }}B) | {{ slot.pic or slot.usage }}">
+                                <span class="byte-slot-pos">{{ slot.start_pos }}{% if slot.end_pos > slot.start_pos %}-{{ slot.end_pos }}{% endif %}</span>
+                                <span class="byte-slot-name">{{ slot.field_name }}</span>
+                                <span class="byte-slot-pic">{{ slot.pic or slot.usage }}</span>
+                            </button>
+                            {% endfor %}
+                        </div>
+                    </div>
+                    {% endif %}
+                    {% endfor %}
+                </div>
+                {% endfor %}
+            </div>
+        </section>
+        {% endif %}
+
         <div class="toolbar">
             <input type="text" id="searchInput" class="search-box" placeholder="Search fields, qualified paths, or referencing paragraphs...">
             <select id="sectionFilter" class="filter-select">
                 <option value="ALL">All Sections</option>
                 {% for sec in available_sections %}
-                <option value="{{ sec }}">{{ sec }}</option>
+                <option value="{{ sec }}">{{ sec }}{% if fd_directions.get(sec) %} [{{ fd_directions.get(sec) }}]{% endif %}</option>
                 {% endfor %}
             </select>
             <select id="typeFilter" class="filter-select">
@@ -84,6 +153,7 @@
                 <option value="{{ t }}">{{ t }}</option>
                 {% endfor %}
             </select>
+            <button type="button" id="btnExportDictCsv" class="btn-export-csv" title="Export visible dictionary rows to CSV">Export CSV</button>
         </div>
 
         <div class="dict-workspace" id="dictWorkspace">
@@ -102,11 +172,14 @@
                     </thead>
                     <tbody id="dictTableBody">
                         {% for r in rows %}
-                        <tr class="{% if r.is_filler %}filler-row{% endif %} dict-row-clickable" data-section="{{ r.section }}" data-name="{{ r.name | upper }}" data-var-name="{{ r.name }}" data-path="{{ r.qualified_name | upper }}" data-type="{{ r.logical_type }}" data-start-line="{{ r.start_line or '' }}" data-end-line="{{ r.end_line or '' }}">
+                        <tr class="{% if r.is_filler %}filler-row{% endif %} dict-row-clickable" data-row-index="{{ loop.index0 }}" data-section="{{ r.section }}" data-program-id="{{ program.program_id }}" data-field-id="{{ r.id }}" data-name="{{ r.name | upper }}" data-var-name="{{ r.name }}" data-path="{{ r.qualified_name | upper }}" data-type="{{ r.logical_type }}" data-pic="{{ r.pic }}" data-usage="{{ r.usage }}" data-byte-length="{{ r.byte_length }}" data-start-line="{{ r.start_line or '' }}" data-end-line="{{ r.end_line or '' }}">
                             <td class="text-center font-mono"><b>{{ "%02d" | format(r.level) }}</b></td>
                             <td>
                                 <div style="padding-left: {{ r.depth * 18 }}px;">
                                     <span class="field-name font-mono">{{ r.name }}</span>
+                                    {% if not r.is_filler %}
+                                    <button type="button" class="btn-field-blast" title="Analyze Expansion Blast Radius">Blast Radius</button>
+                                    {% endif %}
                                     {% if r.redefines %}<span class="badge badge-redefines">REDEFINES {{ r.redefines }}</span>{% endif %}
                                     {% if r.occurs_str %}<span class="badge badge-occurs">OCCURS {{ r.occurs_str }}</span>{% endif %}
                                     {% if r.value %}<span class="badge badge-value">VALUE {{ r.value }}</span>{% endif %}
@@ -193,13 +266,28 @@
         </div>
     </div>
 
+    <div id="dictFieldContextMenu" class="dict-context-menu" role="menu" aria-label="Field Actions" hidden>
+        <button type="button" role="menuitem" class="dict-context-item" data-ctx-action="blast-radius">Analyze Expansion Blast Radius</button>
+        <button type="button" role="menuitem" class="dict-context-item" data-ctx-action="inspect-code">Inspect in Source Code</button>
+        <button type="button" role="menuitem" class="dict-context-item" data-ctx-action="copy-key">Copy Field Key</button>
+    </div>
+
+    <div id="dictStandaloneNotice" class="dict-standalone-notice" role="status" hidden>
+        <span id="dictStandaloneNoticeText">Open this field in the Documentation Portal to compute cross-portfolio blast radius:</span>
+        <a id="dictStandalonePortalLink" href="index.html">Open Portal Blast Radius</a>
+        <button type="button" id="btnCloseStandaloneNotice" class="code-btn-close" title="Dismiss">&#10005;</button>
+    </div>
+
     <script id="embeddedSourceCode" type="application/json">{{ source_code | tojson }}</script>
     <script id="embeddedParagraphLocations" type="application/json">{{ paragraph_locations | tojson }}</script>
+    <script id="embeddedDictionaryRows" type="application/json">{{ dictionary_rows | tojson }}</script>
+    <script id="embeddedRecordLayouts" type="application/json">{{ record_layouts | tojson }}</script>
 
     <script>
         if (window.self !== window.top) {
             document.documentElement.classList.add("in-portal-iframe");
         }
+        {% include "shared/code_viewer.js.j2" %}
         {% include "data_dictionary/table.js.j2" %}
     </script>
 </body>

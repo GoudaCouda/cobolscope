@@ -22,6 +22,9 @@ from .models import CacheIndex, CopybookRef, FileCacheRecord
 
 logger = logging.getLogger(__name__)
 
+# Increment whenever Canonical IR fields change so stale CAS entries re-parse automatically.
+IR_SCHEMA_VERSION = 3
+
 # Regex for extracting COBOL COPY and SQL INCLUDE directives
 _RE_COPY = re.compile(
     r"""(?:^|[\s.;])(?:COPY|EXEC\s+SQL\s+INCLUDE)\s+['"]?([A-Za-z0-9_\-#@$.]+)['"]?""",
@@ -98,9 +101,13 @@ def resolve_copybook(
 
 
 def compute_config_hash(config_dict: Dict[str, Any]) -> str:
-    """Computes a deterministic hash of parser configuration flags."""
-    normalized: Dict[str, Any] = {}
+    """Computes a deterministic hash of parser configuration flags and Canonical IR schema version."""
+    normalized: Dict[str, Any] = {
+        "ir_schema_version": config_dict.get("ir_schema_version", IR_SCHEMA_VERSION),
+    }
     for k, v in sorted(config_dict.items()):
+        if k == "ir_schema_version":
+            continue
         if isinstance(v, (list, tuple)):
             normalized[k] = [str(item) for item in v]
         elif isinstance(v, Path):
