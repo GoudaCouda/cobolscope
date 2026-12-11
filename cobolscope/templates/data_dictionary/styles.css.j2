@@ -167,19 +167,23 @@ html.in-portal-iframe .header {
     box-shadow: 0 0 0 3px rgba(0, 86, 179, 0.15);
 }
 
-/* Split-Screen Data Dictionary & Code Workspace */
+/* Split-Screen Data Dictionary & Code Workspace (single page scroll unless code pane is open) */
 .dict-workspace {
     display: flex;
     flex-direction: row;
     align-items: stretch;
     width: 100%;
-    height: calc(100vh - 170px);
-    min-height: 520px;
+    height: auto;
     gap: 0;
     position: relative;
 }
 
-html.in-portal-iframe .dict-workspace {
+.dict-workspace.code-open {
+    height: calc(100vh - 170px);
+    min-height: 520px;
+}
+
+html.in-portal-iframe .dict-workspace.code-open {
     height: calc(100vh - 120px);
 }
 
@@ -188,17 +192,22 @@ html.in-portal-iframe .dict-workspace {
     background-color: var(--bg-surface);
     border: 1px solid var(--border-color);
     border-radius: 8px;
-    overflow: auto;
+    overflow-x: auto;
+    overflow-y: visible;
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03);
     min-width: 320px;
+    height: auto;
+}
+
+.dict-workspace.code-open .table-container {
+    overflow: auto;
     height: 100%;
 }
 
-.table-container thead th {
+.dict-workspace.code-open .table-container thead th {
     position: sticky;
     top: 0;
     z-index: 2;
-    background-color: var(--bg-primary);
     box-shadow: 0 1px 0 var(--border-color);
 }
 
@@ -402,8 +411,7 @@ tr.selected-var-row td:first-child {
 }
 
 #dictTable td {
-    padding: 4px 10px;
-    min-height: 30px;
+    padding: 8px 12px;
     border-bottom: 1px solid #E2E8F0;
     vertical-align: middle;
     color: var(--text-primary);
@@ -432,17 +440,17 @@ tr.selected-var-row td:first-child {
     min-width: 22px;
     text-align: center;
     font-size: 0.72rem;
-    font-weight: 700;
-    color: #334155;
-    background: #E2E8F0;
+    font-weight: 600;
+    color: #475569;
+    background: #F1F5F9;
     border-radius: 3px;
     padding: 1px 4px;
 }
 
 .field-name {
-    font-weight: 700;
+    font-weight: 500;
     color: var(--text-primary);
-    font-size: 0.88rem;
+    font-size: 0.86rem;
 }
 
 .field-path {
@@ -829,18 +837,7 @@ tr.selected-var-row td:first-child {
     border: 1px solid #BBF7D0;
 }
 
-/* Cool Slate REDEFINES Overlay Subtree Highlighting & Collapse Toggle */
-tr.redefines-member-row {
-    background-color: #F8FAFC;
-}
-
-tr.redefines-member-row td:first-child {
-    border-left: 3px solid #475569;
-}
-
-tr.redefines-root-row {
-    background-color: #F1F5F9;
-}
+/* Pure Clean Zebra Striping Across All Rows (No Color-Block Separation) */
 
 .btn-redef-toggle {
     display: inline-flex;
@@ -999,25 +996,49 @@ tr.group-band-row:hover td {
     border: 1px solid #99F6E4;
 }
 
-tr.row-root td {
-    background: #E2E8F0;
+.record-track-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.record-track-wrap[hidden] {
+    display: none;
+}
+
+.record-track-label {
+    font-size: 0.74rem;
     font-weight: 700;
-    cursor: pointer;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-muted);
 }
 
+.record-track-select {
+    padding: 5px 10px;
+    font-size: 0.8rem;
+}
+
+tr.row-root td,
 tr.row-group td {
-    background: #F1F5F9;
-    font-weight: 600;
     cursor: pointer;
 }
 
-tr.row-leaf:nth-child(even) td {
-    background: #FAFCFF;
+tr.row-root .field-name,
+tr.row-group .field-name {
+    font-weight: 600;
+}
+
+#dictTable tbody tr:nth-child(even) td {
+    background-color: #F8FAFC;
+}
+
+#dictTable tbody tr:nth-child(odd) td {
+    background-color: #FFFFFF;
 }
 
 tr.row-sec-break td {
-    border-top: 1px solid #E2E8F0;
-    padding-top: 10px !important;
+    padding-top: 12px !important;
 }
 
 tr.row-slack td {
@@ -1026,10 +1047,8 @@ tr.row-slack td {
     border-bottom: 1px dashed #FECDD3;
 }
 
-tr.row-root:hover td,
-tr.row-group:hover td,
-tr.row-leaf:hover td {
-    background: #EBF3FC !important;
+#dictTable tbody tr:hover td {
+    background-color: #EBF3FC !important;
 }
 
 tr:hover .tree-guide-col.tee::before,
@@ -1040,10 +1059,23 @@ tr:hover .tree-guide-col.line::before {
     background: var(--primary);
 }
 
-.tree-node {
+#dictTable td.tree-cell-td {
+    height: 1px;
+    padding: 0 12px !important;
+    vertical-align: stretch;
+}
+
+.tree-cell-wrap {
     display: flex;
     align-items: stretch;
-    min-height: 22px;
+    height: 100%;
+    min-height: 36px;
+}
+
+.tree-guides {
+    display: flex;
+    align-items: stretch;
+    flex-shrink: 0;
 }
 
 .tree-guide-col {
@@ -1057,8 +1089,8 @@ tr:hover .tree-guide-col.line::before {
     content: "";
     position: absolute;
     left: 8px;
-    top: -6px;
-    bottom: -6px;
+    top: 0;
+    bottom: 0;
     width: 1px;
     background: #CBD5E1;
 }
@@ -1078,10 +1110,22 @@ tr:hover .tree-guide-col.line::before {
     content: "";
     position: absolute;
     left: 8px;
-    top: -6px;
-    height: calc(50% + 6px);
+    top: 0;
+    height: 50%;
     width: 1px;
     background: #CBD5E1;
+}
+
+.tree-content {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: 8px 0;
+    min-width: 0;
+}
+
+tr.row-sec-break td.tree-cell-td .tree-content {
+    padding-top: 12px;
 }
 
 .tree-label-wrap {
@@ -1097,7 +1141,7 @@ tr:hover .tree-guide-col.line::before {
     padding: 1px 6px;
     border-radius: 3px;
     font-size: 0.66rem;
-    font-weight: 700;
+    font-weight: 600;
     letter-spacing: 0.04em;
     color: #64748B;
     background: #E2E8F0;
@@ -1123,6 +1167,6 @@ tr:hover .tree-guide-col.line::before {
 }
 
 .len-val {
-    font-weight: 700;
+    font-weight: 600;
     color: var(--text-primary);
 }

@@ -216,511 +216,18 @@
             return { kind: "text", display: slice, matched88 };
         }
 
-        // Zero-Dependency OOXML (.xlsx) Builder
-        const _CRC_TABLE = (() => {
-            const tbl = new Uint32Array(256);
-            for (let n = 0; n < 256; n++) {
-                let c = n;
-                for (let k = 0; k < 8; k++) {
-                    c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
-                }
-                tbl[n] = c >>> 0;
+        function decodeBase64Bytes(b64) {
+            if (!b64) return new Uint8Array(0);
+            if (typeof atob === "function") {
+                const bin = atob(b64);
+                const bytes = new Uint8Array(bin.length);
+                for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+                return bytes;
             }
-            return tbl;
-        })();
-
-        function _crc32(bytes) {
-            let crc = 0xFFFFFFFF;
-            for (let i = 0; i < bytes.length; i++) {
-                crc = _CRC_TABLE[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
+            if (typeof Buffer !== "undefined") {
+                return new Uint8Array(Buffer.from(b64, "base64"));
             }
-            return (crc ^ 0xFFFFFFFF) >>> 0;
-        }
-
-        function _buildZipStore(entries) {
-            const enc = new TextEncoder();
-            const files = entries.map(e => ({
-                nameBytes: enc.encode(e.name),
-                dataBytes: typeof e.data === "string" ? enc.encode(e.data) : e.data,
-            }));
-
-            let totalSize = 22;
-            for (const f of files) {
-                totalSize += 30 + f.nameBytes.length + f.dataBytes.length + 46 + f.nameBytes.length;
-            }
-
-            const out = new Uint8Array(totalSize);
-            const dv = new DataView(out.buffer);
-            let offset = 0;
-            const cdOffsets = [];
-
-            for (const f of files) {
-                const crc = _crc32(f.dataBytes);
-                f.crc = crc;
-                cdOffsets.push(offset);
-
-                dv.setUint32(offset, 0x04034B50, true);
-                dv.setUint16(offset + 4, 20, true);
-                dv.setUint16(offset + 6, 0x0800, true);
-                dv.setUint16(offset + 8, 0, true);
-                dv.setUint16(offset + 10, 0, true);
-                dv.setUint16(offset + 12, 0, true);
-                dv.setUint32(offset + 14, crc, true);
-                dv.setUint32(offset + 18, f.dataBytes.length, true);
-                dv.setUint32(offset + 22, f.dataBytes.length, true);
-                dv.setUint16(offset + 26, f.nameBytes.length, true);
-                dv.setUint16(offset + 28, 0, true);
-                out.set(f.nameBytes, offset + 30);
-                out.set(f.dataBytes, offset + 30 + f.nameBytes.length);
-                offset += 30 + f.nameBytes.length + f.dataBytes.length;
-            }
-
-            const cdStart = offset;
-            files.forEach((f, idx) => {
-                dv.setUint32(offset, 0x02014B50, true);
-                dv.setUint16(offset + 4, 20, true);
-                dv.setUint16(offset + 6, 20, true);
-                dv.setUint16(offset + 8, 0x0800, true);
-                dv.setUint16(offset + 10, 0, true);
-                dv.setUint16(offset + 12, 0, true);
-                dv.setUint16(offset + 14, 0, true);
-                dv.setUint32(offset + 16, f.crc, true);
-                dv.setUint32(offset + 20, f.dataBytes.length, true);
-                dv.setUint32(offset + 24, f.dataBytes.length, true);
-                dv.setUint16(offset + 28, f.nameBytes.length, true);
-                dv.setUint16(offset + 30, 0, true);
-                dv.setUint16(offset + 32, 0, true);
-                dv.setUint16(offset + 34, 0, true);
-                dv.setUint16(offset + 36, 0, true);
-                dv.setUint32(offset + 38, 0, true);
-                dv.setUint32(offset + 42, cdOffsets[idx], true);
-                out.set(f.nameBytes, offset + 46);
-                offset += 46 + f.nameBytes.length;
-            });
-
-            const cdSize = offset - cdStart;
-            dv.setUint32(offset, 0x06054B50, true);
-            dv.setUint16(offset + 4, 0, true);
-            dv.setUint16(offset + 6, 0, true);
-            dv.setUint16(offset + 8, files.length, true);
-            dv.setUint16(offset + 10, files.length, true);
-            dv.setUint32(offset + 12, cdSize, true);
-            dv.setUint32(offset + 16, cdStart, true);
-            dv.setUint16(offset + 20, 0, true);
-            return out;
-        }
-
-        function _xmlEsc(val) {
-            const cleaned = val === null || val === undefined ? "" : String(val).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, "");
-            return cleaned
-                .replace(/&/g, "&amp;")
-                .replace(/</g, "&lt;")
-                .replace(/>/g, "&gt;")
-                .replace(/"/g, "&quot;");
-        }
-
-        function _colLetter(col1Based) {
-            let res = "";
-            let n = col1Based;
-            while (n > 0) {
-                const rem = (n - 1) % 26;
-                res = String.fromCharCode(65 + rem) + res;
-                n = Math.floor((n - 1) / 26);
-            }
-            return res;
-        }
-
-        function _uniqueSheetName(raw, used) {
-            const cleaned = String(raw || "Sheet").replace(/[\\/*?:\[\]]/g, "_").replace(/^'+|'+$/g, "") || "Sheet";
-            const base = cleaned.slice(0, 31);
-            let candidate = base;
-            let idx = 2;
-            while (used.has(candidate.toLowerCase())) {
-                const suf = `_${idx}`;
-                candidate = `${base.slice(0, 31 - suf.length)}${suf}`;
-                idx += 1;
-            }
-            used.add(candidate.toLowerCase());
-            return candidate;
-        }
-
-        function _buildSheetXmlJs(headers, rowsWithStyles, outlineLevels, mergeCells) {
-            const widths = headers.map(h => String(h).length);
-            for (const [vals] of rowsWithStyles) {
-                vals.forEach((v, idx) => {
-                    if (idx < widths.length && v !== null && v !== undefined) {
-                        const len = String(v).length;
-                        if (len > widths[idx]) widths[idx] = len;
-                    }
-                });
-            }
-            const colsXml = widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${Math.max(8, Math.min(54, w + 3))}" customWidth="1"/>`).join("");
-            const hasOutline = Array.isArray(outlineLevels) && outlineLevels.some(l => l > 0);
-            const sheetPrXml = hasOutline ? '<sheetPr><outlinePr summaryBelow="0"/></sheetPr>' : "";
-            const rowParts = [];
-            const hdrCells = headers.map((h, i) => `<c r="${_colLetter(i + 1)}1" t="inlineStr" s="1"><is><t>${_xmlEsc(h)}</t></is></c>`).join("");
-            rowParts.push(`<row r="1" ht="22" customHeight="1">${hdrCells}</row>`);
-
-            rowsWithStyles.forEach(([vals, styles], rIdx) => {
-                const rowNum = rIdx + 2;
-                const cells = vals.map((v, cIdx) => {
-                    const ref = `${_colLetter(cIdx + 1)}${rowNum}`;
-                    const st = styles[cIdx] !== undefined ? styles[cIdx] : 0;
-                    if (typeof v === "number" && Number.isFinite(v)) {
-                        const numSt = st !== 0 ? st : 10;
-                        return `<c r="${ref}" t="n" s="${numSt}"><v>${v}</v></c>`;
-                    }
-                    return `<c r="${ref}" t="inlineStr" s="${st}"><is><t xml:space="preserve">${_xmlEsc(v)}</t></is></c>`;
-                }).join("");
-                const oLvl = (Array.isArray(outlineLevels) && outlineLevels[rIdx]) ? outlineLevels[rIdx] : 0;
-                const oAttr = oLvl > 0 ? ` outlineLevel="${oLvl}"` : "";
-                rowParts.push(`<row r="${rowNum}"${oAttr}>${cells}</row>`);
-            });
-
-            const lastCol = _colLetter(Math.max(headers.length, 1));
-            const lastRow = Math.max(rowsWithStyles.length + 1, 1);
-            const mergesXml = (Array.isArray(mergeCells) && mergeCells.length > 0)
-                ? `<mergeCells count="${mergeCells.length}">${mergeCells.map(m => `<mergeCell ref="${m}"/>`).join("")}</mergeCells>`
-                : "";
-            return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${sheetPrXml}<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${colsXml}</cols><sheetData>${rowParts.join("")}</sheetData>${mergesXml}<autoFilter ref="A1:${lastCol}${lastRow}"/></worksheet>`;
-        }
-
-        function _buildTreePrefixesJs(depths) {
-            const n = depths.length;
-            const prefixes = [];
-            for (let i = 0; i < n; i++) {
-                const d = depths[i];
-                if (d <= 0) {
-                    prefixes.push("");
-                    continue;
-                }
-                const parts = [];
-                for (let ancLvl = 1; ancLvl < d; ancLvl++) {
-                    let hasMore = false;
-                    for (let j = i + 1; j < n; j++) {
-                        if (depths[j] < ancLvl) break;
-                        if (depths[j] === ancLvl) {
-                            hasMore = true;
-                            break;
-                        }
-                    }
-                    parts.push(hasMore ? "│  " : "   ");
-                }
-                let isLast = true;
-                for (let j = i + 1; j < n; j++) {
-                    if (depths[j] < d) break;
-                    if (depths[j] === d) {
-                        isLast = false;
-                        break;
-                    }
-                }
-                parts.push(isLast ? "└─ " : "├─ ");
-                prefixes.push(parts.join(""));
-            }
-            return prefixes;
-        }
-
-        function _getPrimarySlotsJs(rl) {
-            const tracks = Array.isArray(rl && rl.tracks) ? rl.tracks : [];
-            const prim = tracks.find(t => t && t.track_kind === "PRIMARY");
-            if (prim && Array.isArray(prim.slots)) return prim.slots;
-            if (tracks.length > 0 && Array.isArray(tracks[0].slots)) return tracks[0].slots;
-            return [];
-        }
-
-        function buildDataDictionaryXlsxBytes(payload) {
-            const p = payload || {};
-            const programId = p.programId || "";
-            const rows = Array.isArray(p.rows) ? p.rows : [];
-            const recordLayouts = Array.isArray(p.recordLayouts) ? p.recordLayouts : [];
-            const recordIoDiffs = Array.isArray(p.recordIoDiffs) ? p.recordIoDiffs : [];
-            const used = new Set();
-            const sheets = [];
-            const rowsById = {};
-            for (const r of rows) {
-                if (r && r.id) rowsById[r.id] = r;
-            }
-
-            const nonRaw = recordLayouts.filter(rl => !rl.is_raw_buffer);
-            const byFdDir = new Map();
-            for (const rl of nonRaw) {
-                const key = `${rl.direction || "UNKNOWN"}||${rl.fd_name || ""}`;
-                if (!byFdDir.has(key)) byFdDir.set(key, []);
-                byFdDir.get(key).push(rl);
-            }
-
-            const dirPrefix = { INPUT: "IN", OUTPUT: "OUT", "I-O": "IO", UNKNOWN: "FD" };
-            const recordTabs = [];
-            const rlTabMap = {};
-
-            for (const [key, grp] of byFdDir.entries()) {
-                const [dir, fdName] = key.split("||");
-                const pfx = dirPrefix[dir] || "FD";
-                if (grp.length > 3) {
-                    const tabName = _uniqueSheetName(`${pfx}_${fdName}`, used);
-                    recordTabs.push({ tabName, isGrouped: true, grp });
-                    for (const rl of grp) rlTabMap[`${dir}||${fdName}||${rl.record_name || ""}`] = tabName;
-                } else {
-                    for (const rl of grp) {
-                        const recName = rl.record_name || fdName;
-                        const tabName = _uniqueSheetName(`${pfx}_${recName}`, used);
-                        recordTabs.push({ tabName, isGrouped: false, grp: [rl] });
-                        rlTabMap[`${dir}||${fdName}||${recName}`] = tabName;
-                    }
-                }
-            }
-
-            const overviewName = _uniqueSheetName("Overview", used);
-            const diffName = recordIoDiffs.length > 0 ? _uniqueSheetName("IO_Diff", used) : null;
-            const hasRedefTracks = nonRaw.some(rl => (rl.tracks || []).some(t => t && t.track_kind === "REDEFINES"));
-            const redefSheetName = hasRedefTracks ? _uniqueSheetName("Redefines_Overlays", used) : null;
-            const fullDictName = _uniqueSheetName("Full_Dictionary", used);
-
-            const ovHeaders = ["Program", "Direction", "File (FD)", "Record Name", "Source", "Length (Bytes)", "FD Mismatch", "DSN", "Worksheet Tab"];
-            const ovRows = nonRaw.map(rl => {
-                const dir = rl.direction || "UNKNOWN";
-                const srcLbl = (rl.associated_fd_record && rl.layout_source !== "FD_RECORD")
-                    ? `${rl.layout_source} (FD: ${rl.associated_fd_record})`
-                    : (rl.layout_source || "FD_RECORD");
-                const mismatch = rl.length_mismatch && rl.fd_byte_length ? `FD=${rl.fd_byte_length}B` : "";
-                const dirSt = dir === "INPUT" ? 7 : (dir === "OUTPUT" ? 9 : (dir === "I-O" ? 6 : 4));
-                return [
-                    [programId, dir, rl.fd_name || "", rl.record_name || "", srcLbl, Number(rl.byte_length) || 0, mismatch, (rl.dsns || []).join("; "), rlTabMap[`${dir}||${rl.fd_name || ""}||${rl.record_name || ""}`] || ""],
-                    [3, dirSt, 3, 2, 0, 10, mismatch ? 8 : 0, 3, 3],
-                ];
-            });
-            if (ovRows.length === 0) {
-                ovRows.push([[programId, "—", "No File Section records", "—", "—", rows.length, "", "", fullDictName], [0, 0, 0, 0, 0, 10, 0, 0, 0]]);
-            }
-            sheets.push({ name: overviewName, xml: _buildSheetXmlJs(ovHeaders, ovRows) });
-
-            if (diffName) {
-                const diffHeaders = [
-                    "Input Record", "Output Record", "Status",
-                    "In Pos", "In Len", "Input Field", "Input PIC", "In Type",
-                    "Out Pos", "Out Len", "Output Field", "Output PIC", "Out Type",
-                    "Change Summary",
-                ];
-                const stMap = { UNCHANGED: 4, TYPE_CHANGED: 6, MOVED_OR_RESIZED: 6, ADDED: 7, REMOVED: 8, REGROUPED: 9 };
-                const diffRows = [];
-                for (const summary of recordIoDiffs) {
-                    for (const d of (summary.rows || [])) {
-                        const st = d.status || "UNCHANGED";
-                        const base = st === "UNCHANGED" ? 4 : 0;
-                        const inPos = d.in_start !== null && d.in_start !== undefined
-                            ? (d.in_end > d.in_start ? `${d.in_start}-${d.in_end}` : String(d.in_start))
-                            : "";
-                        const outPos = d.out_start !== null && d.out_start !== undefined
-                            ? (d.out_end > d.out_start ? `${d.out_start}-${d.out_end}` : String(d.out_start))
-                            : "";
-                        diffRows.push([
-                            [
-                                summary.input_record || "", summary.output_record || "", st,
-                                inPos, d.in_length !== null && d.in_length !== undefined ? d.in_length : "", d.in_field_name || "", d.in_pic || "", d.in_fm_type || "",
-                                outPos, d.out_length !== null && d.out_length !== undefined ? d.out_length : "", d.out_field_name || "", d.out_pic || "", d.out_fm_type || "",
-                                d.change_summary || "",
-                            ],
-                            [3, 3, stMap[st] || 0, 3, 10, 3, 3, base, 3, 10, 3, 3, base, base],
-                        ]);
-                    }
-                }
-                sheets.push({ name: diffName, xml: _buildSheetXmlJs(diffHeaders, diffRows) });
-            }
-
-            for (const { tabName, isGrouped, grp } of recordTabs) {
-                const recHeaders = (isGrouped ? ["Record"] : []).concat([
-                    "Lvl", "Field Structure", "Range", "Len", "Type",
-                    "Picture", "Usage", "Occurs", "Initial Value", "Level 88 Conditions", "Where-Used",
-                ]);
-                const recRows = [];
-                const recOutlines = [];
-
-                for (const rl of grp) {
-                    const recName = rl.record_name || "";
-                    const treeRows = (rl.row_field_ids || [])
-                        .map(fid => rowsById[fid])
-                        .filter(mr => mr && !mr.in_redefines);
-
-                    if (treeRows.length > 0) {
-                        const minDepth = Math.min(...treeRows.map(m => Number(m.depth) || 0));
-                        const relDepths = treeRows.map(m => Math.max((Number(m.depth) || 0) - minDepth, 0));
-                        const prefixes = _buildTreePrefixesJs(relDepths);
-                        let leafIdx = 0;
-                        treeRows.forEach((mr, i) => {
-                            const relD = relDepths[i];
-                            const lvl = Number(mr.level) || 1;
-                            const pic = mr.pic || "";
-                            const bLen = Number(mr.byte_length) || 0;
-                            const sPos = Number(mr.start_pos) || 1;
-                            const ePos = Number(mr.end_pos) || sPos;
-                            const rangeTxt = ePos > sPos ? `${sPos}-${ePos}` : String(sPos);
-                            const isGroup = Boolean(mr.has_children) || (!pic && bLen > 0);
-                            const isFiller = Boolean(mr.is_filler);
-                            const fmT = isGroup ? "GROUP" : (mr.fm_type || "AN");
-                            const conds = (mr.conditions_88 || []).map(c => `${c.name || ""}=${(c.values || []).join(",")}`).join("; ");
-                            const refs = (mr.references || []).join("; ");
-
-                            let rowSt, nameSt, rangeSt, lenSt, typeSt;
-                            if (isGroup) {
-                                rowSt = lvl === 1 ? 17 : 2;
-                                nameSt = rowSt;
-                                rangeSt = rowSt;
-                                lenSt = rowSt;
-                                typeSt = 16;
-                            } else {
-                                const isZebra = (leafIdx % 2) === 1;
-                                leafIdx += 1;
-                                rowSt = isFiller ? 4 : (isZebra ? 13 : 0);
-                                nameSt = isFiller ? 4 : (isZebra ? 14 : 3);
-                                rangeSt = isZebra ? 19 : 18;
-                                lenSt = isZebra ? 21 : 20;
-                                typeSt = isFiller ? 4 : (isZebra ? 13 : 0);
-                            }
-
-                            const vals = (isGrouped ? [recName] : []).concat([
-                                String(lvl).padStart(2, "0"), `${prefixes[i]}${mr.name || ""}`, rangeTxt, bLen, fmT,
-                                pic, mr.usage || "DISPLAY", mr.occurs || "", mr.initial_value || "", conds, refs,
-                            ]);
-                            const styles = (isGrouped ? [3] : []).concat([
-                                rowSt, nameSt, rangeSt, lenSt, typeSt,
-                                nameSt, rowSt, rowSt, rowSt, rowSt, rowSt,
-                            ]);
-                            recRows.push([vals, styles]);
-                            recOutlines.push(Math.min(relD, 7));
-                        });
-                    } else {
-                        const slots = _getPrimarySlotsJs(rl);
-                        slots.forEach((slot, leafIdx) => {
-                            const lvl = Number(slot.level) || 1;
-                            const sPos = Number(slot.start_pos) || 1;
-                            const ePos = Number(slot.end_pos) || sPos;
-                            const bLen = Number(slot.byte_length) || 0;
-                            const rangeTxt = ePos > sPos ? `${sPos}-${ePos}` : String(sPos);
-                            const isFiller = Boolean(slot.is_filler);
-                            const isZebra = (leafIdx % 2) === 1;
-                            const rowSt = isFiller ? 4 : (isZebra ? 13 : 0);
-                            const nameSt = isFiller ? 4 : (isZebra ? 14 : 3);
-                            const vals = (isGrouped ? [recName] : []).concat([
-                                String(lvl).padStart(2, "0"), slot.field_name || "", rangeTxt, bLen, slot.fm_type || "AN",
-                                slot.pic || "", slot.usage || "DISPLAY", slot.occurs || "", "", "", "",
-                            ]);
-                            const styles = (isGrouped ? [3] : []).concat([
-                                rowSt, nameSt, isZebra ? 19 : 18, isZebra ? 21 : 20, rowSt,
-                                nameSt, rowSt, rowSt, rowSt, rowSt, rowSt,
-                            ]);
-                            recRows.push([vals, styles]);
-                            recOutlines.push(0);
-                        });
-                    }
-                }
-                sheets.push({ name: tabName, xml: _buildSheetXmlJs(recHeaders, recRows, recOutlines) });
-            }
-
-            if (redefSheetName) {
-                const redefHeaders = [
-                    "Direction", "File (FD)", "Record", "Overlay Target", "Target Span",
-                    "Lvl", "Field Structure", "Range", "Len", "Type",
-                    "Picture", "Usage", "Level 88 Conditions",
-                ];
-                const redefRows = [];
-                for (const rl of nonRaw) {
-                    const dir = rl.direction || "UNKNOWN";
-                    const fdName = rl.fd_name || "";
-                    const recName = rl.record_name || "";
-                    const recLen = Number(rl.byte_length) || 0;
-                    for (const trk of (rl.tracks || [])) {
-                        if (!trk || trk.track_kind !== "REDEFINES") continue;
-                        const targetLbl = trk.redefines_target || trk.label || "";
-                        const tStart = Number(trk.start_pos) || 1;
-                        const tEnd = Number(trk.end_pos) || tStart;
-                        const spanLbl = tEnd > tStart ? `${tStart}-${tEnd}` : String(tStart);
-                        const trkSlots = Array.isArray(trk.slots) ? trk.slots : [];
-                        const maxSlotEnd = trkSlots.reduce((mx, s) => Math.max(mx, Number(s.end_pos) || 0), 0);
-                        trkSlots.forEach((slot, idx) => {
-                            const mr = rowsById[slot.field_id || ""];
-                            const lvl = Number(slot.level) || 1;
-                            const isFiller = Boolean(slot.is_filler);
-                            const isZebra = (idx % 2) === 1;
-                            const sPos = Number(slot.start_pos) || 1;
-                            const ePos = Number(slot.end_pos) || sPos;
-                            const rangeTxt = ePos > sPos ? `${sPos}-${ePos}` : String(sPos);
-                            const stBase = isFiller ? 4 : (isZebra ? 13 : 0);
-                            const nameSt = isFiller ? 4 : (isZebra ? 14 : 3);
-                            const condSrc = slot.conditions_88 || (mr ? mr.conditions_88 : []) || [];
-                            const conds = condSrc.map(c => `${c.name || ""}=${(c.values || []).join(",")}`).join("; ");
-                            redefRows.push([
-                                [
-                                    dir, fdName, recName, targetLbl, spanLbl,
-                                    String(lvl).padStart(2, "0"), slot.field_name || "", rangeTxt, Number(slot.byte_length) || 0,
-                                    slot.fm_type || "AN", slot.pic || "", slot.usage || "DISPLAY", conds,
-                                ],
-                                [3, 3, 3, 5, 3, stBase, nameSt, isZebra ? 19 : 18, isZebra ? 21 : 20, stBase, nameSt, stBase, stBase],
-                            ]);
-                        });
-                        const expectedEnd = tEnd > 0 ? tEnd : recLen;
-                        if (maxSlotEnd > 0 && expectedEnd > maxSlotEnd) {
-                            const slackStart = maxSlotEnd + 1;
-                            const slackLen = expectedEnd - maxSlotEnd;
-                            redefRows.push([
-                                [
-                                    dir, fdName, recName, targetLbl, spanLbl,
-                                    "—", "TRAILING SLACK BYTES (unmapped)", `${slackStart}-${expectedEnd}`,
-                                    slackLen, "SLACK", `${slackLen}B slack`, "—", "",
-                                ],
-                                new Array(13).fill(8),
-                            ]);
-                        }
-                    }
-                }
-                sheets.push({ name: redefSheetName, xml: _buildSheetXmlJs(redefHeaders, redefRows) });
-            }
-
-            const fullHeaders = [
-                "Section", "Level", "Field Name", "FM Type", "Start Pos", "End Pos", "Byte Length",
-                "PIC", "USAGE", "Logical Type", "Occurs", "Redefines", "Initial Value", "Level 88 Conditions", "Where-Used", "Is Filler",
-            ];
-            const fullOutlines = [];
-            const fullRows = rows.map(r => {
-                const lvl = Number(r.level) || 1;
-                const depth = Number(r.depth) || 0;
-                const pic = r.pic || "";
-                const redef = r.redefines || "";
-                const isFiller = Boolean(r.is_filler);
-                const inRedef = Boolean(r.in_redefines);
-                fullOutlines.push(Math.min(Array.isArray(r.redefines_ancestors) ? r.redefines_ancestors.length : 0, 7));
-                const base = redef ? 5 : (isFiller ? 4 : (inRedef ? 11 : ((lvl === 1 || !pic) ? 2 : 0)));
-                const conds = (r.conditions_88 || []).map(c => `${c.name || ""}=${(c.values || []).join(",")}`).join("; ");
-                const refs = (r.references || []).join("; ");
-                return [
-                    [
-                        r.section || "", String(lvl).padStart(2, "0"), `${"  ".repeat(depth)}${r.name || ""}`,
-                        r.fm_type || "AN", Number(r.start_pos) || 1, Number(r.end_pos) || 1, Number(r.byte_length) || 0,
-                        pic, r.usage || "DISPLAY", r.logical_type || "", r.occurs || "", redef, r.initial_value || "",
-                        conds, refs, isFiller ? "True" : "False",
-                    ],
-                    [base, 3, 3, base, 10, 10, 10, 3, base, base, base, redef ? 5 : base, base, base, base, base],
-                ];
-            });
-            sheets.push({ name: fullDictName, xml: _buildSheetXmlJs(fullHeaders, fullRows, fullOutlines) });
-
-            const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="10"><font><sz val="10"/><color rgb="FF1A202C"/><name val="Calibri"/></font><font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><b/><sz val="10"/><color rgb="FF0F172A"/><name val="Calibri"/></font><font><sz val="10"/><color rgb="FF1A202C"/><name val="Consolas"/></font><font><i/><sz val="10"/><color rgb="FF64748B"/><name val="Calibri"/></font><font><b/><sz val="10"/><color rgb="FF3730A3"/><name val="Calibri"/></font><font><b/><sz val="10"/><color rgb="FF166534"/><name val="Calibri"/></font><font><sz val="10"/><color rgb="FF64748B"/><name val="Consolas"/></font><font><b/><sz val="10"/><color rgb="FF0F172A"/><name val="Consolas"/></font><font><b/><sz val="9"/><color rgb="FF475569"/><name val="Calibri"/></font></fonts><fills count="13"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1E293B"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF1F5F9"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF8FAFC"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFEEF2FF"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFE0E7FF"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFDCFCE7"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFF1F2"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFDBEAFE"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF8FAFC"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFAFCFF"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFE2E8F0"/></patternFill></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left/><right/><top/><bottom style="thin"><color rgb="FFE2E8F0"/></bottom><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="22"><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="3" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="4" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="5" fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="5" fillId="6" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="6" fillId="7" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="8" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="9" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="3" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf><xf numFmtId="0" fontId="4" fillId="10" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="0" fillId="11" borderId="1" xfId="0" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="3" fillId="11" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="3" fillId="11" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf><xf numFmtId="0" fontId="9" fillId="12" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="12" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="7" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf><xf numFmtId="0" fontId="7" fillId="11" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf><xf numFmtId="0" fontId="8" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf><xf numFmtId="0" fontId="8" fillId="11" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf></cellXfs></styleSheet>`;
-            const overrides = sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("");
-            const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${overrides}</Types>`;
-            const rootRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`;
-            const sheetTags = sheets.map((s, i) => `<sheet name="${_xmlEsc(s.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("");
-            const workbookXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${sheetTags}</sheets></workbook>`;
-            const wbRelTags = sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("");
-            const wbRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${wbRelTags}<Relationship Id="rId${sheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`;
-
-            const zipEntries = [
-                { name: "[Content_Types].xml", data: contentTypes },
-                { name: "_rels/.rels", data: rootRels },
-                { name: "xl/workbook.xml", data: workbookXml },
-                { name: "xl/_rels/workbook.xml.rels", data: wbRels },
-                { name: "xl/styles.xml", data: stylesXml },
-                ...sheets.map((s, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, data: s.xml })),
-            ];
-            return _buildZipStore(zipEntries);
+            return new Uint8Array(0);
         }
 
         if (typeof module !== "undefined" && module.exports) {
@@ -730,7 +237,7 @@
                 formatDataDictionaryCsv: formatDataDictionaryCsv,
                 formatRecordLayoutsCsv: formatRecordLayoutsCsv,
                 decodeSampleFieldValue: decodeSampleFieldValue,
-                buildDataDictionaryXlsxBytes: buildDataDictionaryXlsxBytes,
+                decodeBase64Bytes: decodeBase64Bytes,
             };
         }
         root.csvCell = csvCell;
@@ -738,7 +245,7 @@
         root.formatDataDictionaryCsv = formatDataDictionaryCsv;
         root.formatRecordLayoutsCsv = formatRecordLayoutsCsv;
         root.decodeSampleFieldValue = decodeSampleFieldValue;
-        root.buildDataDictionaryXlsxBytes = buildDataDictionaryXlsxBytes;
+        root.decodeBase64Bytes = decodeBase64Bytes;
 
         if (typeof document === "undefined") {
             return;
@@ -753,7 +260,8 @@
         const recordViewDirection = document.getElementById('recordViewDirection');
         const recordViewTitle = document.getElementById('recordViewTitle');
         const recordViewSubtitle = document.getElementById('recordViewSubtitle');
-        const recordTrackSwitcher = document.getElementById('recordTrackSwitcher');
+        const recordTrackWrap = document.getElementById('recordTrackWrap');
+        const recordTrackSelect = document.getElementById('recordTrackSelect');
         const rows = document.querySelectorAll('#dictTableBody tr');
         const collapsedRecordGroups = new Set();
         let activeRecordTrackIdx = 0;
@@ -798,6 +306,9 @@
 
         const embeddedCopybooksEl = document.getElementById('embeddedRootCopybooks');
         const embeddedRootCopybooks = embeddedCopybooksEl ? JSON.parse(embeddedCopybooksEl.textContent || '{}') : {};
+
+        const embeddedXlsxBase64El = document.getElementById('embeddedXlsxBase64');
+        const embeddedXlsxBase64 = embeddedXlsxBase64El ? JSON.parse(embeddedXlsxBase64El.textContent || '""') : '';
 
         const btnExportMenu = document.getElementById('btnExportMenu');
         const exportDropdown = document.getElementById('exportDropdown');
@@ -1082,26 +593,26 @@
                         const targetName = activeTrack.redefines_target || selRec.record_name || "";
                         const spanTxt = `${activeTrack.start_pos || 1}\u2013${activeTrack.end_pos || selRec.byte_length || 0}`;
                         const slackBadge = slackInfo
-                            ? `<span class="slack-banner">Alt is ${slackInfo.len}B shorter &mdash; Bytes ${slackInfo.start}\u2013${slackInfo.end} trailing slack</span>`
-                            : `<span class="exact-banner">Exact span match</span>`;
-                        recordViewSubtitle.innerHTML = `<span class="redef-banner mono">REDEFINES ${_escHtml(targetName)} &middot; Bytes ${spanTxt}</span> ${slackBadge}`;
+                            ? ` <span class="slack-banner">Alt is ${slackInfo.len}B shorter \u2014 Bytes ${slackInfo.start}\u2013${slackInfo.end} trailing slack</span>`
+                            : "";
+                        recordViewSubtitle.innerHTML = `<span class="redef-banner mono">REDEFINES ${_escHtml(targetName)} \u00B7 Bytes ${spanTxt}</span>${slackBadge}`;
                     } else {
                         recordViewSubtitle.textContent = `${selRec.byte_length || 0} bytes`;
                     }
                 }
-                if (recordTrackSwitcher) {
+                if (recordTrackWrap && recordTrackSelect) {
                     if (tracks.length > 1) {
-                        recordTrackSwitcher.hidden = false;
-                        recordTrackSwitcher.innerHTML = tracks.map((t, idx) => {
-                            const isAlt = t.track_kind === "REDEFINES";
+                        recordTrackWrap.hidden = false;
+                        recordTrackSelect.innerHTML = tracks.map((t, idx) => {
                             const lbl = t.track_kind === "PRIMARY"
                                 ? `Primary Layout (${t.start_pos}-${t.end_pos})`
-                                : (t.label || `Alt ${idx}`);
-                            return `<button type="button" class="record-track-pill${isAlt ? " alt-track" : ""}${idx === activeRecordTrackIdx ? " active" : ""}" data-track-idx="${idx}">${_escHtml(lbl)}</button>`;
+                                : (t.label || `Alternate ${idx}`);
+                            return `<option value="${idx}">${_escHtml(lbl)}</option>`;
                         }).join("");
+                        recordTrackSelect.value = String(activeRecordTrackIdx);
                     } else {
-                        recordTrackSwitcher.hidden = true;
-                        recordTrackSwitcher.innerHTML = "";
+                        recordTrackWrap.hidden = true;
+                        recordTrackSelect.innerHTML = "";
                     }
                 }
             }
@@ -1216,10 +727,11 @@
                     ? `<span class="group-lbl">GROUP</span>`
                     : `<span class="type-pill">${_escHtml(it.lType)}</span>`;
 
+                const treeGuidesHtml = guidesHtml ? `<div class="tree-guides" aria-hidden="true">${guidesHtml}</div>` : "";
                 htmlParts.push(
                     `<tr class="${rowCls.join(" ")}" style="${show ? "" : "display:none;"}" data-group-uid="${isGroupRow ? _escHtml(it.uid) : ""}" data-row-index="${rowIndex}" data-section="FILE: ${_escHtml(selRec.fd_name || "")}" data-program-id="${_escHtml(progId)}" data-field-id="${_escHtml(it.fid)}" data-root-field-id="${_escHtml(it.rootFid)}" data-start-pos="${it.sPos}" data-end-pos="${it.ePos}" data-fm-type="${_escHtml(it.fmType)}" data-name="${_escHtml(it.name.toUpperCase())}" data-var-name="${_escHtml(it.name)}" data-path="${_escHtml(it.qname.toUpperCase())}" data-type="${_escHtml(it.lType)}" data-pic="${_escHtml(it.pic)}" data-usage="${_escHtml(it.usage)}" data-byte-length="${it.bLen}" data-start-line="${_escHtml(it.sLine)}" data-end-line="${_escHtml(it.eLine)}">` +
                     `<td class="text-center font-mono"><span class="lvl-pill">${_escHtml(lvlDisplay)}</span></td>` +
-                    `<td><div class="tree-node">${guidesHtml}<div class="tree-label-wrap"><span class="field-name font-mono">${_escHtml(it.name)}</span>${collapsedBadge}${blastBtn}${occursBadge}</div></div>${condHtml}</td>` +
+                    `<td class="tree-cell-td"><div class="tree-cell-wrap">${treeGuidesHtml}<div class="tree-content"><div class="tree-label-wrap"><span class="field-name font-mono">${_escHtml(it.name)}</span>${collapsedBadge}${blastBtn}${occursBadge}</div>${condHtml}</div></div></td>` +
                     `<td class="text-right font-mono range-text zone-gap" title="0-based offset: ${Math.max(it.sPos - 1, 0)}">${posText}</td>` +
                     `<td class="text-right font-mono len-val">${it.bLen}</td>` +
                     `<td class="text-center zone-gap">${typeBadge}</td>` +
@@ -1236,11 +748,9 @@
             recordByteMapBody.hidden = false;
         }
 
-        if (recordTrackSwitcher) {
-            recordTrackSwitcher.addEventListener("click", (e) => {
-                const pill = e.target.closest(".record-track-pill");
-                if (!pill) return;
-                const idx = parseInt(pill.getAttribute("data-track-idx"), 10);
+        if (recordTrackSelect) {
+            recordTrackSelect.addEventListener("change", () => {
+                const idx = parseInt(recordTrackSelect.value, 10);
                 if (!isNaN(idx)) {
                     activeRecordTrackIdx = idx;
                     filterRows();
@@ -1360,6 +870,7 @@
         function openDictCodePane() {
             if (!dictCodePane || !dictSplitter) return;
             isCodeSplitOpen = true;
+            if (dictWorkspace) dictWorkspace.classList.add("code-open");
             dictCodePane.style.display = "flex";
             dictSplitter.style.display = "flex";
 
@@ -1379,6 +890,7 @@
         function closeDictCodePane() {
             if (!dictCodePane || !dictSplitter) return;
             isCodeSplitOpen = false;
+            if (dictWorkspace) dictWorkspace.classList.remove("code-open");
             dictCodePane.style.display = "none";
             dictSplitter.style.display = "none";
             if (dictTableContainer) dictTableContainer.style.flex = "1 1 0px";
@@ -1718,12 +1230,8 @@
         if (btnExportXlsx) {
             btnExportXlsx.addEventListener("click", () => {
                 closeExportDropdown();
-                const bytes = buildDataDictionaryXlsxBytes({
-                    programId: getProgramSlug(),
-                    rows: embeddedDictionaryRows,
-                    recordLayouts: embeddedRecordLayouts,
-                    recordIoDiffs: embeddedRecordIoDiffs,
-                });
+                if (!embeddedXlsxBase64) return;
+                const bytes = decodeBase64Bytes(embeddedXlsxBase64);
                 triggerFileDownload(
                     `${getProgramSlug()}_data_dictionary.xlsx`,
                     bytes,

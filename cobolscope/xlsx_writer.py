@@ -111,7 +111,7 @@ def _styles_xml() -> str:
   <cellStyleXfs count="1">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>
   </cellStyleXfs>
-  <cellXfs count="22">
+  <cellXfs count="34">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
     <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
     <xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
@@ -134,6 +134,18 @@ def _styles_xml() -> str:
     <xf numFmtId="0" fontId="7" fillId="11" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
     <xf numFmtId="0" fontId="8" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
     <xf numFmtId="0" fontId="8" fillId="11" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="3" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" indent="2"/></xf>
+    <xf numFmtId="0" fontId="3" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" indent="4"/></xf>
+    <xf numFmtId="0" fontId="3" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" indent="6"/></xf>
+    <xf numFmtId="0" fontId="3" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" indent="8"/></xf>
+    <xf numFmtId="0" fontId="3" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" indent="10"/></xf>
+    <xf numFmtId="0" fontId="3" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" indent="12"/></xf>
+    <xf numFmtId="0" fontId="3" fillId="11" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" indent="2"/></xf>
+    <xf numFmtId="0" fontId="3" fillId="11" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" indent="4"/></xf>
+    <xf numFmtId="0" fontId="3" fillId="11" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" indent="6"/></xf>
+    <xf numFmtId="0" fontId="3" fillId="11" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" indent="8"/></xf>
+    <xf numFmtId="0" fontId="3" fillId="11" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" indent="10"/></xf>
+    <xf numFmtId="0" fontId="3" fillId="11" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" indent="12"/></xf>
   </cellXfs>
 </styleSheet>
 """
@@ -158,8 +170,8 @@ def _build_sheet_xml(
                     max_widths[idx] = len(s)
 
     cols_xml = "".join(
-        f'<col min="{i + 1}" max="{i + 1}" width="{max(8, min(54, w + 3))}" customWidth="1"/>'
-        for i, w in enumerate(max_widths)
+        f'<col min="{i + 1}" max="{i + 1}" width="{max(8, min(58, w + (12 if h == "Field Structure" else 3)))}" customWidth="1"/>'
+        for i, (h, w) in enumerate(zip(headers, max_widths))
     )
 
     sheet_views = (
@@ -220,38 +232,6 @@ def _build_sheet_xml(
         f"{af_xml}"
         "</worksheet>"
     )
-
-
-def _build_tree_prefixes(depths: Sequence[int]) -> List[str]:
-    """Computes Unicode box-drawing tree prefixes (│  , ├─ , └─ ) for sequential tree depths."""
-    n = len(depths)
-    prefixes: List[str] = []
-    for i, d in enumerate(depths):
-        if d <= 0:
-            prefixes.append("")
-            continue
-        parts: List[str] = []
-        # For each ancestor level 1..d-1, check if there is another sibling at that level before depth drops below it
-        for anc_lvl in range(1, d):
-            has_more = False
-            for j in range(i + 1, n):
-                if depths[j] < anc_lvl:
-                    break
-                if depths[j] == anc_lvl:
-                    has_more = True
-                    break
-            parts.append("│  " if has_more else "   ")
-        # Immediate connector at depth d
-        is_last = True
-        for j in range(i + 1, n):
-            if depths[j] < d:
-                break
-            if depths[j] == d:
-                is_last = False
-                break
-        parts.append("└─ " if is_last else "├─ ")
-        prefixes.append("".join(parts))
-    return prefixes
 
 
 def _get_primary_slots(rl: Any) -> List[Any]:
@@ -426,9 +406,7 @@ def build_data_dictionary_xlsx(
             if tree_rows:
                 min_depth = min(_get_attr(mr, "depth", 0) for mr in tree_rows)
                 rel_depths = [max(_get_attr(mr, "depth", 0) - min_depth, 0) for mr in tree_rows]
-                tree_prefixes = _build_tree_prefixes(rel_depths)
-                leaf_idx = 0
-                for mr, rel_d, t_pfx in zip(tree_rows, rel_depths, tree_prefixes):
+                for mr, rel_d in zip(tree_rows, rel_depths):
                     lvl = _get_attr(mr, "level", 1)
                     name = _get_attr(mr, "name", "")
                     pic = _get_attr(mr, "pic", "")
@@ -448,27 +426,20 @@ def build_data_dictionary_xlsx(
                     )
                     refs = "; ".join(_get_attr(mr, "references", []) or [])
 
-                    if is_group:
-                        row_st = STYLE_ROOT if lvl == 1 else STYLE_GROUP
-                        name_st = STYLE_ROOT if lvl == 1 else STYLE_GROUP
-                        range_st = row_st
-                        len_st = row_st
-                        type_st = STYLE_GROUP_LABEL
-                    else:
-                        is_zebra = (leaf_idx % 2) == 1
-                        leaf_idx += 1
-                        row_st = STYLE_MUTED if is_filler else (STYLE_ZEBRA if is_zebra else STYLE_DEFAULT)
-                        name_st = STYLE_MUTED if is_filler else (STYLE_ZEBRA_MONO if is_zebra else STYLE_MONO)
-                        range_st = STYLE_RANGE_ZEBRA if is_zebra else STYLE_RANGE_MUTED
-                        len_st = STYLE_LEN_ZEBRA if is_zebra else STYLE_LEN_BOLD
-                        type_st = STYLE_MUTED if is_filler else (STYLE_ZEBRA if is_zebra else STYLE_DEFAULT)
+                    is_zebra = (len(rec_rows_xml) % 2) == 1
+                    row_st = STYLE_MUTED if (is_filler and not is_group) else (STYLE_ZEBRA if is_zebra else STYLE_DEFAULT)
+                    name_st = STYLE_MUTED if (is_filler and not is_group) else (STYLE_ZEBRA_MONO if is_zebra else STYLE_MONO)
+                    struct_st = ((28 if is_zebra else 22) + min(rel_d, 6) - 1) if (rel_d > 0 and not (is_filler and not is_group)) else name_st
+                    range_st = STYLE_RANGE_ZEBRA if is_zebra else STYLE_RANGE_MUTED
+                    len_st = STYLE_LEN_ZEBRA if is_zebra else STYLE_LEN_BOLD
+                    type_st = STYLE_GROUP_LABEL if is_group else row_st
 
                     vals = ([rec_name] if is_grouped else []) + [
-                        f"{lvl:02d}", f"{t_pfx}{name}", range_txt, b_len, fm_t,
+                        f"{lvl:02d}", name, range_txt, b_len, fm_t,
                         pic, usage, occurs, init_v, conds, refs,
                     ]
                     styles = ([STYLE_MONO] if is_grouped else []) + [
-                        row_st, name_st, range_st, len_st, type_st,
+                        row_st, struct_st, range_st, len_st, type_st,
                         name_st, row_st, row_st, row_st, row_st, row_st,
                     ]
                     rec_rows_xml.append((vals, styles))

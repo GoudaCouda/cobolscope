@@ -140,7 +140,10 @@
                 <span class="record-view-title font-mono" id="recordViewTitle"></span>
                 <span class="meta-text" id="recordViewSubtitle"></span>
             </div>
-            <div id="recordTrackSwitcher" class="record-track-pills" hidden></div>
+            <label id="recordTrackWrap" class="record-track-wrap" hidden>
+                <span class="record-track-label">Layout</span>
+                <select id="recordTrackSelect" class="filter-select record-track-select"></select>
+            </label>
         </div>
 
         <div id="sampleRecordBar" class="sample-decoder-bar" hidden>
@@ -171,27 +174,33 @@
                         {% set is_grp = r.has_children %}
                         <tr class="{% if r.level == 1 %}row-root{% elif is_grp %}row-group{% else %}row-leaf{% endif %}{% if r.is_05_break %} row-sec-break{% endif %}{% if r.is_filler %} filler-row{% endif %}{% if r.in_redefines %} redefines-member-row{% endif %}{% if r.is_redefines_root %} redefines-root-row{% endif %} dict-row-clickable" data-row-index="{{ loop.index0 }}" data-section="{{ r.section }}" data-program-id="{{ program.program_id }}" data-field-id="{{ r.id }}" data-root-field-id="{{ r.root_field_id }}" data-group-uid="{{ r.id if is_grp else '' }}" data-group-ancestors="{{ r.group_ancestors | join(',') }}" data-redef-ancestors="{{ r.redefines_ancestors | join(',') }}" data-start-pos="{{ r.start_pos }}" data-end-pos="{{ r.end_pos }}" data-fm-type="{{ r.fm_type }}" data-name="{{ r.name | upper }}" data-var-name="{{ r.name }}" data-path="{{ r.qualified_name | upper }}" data-type="{{ r.logical_type }}" data-pic="{{ r.pic }}" data-usage="{{ r.usage }}" data-byte-length="{{ r.byte_length }}" data-start-line="{{ r.start_line or '' }}" data-end-line="{{ r.end_line or '' }}">
                             <td class="text-center font-mono"><span class="lvl-pill">{{ "%02d" | format(r.level) }}</span></td>
-                            <td>
-                                <div class="tree-node">
-                                    {% for g in r.tree_guides %}
-                                    <span class="tree-guide-col{% if g %} {{ g }}{% endif %}"></span>
-                                    {% endfor %}
-                                    <div class="tree-label-wrap">
-                                        <span class="field-name font-mono">{{ r.name }}</span>
-                                        {% if is_grp and r.child_count > 0 %}<span class="collapsed-pill" hidden>{{ r.child_count }} hidden</span>{% endif %}
-                                        {% if not r.is_filler %}<button type="button" class="btn-field-blast" title="Analyze Expansion Blast Radius">Blast Radius</button>{% endif %}
-                                        {% if r.redefines %}<span class="badge badge-redefines">REDEFINES {{ r.redefines }}</span>{% endif %}
-                                        {% if r.occurs_str %}<span class="badge badge-occurs">OCCURS {{ r.occurs_str }}</span>{% endif %}
-                                        {% if r.value %}<span class="badge badge-value">VALUE {{ r.value }}</span>{% endif %}
+                            <td class="tree-cell-td">
+                                <div class="tree-cell-wrap">
+                                    {% if r.tree_guides %}
+                                    <div class="tree-guides" aria-hidden="true">
+                                        {% for g in r.tree_guides %}
+                                        <span class="tree-guide-col{% if g %} {{ g }}{% endif %}"></span>
+                                        {% endfor %}
+                                    </div>
+                                    {% endif %}
+                                    <div class="tree-content">
+                                        <div class="tree-label-wrap">
+                                            <span class="field-name font-mono">{{ r.name }}</span>
+                                            {% if is_grp and r.child_count > 0 %}<span class="collapsed-pill" hidden>{{ r.child_count }} hidden</span>{% endif %}
+                                            {% if not r.is_filler %}<button type="button" class="btn-field-blast" title="Analyze Expansion Blast Radius">Blast Radius</button>{% endif %}
+                                            {% if r.redefines %}<span class="badge badge-redefines">REDEFINES {{ r.redefines }}</span>{% endif %}
+                                            {% if r.occurs_str %}<span class="badge badge-occurs">OCCURS {{ r.occurs_str }}</span>{% endif %}
+                                            {% if r.value %}<span class="badge badge-value">VALUE {{ r.value }}</span>{% endif %}
+                                        </div>
+                                        {% if r.conditions_88 %}
+                                        <div class="cond88-block">
+                                            {% for c in r.conditions_88 %}
+                                            <div class="cond88-item"><b>88 {{ c['name'] }}:</b> {{ c['values'] | join(', ') }}</div>
+                                            {% endfor %}
+                                        </div>
+                                        {% endif %}
                                     </div>
                                 </div>
-                                {% if r.conditions_88 %}
-                                <div class="cond88-block" style="margin-left: {{ r.depth * 18 }}px;">
-                                    {% for c in r.conditions_88 %}
-                                    <div class="cond88-item"><b>88 {{ c['name'] }}:</b> {{ c['values'] | join(', ') }}</div>
-                                    {% endfor %}
-                                </div>
-                                {% endif %}
                             </td>
                             <td class="text-right font-mono range-text zone-gap" title="0-based offset: {{ r.byte_offset }}">{{ r.start_pos }}{% if r.end_pos > r.start_pos %}-{{ r.end_pos }}{% endif %}</td>
                             <td class="text-right font-mono len-val">{{ r.byte_length }}</td>
@@ -288,6 +297,7 @@
     <script id="embeddedRecordLayouts" type="application/json">{{ record_layouts | tojson }}</script>
     <script id="embeddedRecordIoDiffs" type="application/json">{{ record_io_diffs | tojson }}</script>
     <script id="embeddedRootCopybooks" type="application/json">{{ root_copybooks | tojson }}</script>
+    <script id="embeddedXlsxBase64" type="application/json">{{ xlsx_base64 | tojson }}</script>
 
     <script>
         if (window.self !== window.top) {

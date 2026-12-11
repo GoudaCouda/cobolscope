@@ -554,7 +554,8 @@ class TestRecordLayouts(unittest.TestCase):
         self.assertIn('id="btnExportDictCsv"', html_out)
         self.assertIn('id="sampleRecordBar"', html_out)
         self.assertIn('id="recordViewBar"', html_out)
-        self.assertIn('id="recordTrackSwitcher"', html_out)
+        self.assertIn('id="recordTrackSelect"', html_out)
+        self.assertNotIn("Exact span match", html_out)
         self.assertIn('id="recordByteMapBody"', html_out)
         self.assertIn("tree-guide-col", html_out)
         self.assertIn("group-lbl", html_out)
@@ -564,6 +565,10 @@ class TestRecordLayouts(unittest.TestCase):
             self.assertNotIn(yellow_hex.lower(), html_out.lower())
         self.assertIn('id="embeddedRecordIoDiffs"', html_out)
         self.assertIn('id="embeddedRootCopybooks"', html_out)
+        self.assertIn('id="embeddedXlsxBase64"', html_out)
+        self.assertIn("tree-cell-td", html_out)
+        self.assertIn("tree-cell-wrap", html_out)
+        self.assertIn("tree-guides", html_out)
         self.assertIn('id="embeddedRecordLayouts"', html_out)
         self.assertIn('id="embeddedDictionaryRows"', html_out)
         self.assertIn("__RECORD__:", html_out)
@@ -604,8 +609,8 @@ class TestRecordLayouts(unittest.TestCase):
         self.assertIn("End Pos", parsed_vert[0])
         self.assertIn("FM Type", parsed_vert[0])
 
-        # Exact byte-for-byte parity + Node.js .xlsx + live sample decoder tests
-        ctx = gen._build_context()
+        # Exact byte-for-byte parity + Node.js embedded .xlsx decode + live sample decoder tests
+        ctx = gen._build_context(include_xlsx=True)
         table_js = Path("cobolscope/templates/data_dictionary/table.js.j2").resolve()
         sample_line = "CUST000001".ljust(50) + "BODY".ljust(48) + "A"
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -617,7 +622,7 @@ class TestRecordLayouts(unittest.TestCase):
                     "programId": model.program_id,
                     "dictionary_rows": ctx["dictionary_rows"],
                     "record_layouts": ctx["record_layouts"],
-                    "record_io_diffs": ctx["record_io_diffs"],
+                    "xlsx_base64": ctx["xlsx_base64"],
                 }),
                 encoding="utf-8",
             )
@@ -626,12 +631,7 @@ class TestRecordLayouts(unittest.TestCase):
 const fs = require("fs");
 const mod = require({json.dumps(str(table_js))});
 const payload = JSON.parse(fs.readFileSync({json.dumps(str(payload_path))}, "utf-8"));
-const xlsxBytes = mod.buildDataDictionaryXlsxBytes({{
-  programId: payload.programId,
-  rows: payload.dictionary_rows,
-  recordLayouts: payload.record_layouts,
-  recordIoDiffs: payload.record_io_diffs,
-}});
+const xlsxBytes = mod.decodeBase64Bytes(payload.xlsx_base64);
 fs.writeFileSync({json.dumps(str(js_xlsx_path))}, Buffer.from(xlsxBytes));
 
 const statRow = payload.dictionary_rows.find(r => r.name === "WS-IN-STAT");
@@ -665,9 +665,10 @@ console.log(JSON.stringify({{
         self.assertEqual(out["decAmt"]["kind"], "binary")
         self.assertEqual(out["decSpaces"]["kind"], "spaces")
 
-        # Validate both Python and JS .xlsx archives via zipfile + XML
+        # Guaranteed byte-for-byte parity between Python .xlsx and HTML-embedded .xlsx
         py_xlsx_bytes = gen.to_xlsx_bytes()
-        for label, xbytes in [("python", py_xlsx_bytes), ("js", js_xlsx_bytes)]:
+        self.assertEqual(js_xlsx_bytes, py_xlsx_bytes)
+        for label, xbytes in [("python", py_xlsx_bytes)]:
             with zipfile.ZipFile(io.BytesIO(xbytes), "r") as zf:
                 names = set(zf.namelist())
                 self.assertIn("xl/workbook.xml", names, label)
@@ -874,17 +875,20 @@ console.log(JSON.stringify({{
                 el.attrib["name"]
                 for el in wb.findall(".//{http://schemas.openxmlformats.org/spreadsheetml/2006/main}sheet")
             ]
+            styles_xml = zf.read("xl/styles.xml").decode("utf-8")
+            self.assertIn('indent="2"', styles_xml)
+            self.assertIn('indent="4"', styles_xml)
             idx = sheet_names.index("IN_WS-GRP-REC") + 1
             xml_txt = zf.read(f"xl/worksheets/sheet{idx}.xml").decode("utf-8")
             self.assertIn('<outlinePr summaryBelow="0"/>', xml_txt)
             self.assertIn('outlineLevel="1"', xml_txt)
             self.assertIn('outlineLevel="2"', xml_txt)
             self.assertIn("GROUP", xml_txt)
-            self.assertIn("├─", xml_txt)
-            self.assertIn("└─", xml_txt)
-            self.assertIn("HDR-A", xml_txt)
-            self.assertIn("HDR-B", xml_txt)
-            self.assertIn("TAIL-X", xml_txt)
+            self.assertNotIn("├─", xml_txt)
+            self.assertNotIn("└─", xml_txt)
+            self.assertIn(">HDR-A<", xml_txt)
+            self.assertIn(">HDR-B<", xml_txt)
+            self.assertIn(">TAIL-X<", xml_txt)
 
 
 if __name__ == "__main__":

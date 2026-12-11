@@ -5,6 +5,7 @@ developer-grade data dictionaries across Markdown, HTML, CSV, and JSON formats.
 """
 
 from __future__ import annotations
+import base64
 import csv
 import io
 import json
@@ -456,7 +457,7 @@ class DataDictionaryGenerator:
                 redef_ancestors=child_ancestors,
             )
 
-    def _build_context(self) -> Dict[str, Any]:
+    def _build_context(self, include_xlsx: bool = False) -> Dict[str, Any]:
         """Assembles data context for Jinja2 template rendering."""
         total_fields = len(self.rows)
         total_88s = sum(len(r.conditions_88) for r in self.rows)
@@ -554,6 +555,7 @@ class DataDictionaryGenerator:
             "record_layouts": [rl.model_dump(mode="json") for rl in self.record_layouts],
             "record_io_diffs": [d.model_dump(mode="json") for d in self.record_io_diffs],
             "root_copybooks": self.root_copybooks,
+            "xlsx_base64": base64.b64encode(self.to_xlsx_bytes()).decode("ascii") if include_xlsx else "",
             "fd_directions": self.fd_directions,
             "record_filter_groups": record_filter_groups,
             "memory_sections": memory_sections,
@@ -571,7 +573,7 @@ class DataDictionaryGenerator:
         """Renders an interactive, searchable standalone HTML data dictionary via Jinja2."""
         env = get_jinja_env()
         template = env.get_template("data_dictionary.html.j2")
-        return template.render(self._build_context())
+        return template.render(self._build_context(include_xlsx=True))
 
     def to_csv(self) -> str:
         """Renders flat CSV table suitable for spreadsheet import."""
