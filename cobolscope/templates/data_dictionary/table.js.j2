@@ -344,7 +344,7 @@
             return candidate;
         }
 
-        function _buildSheetXmlJs(headers, rowsWithStyles, outlineLevels) {
+        function _buildSheetXmlJs(headers, rowsWithStyles, outlineLevels, mergeCells) {
             const widths = headers.map(h => String(h).length);
             for (const [vals] of rowsWithStyles) {
                 vals.forEach((v, idx) => {
@@ -379,7 +379,31 @@
 
             const lastCol = _colLetter(Math.max(headers.length, 1));
             const lastRow = Math.max(rowsWithStyles.length + 1, 1);
-            return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${sheetPrXml}<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${colsXml}</cols><sheetData>${rowParts.join("")}</sheetData><autoFilter ref="A1:${lastCol}${lastRow}"/></worksheet>`;
+            const mergesXml = (Array.isArray(mergeCells) && mergeCells.length > 0)
+                ? `<mergeCells count="${mergeCells.length}">${mergeCells.map(m => `<mergeCell ref="${m}"/>`).join("")}</mergeCells>`
+                : "";
+            return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${sheetPrXml}<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${colsXml}</cols><sheetData>${rowParts.join("")}</sheetData>${mergesXml}<autoFilter ref="A1:${lastCol}${lastRow}"/></worksheet>`;
+        }
+
+        function _extractParentGroupJs(qualifiedName, rootRecordName) {
+            const parts = String(qualifiedName || "").split(".").map(s => s.trim()).filter(Boolean);
+            const rootUp = String(rootRecordName || "").toUpperCase();
+            if (parts.length <= 2) {
+                if (parts.length === 2 && rootUp && parts[0].toUpperCase() !== rootUp) {
+                    return parts[0];
+                }
+                return "";
+            }
+            const mid = (rootUp && parts[0].toUpperCase() === rootUp) ? parts.slice(1, -1) : parts.slice(0, -1);
+            return mid.join(" > ");
+        }
+
+        function _getPrimarySlotsJs(rl) {
+            const tracks = Array.isArray(rl && rl.tracks) ? rl.tracks : [];
+            const prim = tracks.find(t => t && t.track_kind === "PRIMARY");
+            if (prim && Array.isArray(prim.slots)) return prim.slots;
+            if (tracks.length > 0 && Array.isArray(tracks[0].slots)) return tracks[0].slots;
+            return [];
         }
 
         function buildDataDictionaryXlsxBytes(payload) {
@@ -426,6 +450,8 @@
 
             const overviewName = _uniqueSheetName("Overview", used);
             const diffName = recordIoDiffs.length > 0 ? _uniqueSheetName("IO_Diff", used) : null;
+            const hasRedefTracks = nonRaw.some(rl => (rl.tracks || []).some(t => t && t.track_kind === "REDEFINES"));
+            const redefSheetName = hasRedefTracks ? _uniqueSheetName("Redefines_Overlays", used) : null;
             const fullDictName = _uniqueSheetName("Full_Dictionary", used);
 
             const ovHeaders = ["Program", "Direction", "File (FD)", "Record Name", "Source", "Length (Bytes)", "FD Mismatch", "DSN", "Worksheet Tab"];
@@ -481,43 +507,110 @@
 
             for (const { tabName, isGrouped, grp } of recordTabs) {
                 const recHeaders = (isGrouped ? ["Record"] : []).concat([
-                    "Ref", "Level", "Field Name", "Type", "Start", "End", "Length",
-                    "Picture", "Usage", "Redefines", "Occurs", "Initial Value", "Level 88 Conditions", "Where-Used",
+                    "Ref", "Group", "Lvl", "Field Name", "Type", "Start", "End", "Length",
+                    "Picture", "Usage", "Occurs", "Initial Value", "Level 88 Conditions", "Where-Used",
                 ]);
+                const groupCol1Based = isGrouped ? 3 : 2;
+                const groupColLetter = _colLetter(groupCol1Based);
                 const recRows = [];
-                const recOutlines = [];
+                const recMerges = [];
+                let runKey = null;
+                let runStartRow = 0;
+
+                const flushMerge = (endRowNum) => {
+                    if (runKey !== null && runKey[1] && endRowNum > runStartRow) {
+                        recMerges.push(`${groupColLetter}${runStartRow}:${groupColLetter}${endRowNum}`);
+                    }
+                };
+
                 for (const rl of grp) {
-                    const matched = (rl.row_field_ids || []).map(fid => rowsById[fid]).filter(Boolean);
-                    if (matched.length > 0) {
-                        const minDepth = Math.min(...matched.map(m => Number(m.depth) || 0));
-                        matched.forEach((mr, idx) => {
-                            const lvl = Number(mr.level) || 1;
-                            const depth = Math.max((Number(mr.depth) || 0) - minDepth, 0);
-                            const pic = mr.pic || "";
-                            const bLen = Number(mr.byte_length) || 0;
-                            const redef = mr.redefines || "";
-                            const isFiller = Boolean(mr.is_filler);
-                            const isGroup = !pic && bLen > 0;
-                            const inRedef = Boolean(mr.in_redefines);
-                            const oLvl = Math.min(Array.isArray(mr.redefines_ancestors) ? mr.redefines_ancestors.length : 0, 7);
-                            const rowSt = redef ? 5 : (isFiller ? 4 : (inRedef ? 11 : ((lvl === 1 || isGroup) ? 2 : 0)));
-                            const nameSt = redef ? 5 : (isFiller ? 4 : (inRedef ? 11 : ((lvl === 1 || isGroup) ? 2 : 3)));
-                            const conds = (mr.conditions_88 || []).map(c => `${c.name || ""}=${(c.values || []).join(",")}`).join("; ");
-                            const refs = (mr.references || []).join("; ");
-                            const vals = (isGrouped ? [rl.record_name || ""] : []).concat([
-                                idx + 1, String(lvl).padStart(2, "0"), `${"  ".repeat(depth)}${mr.name || ""}`, mr.fm_type || "AN",
-                                Number(mr.start_pos) || 1, Number(mr.end_pos) || 1, bLen, pic, mr.usage || "DISPLAY",
-                                redef, mr.occurs || "", mr.initial_value || "", conds, refs,
+                    const recName = rl.record_name || "";
+                    let slots = _getPrimarySlotsJs(rl);
+                    if (slots.length === 0) {
+                        slots = (rl.row_field_ids || [])
+                            .map(fid => rowsById[fid])
+                            .filter(mr => mr && !mr.in_redefines);
+                    }
+                    slots.forEach((slot, idx) => {
+                        const fid = slot.field_id || slot.id || "";
+                        const mr = rowsById[fid];
+                        const lvl = Number(slot.level !== undefined ? slot.level : (mr ? mr.level : 1)) || 1;
+                        const name = slot.field_name || slot.name || "";
+                        const qname = slot.qualified_name || (mr ? mr.qualified_name : "") || "";
+                        const grpLabel = _extractParentGroupJs(qname, recName);
+                        const pic = slot.pic || "";
+                        const bLen = Number(slot.byte_length) || 0;
+                        const isFiller = Boolean(slot.is_filler);
+                        const rowSt = isFiller ? 4 : 0;
+                        const nameSt = isFiller ? 4 : 3;
+                        const grpSt = grpLabel ? 12 : 0;
+                        const condSrc = slot.conditions_88 || (mr ? mr.conditions_88 : []) || [];
+                        const conds = condSrc.map(c => `${c.name || ""}=${(c.values || []).join(",")}`).join("; ");
+                        const refs = mr ? (mr.references || []).join("; ") : "";
+                        const occursVal = slot.occurs || (mr ? mr.occurs : "") || "";
+                        const initVal = mr ? (mr.initial_value || "") : "";
+
+                        const excelRowNum = recRows.length + 2;
+                        const curKey = `${isGrouped ? recName : ""}||${grpLabel}`;
+                        if (runKey === null || runKey[0] !== curKey) {
+                            flushMerge(excelRowNum - 1);
+                            runKey = [curKey, grpLabel];
+                            runStartRow = excelRowNum;
+                        }
+
+                        const vals = (isGrouped ? [recName] : []).concat([
+                            idx + 1, grpLabel, String(lvl).padStart(2, "0"), name, slot.fm_type || "AN",
+                            Number(slot.start_pos) || 1, Number(slot.end_pos) || 1, bLen, pic, slot.usage || "DISPLAY",
+                            occursVal, initVal, conds, refs,
+                        ]);
+                        const styles = (isGrouped ? [3] : []).concat([
+                            10, grpSt, 3, nameSt, rowSt, 10, 10, 10, 3, rowSt, rowSt, rowSt, rowSt, rowSt,
+                        ]);
+                        recRows.push([vals, styles]);
+                    });
+                }
+                flushMerge(recRows.length + 1);
+                sheets.push({ name: tabName, xml: _buildSheetXmlJs(recHeaders, recRows, null, recMerges) });
+            }
+
+            if (redefSheetName) {
+                const redefHeaders = [
+                    "Direction", "File (FD)", "Record", "Overlay Target", "Byte Span",
+                    "Ref", "Group", "Lvl", "Field Name", "Type", "Start", "End", "Length",
+                    "Picture", "Usage", "Level 88 Conditions",
+                ];
+                const redefRows = [];
+                for (const rl of nonRaw) {
+                    const dir = rl.direction || "UNKNOWN";
+                    const fdName = rl.fd_name || "";
+                    const recName = rl.record_name || "";
+                    for (const trk of (rl.tracks || [])) {
+                        if (!trk || trk.track_kind !== "REDEFINES") continue;
+                        const targetLbl = trk.redefines_target || trk.label || "";
+                        const tStart = Number(trk.start_pos) || 1;
+                        const tEnd = Number(trk.end_pos) || tStart;
+                        const spanLbl = tEnd > tStart ? `${tStart}-${tEnd}` : String(tStart);
+                        (trk.slots || []).forEach((slot, idx) => {
+                            const mr = rowsById[slot.field_id || ""];
+                            const lvl = Number(slot.level) || 1;
+                            const grpLabel = _extractParentGroupJs(slot.qualified_name || "", recName);
+                            const isFiller = Boolean(slot.is_filler);
+                            const stBase = isFiller ? 4 : 11;
+                            const condSrc = slot.conditions_88 || (mr ? mr.conditions_88 : []) || [];
+                            const conds = condSrc.map(c => `${c.name || ""}=${(c.values || []).join(",")}`).join("; ");
+                            redefRows.push([
+                                [
+                                    dir, fdName, recName, targetLbl, spanLbl,
+                                    idx + 1, grpLabel, String(lvl).padStart(2, "0"), slot.field_name || "", slot.fm_type || "AN",
+                                    Number(slot.start_pos) || 1, Number(slot.end_pos) || 1, Number(slot.byte_length) || 0,
+                                    slot.pic || "", slot.usage || "DISPLAY", conds,
+                                ],
+                                [3, 3, 3, 5, 3, 10, stBase, 3, 3, stBase, 10, 10, 10, 3, stBase, stBase],
                             ]);
-                            const styles = (isGrouped ? [3] : []).concat([
-                                10, 3, nameSt, rowSt, 10, 10, 10, 3, rowSt, redef ? 5 : rowSt, rowSt, rowSt, rowSt, rowSt,
-                            ]);
-                            recRows.push([vals, styles]);
-                            recOutlines.push(oLvl);
                         });
                     }
                 }
-                sheets.push({ name: tabName, xml: _buildSheetXmlJs(recHeaders, recRows, recOutlines) });
+                sheets.push({ name: redefSheetName, xml: _buildSheetXmlJs(redefHeaders, redefRows) });
             }
 
             const fullHeaders = [
@@ -548,7 +641,7 @@
             });
             sheets.push({ name: fullDictName, xml: _buildSheetXmlJs(fullHeaders, fullRows, fullOutlines) });
 
-            const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="7"><font><sz val="10"/><color rgb="FF1A202C"/><name val="Calibri"/></font><font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><b/><sz val="10"/><color rgb="FF0F172A"/><name val="Calibri"/></font><font><sz val="10"/><color rgb="FF1A202C"/><name val="Consolas"/></font><font><i/><sz val="10"/><color rgb="FF64748B"/><name val="Calibri"/></font><font><b/><sz val="10"/><color rgb="FF92400E"/><name val="Calibri"/></font><font><b/><sz val="10"/><color rgb="FF166534"/><name val="Calibri"/></font></fonts><fills count="11"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1E293B"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFEBF3FC"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF8FAFC"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFF8E1"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFEF3C7"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFDCFCE7"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFEE2E2"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFDBEAFE"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFFDF5"/></patternFill></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left/><right/><top/><bottom style="thin"><color rgb="FFCBD5E1"/></bottom><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="12"><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="3" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="4" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="5" fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="5" fillId="6" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="6" fillId="7" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="8" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="9" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="3" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf><xf numFmtId="0" fontId="0" fillId="10" borderId="1" xfId="0" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf></cellXfs></styleSheet>`;
+            const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="7"><font><sz val="10"/><color rgb="FF1A202C"/><name val="Calibri"/></font><font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><b/><sz val="10"/><color rgb="FF0F172A"/><name val="Calibri"/></font><font><sz val="10"/><color rgb="FF1A202C"/><name val="Consolas"/></font><font><i/><sz val="10"/><color rgb="FF64748B"/><name val="Calibri"/></font><font><b/><sz val="10"/><color rgb="FF3730A3"/><name val="Calibri"/></font><font><b/><sz val="10"/><color rgb="FF166534"/><name val="Calibri"/></font></fonts><fills count="11"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1E293B"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF1F5F9"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF8FAFC"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFEEF2FF"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFE0E7FF"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFDCFCE7"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFEE2E2"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFDBEAFE"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF8FAFC"/></patternFill></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left/><right/><top/><bottom style="thin"><color rgb="FFCBD5E1"/></bottom><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="13"><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="3" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="4" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="5" fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="5" fillId="6" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="6" fillId="7" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="8" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="9" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="3" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf><xf numFmtId="0" fontId="4" fillId="10" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf></cellXfs></styleSheet>`;
             const overrides = sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("");
             const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${overrides}</Types>`;
             const rootRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`;
@@ -592,7 +685,24 @@
         const searchInput = document.getElementById('searchInput');
         const sectionFilter = document.getElementById('sectionFilter');
         const typeFilter = document.getElementById('typeFilter');
-        const rows = document.querySelectorAll('#dictTable tbody tr');
+        const dictTableBodyEl = document.getElementById('dictTableBody');
+        const recordByteMapBody = document.getElementById('recordByteMapBody');
+        const recordViewBar = document.getElementById('recordViewBar');
+        const recordViewDirection = document.getElementById('recordViewDirection');
+        const recordViewTitle = document.getElementById('recordViewTitle');
+        const recordViewSubtitle = document.getElementById('recordViewSubtitle');
+        const recordTrackSwitcher = document.getElementById('recordTrackSwitcher');
+        const rows = document.querySelectorAll('#dictTableBody tr');
+        const dictRowsById = {};
+        const dictRowIndexById = {};
+        embeddedDictionaryRows.forEach((dr, idx) => {
+            if (dr && dr.id) {
+                dictRowsById[dr.id] = dr;
+                dictRowIndexById[dr.id] = idx;
+            }
+        });
+        let activeRecordTrackIdx = 0;
+        let lastSelectedRecordIdx = null;
 
         // Split Code Pane Elements
         const dictWorkspace = document.getElementById('dictWorkspace');
@@ -673,8 +783,8 @@
         }
 
         function getVisibleDictionaryRows() {
-            const tbodyEl = document.getElementById("dictTableBody");
-            const liveRows = tbodyEl ? tbodyEl.querySelectorAll("tr.dict-row-clickable") : rows;
+            const activeTbody = (recordByteMapBody && !recordByteMapBody.hidden) ? recordByteMapBody : dictTableBodyEl;
+            const liveRows = activeTbody ? activeTbody.querySelectorAll("tr.dict-row-clickable") : rows;
             const visible = [];
             liveRows.forEach(r => {
                 if (r.style.display === "none") return;
@@ -726,7 +836,8 @@
                 }
             }
 
-            rows.forEach(r => {
+            const liveClickableRows = document.querySelectorAll("#dictTable tbody tr.dict-row-clickable");
+            liveClickableRows.forEach(r => {
                 const cell = r.querySelector(".sample-val-cell");
                 if (!cell) return;
                 cell.hidden = !active;
@@ -769,17 +880,212 @@
             lineIdPrefix: "dict-code-line-",
         });
 
+        function _escHtml(val) {
+            return String(val === null || val === undefined ? "" : val)
+                .replace(/&/g, "&amp;")
+                .replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;")
+                .replace(/"/g, "&quot;");
+        }
+
+        function _renderRecordByteMap(selRec) {
+            if (!recordByteMapBody || !dictTableBodyEl) return;
+            if (!selRec) {
+                recordByteMapBody.hidden = true;
+                recordByteMapBody.innerHTML = "";
+                dictTableBodyEl.hidden = false;
+                if (recordViewBar) recordViewBar.hidden = true;
+                return;
+            }
+
+            const recIdxAttr = sectionFilter ? sectionFilter.value : "";
+            if (recIdxAttr !== lastSelectedRecordIdx) {
+                activeRecordTrackIdx = 0;
+                lastSelectedRecordIdx = recIdxAttr;
+            }
+            const tracks = Array.isArray(selRec.tracks) ? selRec.tracks : [];
+            if (activeRecordTrackIdx >= tracks.length) activeRecordTrackIdx = 0;
+            const activeTrack = tracks[activeRecordTrackIdx] || null;
+
+            if (recordViewBar) {
+                recordViewBar.hidden = false;
+                if (recordViewDirection) recordViewDirection.textContent = selRec.direction || "RECORD";
+                if (recordViewTitle) recordViewTitle.textContent = `${selRec.fd_name || ""} \u203A ${selRec.record_name || ""}`;
+                const leafCount = activeTrack && Array.isArray(activeTrack.slots) ? activeTrack.slots.length : 0;
+                if (recordViewSubtitle) {
+                    recordViewSubtitle.textContent = `${selRec.byte_length || 0} bytes \u00B7 ${leafCount} elementary fields`;
+                }
+                if (recordTrackSwitcher) {
+                    if (tracks.length > 1) {
+                        recordTrackSwitcher.hidden = false;
+                        recordTrackSwitcher.innerHTML = tracks.map((t, idx) => {
+                            const isAlt = t.track_kind === "REDEFINES";
+                            const lbl = t.track_kind === "PRIMARY"
+                                ? `Primary Layout (${t.start_pos}-${t.end_pos})`
+                                : (t.label || `Alt ${idx}`);
+                            return `<button type="button" class="record-track-pill${isAlt ? " alt-track" : ""}${idx === activeRecordTrackIdx ? " active" : ""}" data-track-idx="${idx}">${_escHtml(lbl)}</button>`;
+                        }).join("");
+                    } else {
+                        recordTrackSwitcher.hidden = true;
+                        recordTrackSwitcher.innerHTML = "";
+                    }
+                }
+            }
+
+            const slots = activeTrack && Array.isArray(activeTrack.slots) ? activeTrack.slots : [];
+            const progId = getProgramSlug();
+            const htmlParts = [];
+            let currentBand = "";
+            let bandIdCounter = 0;
+            let activeBandId = "";
+
+            const groupRuns = [];
+            let curGrp = "";
+            let curRun = null;
+            slots.forEach((s, idx) => {
+                const grp = _extractParentGroupJs(s.qualified_name || "", selRec.record_name || "");
+                if (grp !== curGrp) {
+                    if (curRun) groupRuns.push(curRun);
+                    curGrp = grp;
+                    curRun = grp ? { name: grp, startIdx: idx, startPos: Number(s.start_pos) || 1, endPos: Number(s.end_pos) || 1 } : null;
+                } else if (curRun) {
+                    curRun.endPos = Math.max(curRun.endPos, Number(s.end_pos) || curRun.endPos);
+                }
+            });
+            if (curRun) groupRuns.push(curRun);
+            const runByStartIdx = {};
+            groupRuns.forEach(gr => { runByStartIdx[gr.startIdx] = gr; });
+
+            slots.forEach((slot, idx) => {
+                const fid = slot.field_id || "";
+                const dr = dictRowsById[fid] || {};
+                const rowIndex = dictRowIndexById[fid] !== undefined ? dictRowIndexById[fid] : -1;
+                const grp = _extractParentGroupJs(slot.qualified_name || dr.qualified_name || "", selRec.record_name || "");
+
+                if (grp !== currentBand) {
+                    currentBand = grp;
+                    if (grp) {
+                        bandIdCounter += 1;
+                        activeBandId = `band-${bandIdCounter}`;
+                        const runInfo = runByStartIdx[idx];
+                        const spanLen = runInfo ? Math.max(runInfo.endPos - runInfo.startPos + 1, 0) : 0;
+                        const spanTxt = runInfo ? `Bytes ${runInfo.startPos}-${runInfo.endPos} (${spanLen}B)` : "";
+                        htmlParts.push(
+                            `<tr class="group-band-row" data-band-id="${activeBandId}">` +
+                            `<td colspan="8" class="font-mono">GROUP: ${_escHtml(grp)} <span class="group-band-span">${_escHtml(spanTxt)}</span></td>` +
+                            `</tr>`
+                        );
+                    } else {
+                        activeBandId = "";
+                    }
+                }
+
+                const lvl = Number(slot.level !== undefined ? slot.level : (dr.level || 5)) || 5;
+                const fName = slot.field_name || dr.name || "";
+                const qName = slot.qualified_name || dr.qualified_name || fName;
+                const lType = slot.logical_type || dr.logical_type || "Alphanumeric";
+                const pic = slot.pic || dr.pic || "";
+                const usage = slot.usage || dr.usage || "DISPLAY";
+                const sPos = Number(slot.start_pos) || 1;
+                const ePos = Number(slot.end_pos) || sPos;
+                const bLen = Number(slot.byte_length) || 0;
+                const fmType = slot.fm_type || dr.fm_type || "AN";
+                const isFiller = Boolean(slot.is_filler || dr.is_filler);
+                const sLine = slot.start_line || dr.start_line || "";
+                const eLine = slot.end_line || dr.end_line || "";
+                const rootFid = dr.root_field_id || selRec.record_field_id || fid;
+                const conds88 = Array.isArray(slot.conditions_88) && slot.conditions_88.length > 0
+                    ? slot.conditions_88
+                    : (Array.isArray(dr.conditions_88) ? dr.conditions_88 : []);
+                const refs = Array.isArray(dr.references) ? dr.references : [];
+
+                const condHtml = conds88.length > 0
+                    ? `<div class="cond88-block">${conds88.map(c => `<div class="cond88-item"><b>88 ${_escHtml(c.name)}:</b> ${_escHtml((c.values || []).join(", "))}</div>`).join("")}</div>`
+                    : "";
+
+                const refsHtml = refs.length > 0
+                    ? `<div class="refs-list">${refs.map(ref => {
+                        if (ref.includes(" > ")) {
+                            const parts = ref.split(" > ");
+                            return `<div class="ref-breadcrumb" title="Click to view routine in Code (Ctrl+Click to open Call Graph)" onclick="handleBreadcrumbClick(event, '${_escHtml(parts[1])}', '${_escHtml(parts[0])}', '${_escHtml(fName)}')"><span class="ref-sec">${_escHtml(parts[0])}</span><span class="ref-sep">&rsaquo;</span><span class="ref-para">${_escHtml(parts[1])}</span></div>`;
+                        }
+                        return `<div class="ref-breadcrumb" title="Click to view routine in Code (Ctrl+Click to open Call Graph)" onclick="handleBreadcrumbClick(event, '${_escHtml(ref)}', '', '${_escHtml(fName)}')"><span class="ref-para">${_escHtml(ref)}</span></div>`;
+                    }).join("")}</div>`
+                    : `<span class="text-muted">&mdash;</span>`;
+
+                const posText = ePos > sPos ? `${sPos}-${ePos}` : `${sPos}`;
+                const blastBtn = isFiller ? "" : `<button type="button" class="btn-field-blast" title="Analyze Expansion Blast Radius">Blast Radius</button>`;
+                const occursBadge = slot.occurs ? `<span class="badge badge-occurs">OCCURS ${_escHtml(slot.occurs)}</span>` : "";
+                const indentPx = grp ? 18 : 0;
+
+                htmlParts.push(
+                    `<tr class="${isFiller ? "filler-row " : ""}dict-row-clickable" data-band-ref="${activeBandId}" data-row-index="${rowIndex}" data-section="FILE: ${_escHtml(selRec.fd_name || "")}" data-program-id="${_escHtml(progId)}" data-field-id="${_escHtml(fid)}" data-root-field-id="${_escHtml(rootFid)}" data-start-pos="${sPos}" data-end-pos="${ePos}" data-fm-type="${_escHtml(fmType)}" data-name="${_escHtml(fName.toUpperCase())}" data-var-name="${_escHtml(fName)}" data-path="${_escHtml(qName.toUpperCase())}" data-type="${_escHtml(lType)}" data-pic="${_escHtml(pic)}" data-usage="${_escHtml(usage)}" data-byte-length="${bLen}" data-start-line="${_escHtml(sLine)}" data-end-line="${_escHtml(eLine)}">` +
+                    `<td class="text-center font-mono"><b>${String(lvl).padStart(2, "0")}</b></td>` +
+                    `<td><div style="padding-left:${indentPx}px;"><span class="field-name font-mono">${_escHtml(fName)}</span>${blastBtn}${occursBadge}<div class="field-path font-mono text-muted">${_escHtml(qName)}</div>${condHtml}</div></td>` +
+                    `<td><span class="type-pill">${_escHtml(lType)}</span></td>` +
+                    `<td class="font-mono text-sm">${_escHtml(pic || "—")}<br/><span class="text-muted">${_escHtml(usage)}</span></td>` +
+                    `<td class="text-center font-mono" title="0-based offset: ${Math.max(sPos - 1, 0)}">${posText}</td>` +
+                    `<td class="text-center font-mono"><b>${bLen}</b></td>` +
+                    `<td class="sample-col sample-val-cell font-mono" hidden></td>` +
+                    `<td>${refsHtml}</td>` +
+                    `</tr>`
+                );
+            });
+
+            recordByteMapBody.innerHTML = htmlParts.join("");
+            dictTableBodyEl.hidden = true;
+            recordByteMapBody.hidden = false;
+        }
+
+        if (recordTrackSwitcher) {
+            recordTrackSwitcher.addEventListener("click", (e) => {
+                const pill = e.target.closest(".record-track-pill");
+                if (!pill) return;
+                const idx = parseInt(pill.getAttribute("data-track-idx"), 10);
+                if (!isNaN(idx)) {
+                    activeRecordTrackIdx = idx;
+                    filterRows();
+                }
+            });
+        }
+
         function filterRows() {
             const query = searchInput.value.toLowerCase().trim();
             const sec = sectionFilter.value;
             const typ = typeFilter.value;
             const selRec = getSelectedRecordLayout();
-            const recIdSet = selRec ? new Set(selRec.row_field_ids || []) : null;
 
+            if (selRec) {
+                _renderRecordByteMap(selRec);
+                const visibleBands = new Set();
+                const leafRows = recordByteMapBody ? recordByteMapBody.querySelectorAll("tr.dict-row-clickable") : [];
+                leafRows.forEach(r => {
+                    const text = r.textContent.toLowerCase();
+                    const rTyp = r.getAttribute("data-type");
+                    const matchQuery = !query || text.includes(query);
+                    const matchTyp = typ === "ALL" || rTyp === typ;
+                    const show = matchQuery && matchTyp;
+                    r.style.display = show ? "" : "none";
+                    if (show) {
+                        const bRef = r.getAttribute("data-band-ref");
+                        if (bRef) visibleBands.add(bRef);
+                    }
+                });
+                if (recordByteMapBody) {
+                    recordByteMapBody.querySelectorAll("tr.group-band-row").forEach(br => {
+                        const bId = br.getAttribute("data-band-id");
+                        br.style.display = visibleBands.has(bId) ? "" : "none";
+                    });
+                }
+                syncExportDictButton();
+                syncSampleRecordDecode();
+                return;
+            }
+
+            _renderRecordByteMap(null);
             rows.forEach(r => {
                 const text = r.textContent.toLowerCase();
                 const rSec = r.getAttribute('data-section');
-                const rFid = r.getAttribute('data-field-id');
                 const rTyp = r.getAttribute('data-type');
                 const ancAttr = r.getAttribute('data-redef-ancestors') || '';
                 const hiddenByRedef = ancAttr
@@ -787,7 +1093,7 @@
                     : false;
 
                 const matchQuery = !query || text.includes(query);
-                const matchSec = recIdSet ? recIdSet.has(rFid) : (sec === 'ALL' || rSec === sec);
+                const matchSec = (sec === 'ALL' || rSec === sec);
                 const matchTyp = typ === 'ALL' || rTyp === typ;
 
                 r.style.display = (matchQuery && matchSec && matchTyp && !hiddenByRedef) ? '' : 'none';
@@ -1046,8 +1352,9 @@
             contextMenu.hidden = false;
         }
 
-        if (dictTableBody) {
-            dictTableBody.addEventListener("click", (e) => {
+        function _bindTbodyEvents(tbodyEl) {
+            if (!tbodyEl) return;
+            tbodyEl.addEventListener("click", (e) => {
                 const redefToggle = e.target.closest(".btn-redef-toggle");
                 if (redefToggle) {
                     e.stopPropagation();
@@ -1082,13 +1389,15 @@
                 }
             });
 
-            dictTableBody.addEventListener("contextmenu", (e) => {
+            tbodyEl.addEventListener("contextmenu", (e) => {
                 const row = e.target.closest("tr.dict-row-clickable");
                 if (!row) return;
                 e.preventDefault();
                 openFieldContextMenu(row, e.clientX, e.clientY);
             });
         }
+        _bindTbodyEvents(dictTableBody);
+        _bindTbodyEvents(recordByteMapBody);
 
         if (contextMenu) {
             contextMenu.addEventListener("click", (e) => {

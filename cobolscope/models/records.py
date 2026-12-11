@@ -480,7 +480,11 @@ def _collect_slots(
         )
 
 
-def _build_record_tracks(root: DataField, hide_fillers: bool = False) -> List[RecordLayoutTrack]:
+def _build_record_tracks(
+    root: DataField,
+    hide_fillers: bool = False,
+    redefine_siblings: Optional[Sequence[DataField]] = None,
+) -> List[RecordLayoutTrack]:
     primary_slots: List[RecordFieldSlot] = []
     extra_tracks: List[RecordLayoutTrack] = []
     _collect_slots(
@@ -508,6 +512,35 @@ def _build_record_tracks(root: DataField, hide_fillers: bool = False) -> List[Re
             )
         )
     tracks.extend(extra_tracks)
+
+    for sib in redefine_siblings or []:
+        sib_slots: List[RecordFieldSlot] = []
+        sib_extra: List[RecordLayoutTrack] = []
+        _collect_slots(
+            sib,
+            sib.byte_offset,
+            sib_slots,
+            sib_extra,
+            hide_fillers=hide_fillers,
+            is_root=True,
+        )
+        if sib_slots:
+            sib_slots.sort(key=lambda s: (s.start_pos, s.end_pos))
+            sib_len = max(sib.byte_length, 0)
+            sib_end = max(sib_len, max((s.end_pos for s in sib_slots), default=1))
+            pos_label = _format_pos_range(1, sib_end, sib_len)
+            tracks.append(
+                RecordLayoutTrack(
+                    track_kind="REDEFINES",
+                    label=f"{sib.name} (REDEFINES {sib.redefines or root.name}, Pos {pos_label})",
+                    redefines_target=sib.redefines or root.name,
+                    start_pos=1,
+                    end_pos=sib_end,
+                    slots=sib_slots,
+                )
+            )
+        tracks.extend(sib_extra)
+
     return tracks
 
 
@@ -836,8 +869,8 @@ def extract_program_record_layouts(
 
         for fd_rec in fd.records:
             is_raw = bool(not fd_rec.children and has_structured_assoc)
-            tracks = _build_record_tracks(fd_rec, hide_fillers=hide_fillers)
             redef_sibs = _find_redefine_siblings(fd_rec, fd.records)
+            tracks = _build_record_tracks(fd_rec, hide_fillers=hide_fillers, redefine_siblings=redef_sibs)
             row_ids = _collect_subtree_ids(fd_rec, redef_sibs)
             cpy_text = render_record_copybook(
                 fd_rec,
@@ -890,8 +923,8 @@ def extract_program_record_layouts(
             fd_len = max(assoc_fd_rec.byte_length, 0) if assoc_fd_rec else None
             ws_len = max(ws_field.byte_length, 0)
             mismatch = bool(fd_len and ws_len and fd_len != ws_len)
-            tracks = _build_record_tracks(ws_field, hide_fillers=hide_fillers)
             redef_sibs = _find_redefine_siblings(ws_field, all_non_fd_roots)
+            tracks = _build_record_tracks(ws_field, hide_fillers=hide_fillers, redefine_siblings=redef_sibs)
             row_ids = _collect_subtree_ids(ws_field, redef_sibs)
             cpy_text = render_record_copybook(
                 ws_field,

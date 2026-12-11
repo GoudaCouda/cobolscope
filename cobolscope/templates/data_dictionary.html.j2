@@ -134,6 +134,15 @@
             </div>
         </div>
 
+        <div id="recordViewBar" class="record-view-bar" hidden>
+            <div class="record-view-meta">
+                <span class="badge-tag" id="recordViewDirection">RECORD</span>
+                <span class="record-view-title font-mono" id="recordViewTitle"></span>
+                <span class="meta-text" id="recordViewSubtitle"></span>
+            </div>
+            <div id="recordTrackSwitcher" class="record-track-pills" hidden></div>
+        </div>
+
         <div id="sampleRecordBar" class="sample-decoder-bar" hidden>
             <span class="sample-decoder-label">SAMPLE RECORD</span>
             <input type="text" id="sampleRecordInput" class="sample-decoder-input font-mono" placeholder="Paste raw record line (e.g. from SDSF) to decode fields live..." autocomplete="off" spellcheck="false" />
@@ -212,6 +221,7 @@
                         </tr>
                         {% endfor %}
                     </tbody>
+                    <tbody id="recordByteMapBody" hidden></tbody>
                 </table>
             </div>
 

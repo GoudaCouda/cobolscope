@@ -28,6 +28,7 @@ STYLE_DIFF_REMOVED = 8
 STYLE_DIFF_REGROUP = 9
 STYLE_NUM_MONO = 10
 STYLE_REDEFINES_CHILD = 11
+STYLE_MERGED_GROUP = 12
 
 
 def _clean_xml_text(val: Any) -> str:
@@ -73,21 +74,21 @@ def _styles_xml() -> str:
     <font><b/><sz val="10"/><color rgb="FF0F172A"/><name val="Calibri"/></font>
     <font><sz val="10"/><color rgb="FF1A202C"/><name val="Consolas"/></font>
     <font><i/><sz val="10"/><color rgb="FF64748B"/><name val="Calibri"/></font>
-    <font><b/><sz val="10"/><color rgb="FF92400E"/><name val="Calibri"/></font>
+    <font><b/><sz val="10"/><color rgb="FF3730A3"/><name val="Calibri"/></font>
     <font><b/><sz val="10"/><color rgb="FF166534"/><name val="Calibri"/></font>
   </fonts>
   <fills count="11">
     <fill><patternFill patternType="none"/></fill>
     <fill><patternFill patternType="gray125"/></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FF1E293B"/></patternFill></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FFEBF3FC"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFF1F5F9"/></patternFill></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FFF8FAFC"/></patternFill></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FFFFF8E1"/></patternFill></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FFFEF3C7"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFEEF2FF"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFE0E7FF"/></patternFill></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FFDCFCE7"/></patternFill></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FFFEE2E2"/></patternFill></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FFDBEAFE"/></patternFill></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FFFFFDF5"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFF8FAFC"/></patternFill></fill>
   </fills>
   <borders count="2">
     <border><left/><right/><top/><bottom/><diagonal/></border>
@@ -96,7 +97,7 @@ def _styles_xml() -> str:
   <cellStyleXfs count="1">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>
   </cellStyleXfs>
-  <cellXfs count="12">
+  <cellXfs count="13">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
     <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
     <xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
@@ -108,7 +109,8 @@ def _styles_xml() -> str:
     <xf numFmtId="0" fontId="2" fillId="8" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
     <xf numFmtId="0" fontId="2" fillId="9" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
     <xf numFmtId="0" fontId="3" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <xf numFmtId="0" fontId="0" fillId="10" borderId="1" xfId="0" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
+    <xf numFmtId="0" fontId="4" fillId="10" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
+    <xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
   </cellXfs>
 </styleSheet>
 """
@@ -121,6 +123,7 @@ def _build_sheet_xml(
     freeze_header: bool = True,
     autofilter: bool = True,
     outline_levels: Optional[Sequence[int]] = None,
+    merge_cells: Optional[Sequence[str]] = None,
 ) -> str:
     col_count = len(headers)
     max_widths = [len(str(h)) for h in headers]
@@ -174,6 +177,13 @@ def _build_sheet_xml(
 
     last_col = _col_letter(max(col_count, 1))
     last_row = max(len(rows) + 1, 1)
+    merges_xml = (
+        f'<mergeCells count="{len(merge_cells)}">'
+        + "".join(f'<mergeCell ref="{ref}"/>' for ref in merge_cells)
+        + "</mergeCells>"
+        if merge_cells
+        else ""
+    )
     af_xml = f'<autoFilter ref="A1:{last_col}{last_row}"/>' if autofilter and col_count > 0 else ""
 
     return (
@@ -183,9 +193,30 @@ def _build_sheet_xml(
         f"{sheet_views}"
         f"<cols>{cols_xml}</cols>"
         f'<sheetData>{"".join(row_xml_parts)}</sheetData>'
+        f"{merges_xml}"
         f"{af_xml}"
         "</worksheet>"
     )
+
+
+def _extract_parent_group(qualified_name: str, root_record_name: str) -> str:
+    parts = [p.strip() for p in (qualified_name or "").split(".") if p.strip()]
+    if len(parts) <= 2:
+        if len(parts) == 2 and root_record_name and parts[0].upper() != root_record_name.upper():
+            return parts[0]
+        return ""
+    mid = parts[1:-1] if (root_record_name and parts[0].upper() == root_record_name.upper()) else parts[:-1]
+    return " > ".join(mid)
+
+
+def _get_primary_slots(rl: Any) -> List[Any]:
+    tracks = _get_attr(rl, "tracks", []) or []
+    for t in tracks:
+        if _get_attr(t, "track_kind", "") == "PRIMARY":
+            return list(_get_attr(t, "slots", []) or [])
+    if tracks:
+        return list(_get_attr(tracks[0], "slots", []) or [])
+    return []
 
 
 def build_data_dictionary_xlsx(
@@ -229,9 +260,15 @@ def build_data_dictionary_xlsx(
                 record_tabs.append((tab_name, False, [rl]))
                 rl_tab_map[(direction, fd_name, rec_name)] = tab_name
 
-    # Reserve Overview, IO_Diff, Full_Dictionary names cleanly
+    # Reserve Overview, IO_Diff, Redefines_Overlays, Full_Dictionary names cleanly
     overview_name = _unique_sheet_name("Overview", used_names)
     diff_name = _unique_sheet_name("IO_Diff", used_names) if record_io_diffs else None
+    has_redefines_tracks = any(
+        _get_attr(t, "track_kind", "") == "REDEFINES"
+        for rl in non_raw
+        for t in (_get_attr(rl, "tracks", []) or [])
+    )
+    redef_sheet_name = _unique_sheet_name("Redefines_Overlays", used_names) if has_redefines_tracks else None
     full_dict_name = _unique_sheet_name("Full_Dictionary", used_names)
 
     # 1. Overview Tab
@@ -324,71 +361,135 @@ def build_data_dictionary_xlsx(
                 ))
         sheets.append((diff_name, _build_sheet_xml(diff_headers, diff_rows_xml)))
 
-    # 3. Record Layout Tabs (IBM File Manager SNGL Vertical)
+    # 3. Record Layout Tabs (Elementary Fields Only, Strict 1..N, Merged Group Column)
     for tab_name, is_grouped, grp_layouts in record_tabs:
         rec_headers = (["Record"] if is_grouped else []) + [
-            "Ref", "Level", "Field Name", "Type", "Start", "End", "Length",
-            "Picture", "Usage", "Redefines", "Occurs", "Initial Value", "Level 88 Conditions", "Where-Used",
+            "Ref", "Group", "Lvl", "Field Name", "Type", "Start", "End", "Length",
+            "Picture", "Usage", "Occurs", "Initial Value", "Level 88 Conditions", "Where-Used",
         ]
+        group_col_1based = 3 if is_grouped else 2
+        group_col_letter = _col_letter(group_col_1based)
         rec_rows_xml: List[Tuple[Sequence[Any], Sequence[int]]] = []
-        rec_outlines: List[int] = []
+        rec_merges: List[str] = []
+        run_key: Optional[Tuple[str, str]] = None
+        run_start_row = 0
+
+        def _flush_merge(end_row_num: int) -> None:
+            if run_key is not None and run_key[1] and end_row_num > run_start_row:
+                rec_merges.append(f"{group_col_letter}{run_start_row}:{group_col_letter}{end_row_num}")
+
         for rl in grp_layouts:
             rec_name = _get_attr(rl, "record_name", "")
-            field_ids = _get_attr(rl, "row_field_ids", []) or []
-            matched_rows = [rows_by_id[fid] for fid in field_ids if fid in rows_by_id]
-            if matched_rows:
-                min_depth = min(_get_attr(mr, "depth", 0) for mr in matched_rows)
-                for ref_idx, mr in enumerate(matched_rows, 1):
-                    lvl = _get_attr(mr, "level", 1)
-                    depth = max(_get_attr(mr, "depth", 0) - min_depth, 0)
-                    name = _get_attr(mr, "name", "")
-                    fm_t = _get_attr(mr, "fm_type", "AN")
-                    s_pos = _get_attr(mr, "start_pos", 1)
-                    e_pos = _get_attr(mr, "end_pos", s_pos)
-                    b_len = _get_attr(mr, "byte_length", 0)
-                    pic = _get_attr(mr, "pic", "")
-                    usage = _get_attr(mr, "usage", "DISPLAY")
-                    redef = _get_attr(mr, "redefines", "")
-                    occurs = _get_attr(mr, "occurs", "") if isinstance(mr, dict) else _get_attr(mr, "occurs_str", "")
-                    init_v = _get_attr(mr, "initial_value", "") if isinstance(mr, dict) else _get_attr(mr, "value", "")
+            slots = _get_primary_slots(rl)
+            if not slots:
+                # Fallback if no tracks populated
+                field_ids = _get_attr(rl, "row_field_ids", []) or []
+                slots = [
+                    rows_by_id[fid]
+                    for fid in field_ids
+                    if fid in rows_by_id and not _get_attr(rows_by_id[fid], "in_redefines", False)
+                ]
+            for ref_idx, slot in enumerate(slots, 1):
+                fid = _get_attr(slot, "field_id", "") or _get_attr(slot, "id", "")
+                mr = rows_by_id.get(fid)
+                lvl = _get_attr(slot, "level", _get_attr(mr, "level", 1) if mr else 1)
+                name = _get_attr(slot, "field_name", "") or _get_attr(slot, "name", "")
+                qname = _get_attr(slot, "qualified_name", "") or (_get_attr(mr, "qualified_name", "") if mr else "")
+                grp_label = _extract_parent_group(qname, rec_name)
+                fm_t = _get_attr(slot, "fm_type", "AN")
+                s_pos = _get_attr(slot, "start_pos", 1)
+                e_pos = _get_attr(slot, "end_pos", s_pos)
+                b_len = _get_attr(slot, "byte_length", 0)
+                pic = _get_attr(slot, "pic", "")
+                usage = _get_attr(slot, "usage", "DISPLAY")
+                occurs = _get_attr(slot, "occurs", "") or (_get_attr(mr, "occurs_str", "") if mr and not isinstance(mr, dict) else (_get_attr(mr, "occurs", "") if mr else ""))
+                init_v = (_get_attr(mr, "initial_value", "") if isinstance(mr, dict) else _get_attr(mr, "value", "")) if mr else ""
+                conds_src = _get_attr(slot, "conditions_88", None) or (_get_attr(mr, "conditions_88", []) if mr else [])
+                conds = "; ".join(
+                    f"{_get_attr(c, 'name', '')}={','.join(_get_attr(c, 'values', []) or [])}"
+                    for c in (conds_src or [])
+                )
+                refs = "; ".join(_get_attr(mr, "references", []) or []) if mr else ""
+                is_filler = bool(_get_attr(slot, "is_filler", False))
+
+                excel_row_num = len(rec_rows_xml) + 2
+                cur_key = (rec_name if is_grouped else "", grp_label)
+                if cur_key != run_key:
+                    _flush_merge(excel_row_num - 1)
+                    run_key = cur_key
+                    run_start_row = excel_row_num
+
+                row_style = STYLE_MUTED if is_filler else STYLE_DEFAULT
+                name_style = STYLE_MUTED if is_filler else STYLE_MONO
+                grp_style = STYLE_MERGED_GROUP if grp_label else STYLE_DEFAULT
+
+                vals = ([rec_name] if is_grouped else []) + [
+                    ref_idx, grp_label, f"{lvl:02d}", name, fm_t,
+                    s_pos, e_pos, b_len, pic, usage, occurs, init_v, conds, refs,
+                ]
+                styles = ([STYLE_MONO] if is_grouped else []) + [
+                    STYLE_NUM_MONO, grp_style, STYLE_MONO, name_style, row_style,
+                    STYLE_NUM_MONO, STYLE_NUM_MONO, STYLE_NUM_MONO,
+                    STYLE_MONO, row_style, row_style, row_style, row_style, row_style,
+                ]
+                rec_rows_xml.append((vals, styles))
+
+        _flush_merge(len(rec_rows_xml) + 1)
+        sheets.append((tab_name, _build_sheet_xml(rec_headers, rec_rows_xml, merge_cells=rec_merges)))
+
+    # 3b. Optional Redefines_Overlays Tab
+    if redef_sheet_name:
+        redef_headers = [
+            "Direction", "File (FD)", "Record", "Overlay Target", "Byte Span",
+            "Ref", "Group", "Lvl", "Field Name", "Type", "Start", "End", "Length",
+            "Picture", "Usage", "Level 88 Conditions",
+        ]
+        redef_rows_xml: List[Tuple[Sequence[Any], Sequence[int]]] = []
+        for rl in non_raw:
+            direction = _get_attr(rl, "direction", "UNKNOWN")
+            fd_name = _get_attr(rl, "fd_name", "")
+            rec_name = _get_attr(rl, "record_name", "")
+            for trk in (_get_attr(rl, "tracks", []) or []):
+                if _get_attr(trk, "track_kind", "") != "REDEFINES":
+                    continue
+                target_lbl = _get_attr(trk, "redefines_target", "") or _get_attr(trk, "label", "")
+                t_start = _get_attr(trk, "start_pos", 1)
+                t_end = _get_attr(trk, "end_pos", t_start)
+                span_lbl = f"{t_start}-{t_end}" if t_end > t_start else str(t_start)
+                for ref_idx, slot in enumerate(_get_attr(trk, "slots", []) or [], 1):
+                    fid = _get_attr(slot, "field_id", "")
+                    mr = rows_by_id.get(fid)
+                    lvl = _get_attr(slot, "level", 1)
+                    name = _get_attr(slot, "field_name", "")
+                    qname = _get_attr(slot, "qualified_name", "")
+                    grp_label = _extract_parent_group(qname, rec_name)
+                    fm_t = _get_attr(slot, "fm_type", "AN")
+                    s_pos = _get_attr(slot, "start_pos", 1)
+                    e_pos = _get_attr(slot, "end_pos", s_pos)
+                    b_len = _get_attr(slot, "byte_length", 0)
+                    pic = _get_attr(slot, "pic", "")
+                    usage = _get_attr(slot, "usage", "DISPLAY")
+                    is_filler = bool(_get_attr(slot, "is_filler", False))
+                    conds_src = _get_attr(slot, "conditions_88", None) or (_get_attr(mr, "conditions_88", []) if mr else [])
                     conds = "; ".join(
                         f"{_get_attr(c, 'name', '')}={','.join(_get_attr(c, 'values', []) or [])}"
-                        for c in (_get_attr(mr, "conditions_88", []) or [])
+                        for c in (conds_src or [])
                     )
-                    refs = "; ".join(_get_attr(mr, "references", []) or [])
-                    is_filler = bool(_get_attr(mr, "is_filler", False))
-                    is_group = not pic and b_len > 0
-                    in_redef = bool(_get_attr(mr, "in_redefines", False))
-                    redef_anc = _get_attr(mr, "redefines_ancestors", []) or []
-                    o_lvl = min(len(redef_anc), 7)
-
-                    row_style = (
-                        STYLE_REDEFINES if redef
-                        else STYLE_MUTED if is_filler
-                        else STYLE_REDEFINES_CHILD if in_redef
-                        else STYLE_GROUP if (lvl == 1 or is_group)
-                        else STYLE_DEFAULT
-                    )
-                    name_style = (
-                        STYLE_REDEFINES if redef
-                        else STYLE_MUTED if is_filler
-                        else STYLE_REDEFINES_CHILD if in_redef
-                        else STYLE_GROUP if (lvl == 1 or is_group)
-                        else STYLE_MONO
-                    )
-                    vals = ([rec_name] if is_grouped else []) + [
-                        ref_idx, f"{lvl:02d}", f"{'  ' * depth}{name}", fm_t,
-                        s_pos, e_pos, b_len, pic, usage, redef, occurs, init_v, conds, refs,
-                    ]
-                    styles = ([STYLE_MONO] if is_grouped else []) + [
-                        STYLE_NUM_MONO, STYLE_MONO, name_style, row_style,
-                        STYLE_NUM_MONO, STYLE_NUM_MONO, STYLE_NUM_MONO,
-                        STYLE_MONO, row_style, STYLE_REDEFINES if redef else row_style,
-                        row_style, row_style, row_style, row_style,
-                    ]
-                    rec_rows_xml.append((vals, styles))
-                    rec_outlines.append(o_lvl)
-        sheets.append((tab_name, _build_sheet_xml(rec_headers, rec_rows_xml, outline_levels=rec_outlines)))
+                    st_base = STYLE_MUTED if is_filler else STYLE_REDEFINES_CHILD
+                    redef_rows_xml.append((
+                        [
+                            direction, fd_name, rec_name, target_lbl, span_lbl,
+                            ref_idx, grp_label, f"{lvl:02d}", name, fm_t,
+                            s_pos, e_pos, b_len, pic, usage, conds,
+                        ],
+                        [
+                            STYLE_MONO, STYLE_MONO, STYLE_MONO, STYLE_REDEFINES, STYLE_MONO,
+                            STYLE_NUM_MONO, st_base, STYLE_MONO, STYLE_MONO, st_base,
+                            STYLE_NUM_MONO, STYLE_NUM_MONO, STYLE_NUM_MONO,
+                            STYLE_MONO, st_base, st_base,
+                        ],
+                    ))
+        sheets.append((redef_sheet_name, _build_sheet_xml(redef_headers, redef_rows_xml)))
 
     # 4. Full_Dictionary Tab
     full_headers = [

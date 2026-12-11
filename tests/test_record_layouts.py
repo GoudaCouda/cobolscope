@@ -553,6 +553,12 @@ class TestRecordLayouts(unittest.TestCase):
         self.assertIn('id="btnExportCopybook"', html_out)
         self.assertIn('id="btnExportDictCsv"', html_out)
         self.assertIn('id="sampleRecordBar"', html_out)
+        self.assertIn('id="recordViewBar"', html_out)
+        self.assertIn('id="recordTrackSwitcher"', html_out)
+        self.assertIn('id="recordByteMapBody"', html_out)
+        self.assertIn("group-band-row", html_out)
+        for yellow_hex in ("#FFF8E1", "#FFFDF5", "#FFF9E6", "#FEF3C7"):
+            self.assertNotIn(yellow_hex.lower(), html_out.lower())
         self.assertIn('id="embeddedRecordIoDiffs"', html_out)
         self.assertIn('id="embeddedRootCopybooks"', html_out)
         self.assertIn('id="embeddedRecordLayouts"', html_out)
@@ -670,13 +676,22 @@ console.log(JSON.stringify({{
                 self.assertIn("Full_Dictionary", sheet_names, label)
                 self.assertIn("IN_WS-IN-REC", sheet_names, label)
                 self.assertIn("OUT_WS-HDR-REC", sheet_names, label)
+                self.assertIn("Redefines_Overlays", sheet_names, label)
+                styles_txt = zf.read("xl/styles.xml").decode("utf-8").lower()
+                for yellow_fill in ("fff8e1", "fffdf5", "fff9e6", "fef3c7"):
+                    self.assertNotIn(yellow_fill, styles_txt, label)
                 s1 = zf.read("xl/worksheets/sheet1.xml").decode("utf-8")
                 self.assertIn('ySplit="1"', s1, label)
                 self.assertIn("<autoFilter", s1, label)
                 in_idx = sheet_names.index("IN_WS-IN-REC") + 1
                 in_sheet = zf.read(f"xl/worksheets/sheet{in_idx}.xml").decode("utf-8")
-                self.assertIn('<outlinePr summaryBelow="0"/>', in_sheet, label)
-                self.assertIn('outlineLevel="1"', in_sheet, label)
+                self.assertIn("WS-IN-ID", in_sheet, label)
+                self.assertIn("WS-IN-BODY", in_sheet, label)
+                self.assertIn("WS-IN-STAT", in_sheet, label)
+                self.assertNotIn("WS-IN-AMT", in_sheet, label)
+                redef_idx = sheet_names.index("Redefines_Overlays") + 1
+                redef_sheet = zf.read(f"xl/worksheets/sheet{redef_idx}.xml").decode("utf-8")
+                self.assertIn("WS-IN-AMT", redef_sheet, label)
 
     def test_io_diff_computation_and_xlsx_tab(self):
         in_rec = DataField(
@@ -791,6 +806,76 @@ console.log(JSON.stringify({{
         out_xlsx = generate_data_dictionary(model, format="xlsx")
         self.assertIsInstance(out_xlsx, bytes)
         self.assertTrue(out_xlsx.startswith(b"PK"))
+
+    def test_xlsx_merged_group_cells_and_redefines_track_separation(self):
+        grouped_rec = DataField(
+            id="WS_GRP_REC",
+            name="WS-GRP-REC",
+            qualified_name="WS-GRP-REC",
+            level=1,
+            byte_offset=0,
+            byte_length=25,
+            children=[
+                DataField(
+                    id="GRP_HDR",
+                    name="GRP-HDR",
+                    qualified_name="WS-GRP-REC.GRP-HDR",
+                    level=5,
+                    byte_offset=0,
+                    byte_length=15,
+                    children=[
+                        DataField(
+                            id="HDR_A",
+                            name="HDR-A",
+                            qualified_name="WS-GRP-REC.GRP-HDR.HDR-A",
+                            level=10,
+                            pic="X(10)",
+                            byte_offset=0,
+                            byte_length=10,
+                        ),
+                        DataField(
+                            id="HDR_B",
+                            name="HDR-B",
+                            qualified_name="WS-GRP-REC.GRP-HDR.HDR-B",
+                            level=10,
+                            pic="X(05)",
+                            byte_offset=10,
+                            byte_length=5,
+                        ),
+                    ],
+                ),
+                DataField(
+                    id="TAIL_X",
+                    name="TAIL-X",
+                    qualified_name="WS-GRP-REC.TAIL-X",
+                    level=5,
+                    pic="X(10)",
+                    byte_offset=15,
+                    byte_length=10,
+                ),
+            ],
+        )
+        m = ProgramModel(
+            program_id="MERGETST",
+            data_dictionary=DataDictionary(
+                file_section=[FileDescriptionEntry(name="GRP-FILE", select_name="GRP-FILE", records=[grouped_rec])]
+            ),
+            paragraphs=[ParagraphNode(name="MAIN", statements=[OpenStatementNode(expression="OPEN INPUT GRP-FILE")])],
+        )
+        gen = DataDictionaryGenerator(m)
+        with zipfile.ZipFile(io.BytesIO(gen.to_xlsx_bytes()), "r") as zf:
+            wb = ET.fromstring(zf.read("xl/workbook.xml"))
+            sheet_names = [
+                el.attrib["name"]
+                for el in wb.findall(".//{http://schemas.openxmlformats.org/spreadsheetml/2006/main}sheet")
+            ]
+            idx = sheet_names.index("IN_WS-GRP-REC") + 1
+            xml_txt = zf.read(f"xl/worksheets/sheet{idx}.xml").decode("utf-8")
+            self.assertIn('<mergeCells count="1"><mergeCell ref="B2:B3"/></mergeCells>', xml_txt)
+            self.assertNotIn(">GRP-HDR<", xml_txt.replace("GRP-HDR", ""))
+            self.assertIn("HDR-A", xml_txt)
+            self.assertIn("HDR-B", xml_txt)
+            self.assertIn("TAIL-X", xml_txt)
 
 
 if __name__ == "__main__":
