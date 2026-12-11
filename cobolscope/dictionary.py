@@ -64,6 +64,10 @@ class DictionaryRow:
         redefines_depth: int = 0,
         redefines_ancestors: Optional[List[str]] = None,
         has_children: bool = False,
+        tree_guides: Optional[List[str]] = None,
+        group_ancestors: Optional[List[str]] = None,
+        child_count: int = 0,
+        is_05_break: bool = False,
     ):
         self.section = section
         self.level = level
@@ -95,6 +99,10 @@ class DictionaryRow:
         self.redefines_depth = redefines_depth
         self.redefines_ancestors = list(redefines_ancestors or [])
         self.has_children = has_children
+        self.tree_guides = list(tree_guides or [])
+        self.group_ancestors = list(group_ancestors or [])
+        self.child_count = child_count
+        self.is_05_break = is_05_break
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -269,6 +277,57 @@ class DataDictionaryGenerator:
         # 4. LOCAL-STORAGE SECTION
         for field in dd.local_storage_section:
             self._traverse_field(field, "LOCAL-STORAGE", depth=0)
+
+        self._compute_tree_metadata()
+
+    def _compute_tree_metadata(self) -> None:
+        n = len(self.rows)
+        seen_05_in_root: Dict[str, bool] = {}
+        parent_stack: List[DictionaryRow] = []
+
+        for i, row in enumerate(self.rows):
+            while parent_stack and (
+                parent_stack[-1].section != row.section or parent_stack[-1].depth >= row.depth
+            ):
+                parent_stack.pop()
+
+            row.group_ancestors = [p.id for p in parent_stack if p.id]
+            for p in parent_stack:
+                p.child_count += 1
+
+            root_key = row.root_field_id or f"{row.section}:{row.depth}"
+            if row.depth == 0:
+                seen_05_in_root[root_key] = False
+            elif row.level == 5:
+                if seen_05_in_root.get(root_key, False):
+                    row.is_05_break = True
+                seen_05_in_root[root_key] = True
+
+            guides: List[str] = []
+            if row.depth > 0:
+                for lvl in range(1, row.depth + 1):
+                    if lvl == row.depth:
+                        is_last = True
+                        for j in range(i + 1, n):
+                            nxt = self.rows[j]
+                            if nxt.section != row.section or nxt.depth < lvl:
+                                break
+                            if nxt.depth == lvl:
+                                is_last = False
+                                break
+                        guides.append("elbow" if is_last else "tee")
+                    else:
+                        has_more = False
+                        for j in range(i + 1, n):
+                            nxt = self.rows[j]
+                            if nxt.section != row.section or nxt.depth < lvl:
+                                break
+                            if nxt.depth == lvl:
+                                has_more = True
+                                break
+                        guides.append("line" if has_more else "")
+            row.tree_guides = guides
+            parent_stack.append(row)
 
     def _build_root_copybooks(self) -> Dict[str, str]:
         copybooks: Dict[str, str] = {}

@@ -370,17 +370,30 @@ tr.selected-var-row td:first-child {
 }
 
 #dictTable th {
-    background-color: var(--bg-primary);
+    background-color: #F8FAFC;
     color: var(--text-secondary);
-    font-size: 0.74rem;
+    font-size: 0.7rem;
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.05em;
-    padding: 11px 14px;
+    padding: 9px 10px;
     border-bottom: 1px solid var(--border-color);
     cursor: pointer;
     user-select: none;
+    white-space: nowrap;
     transition: color 0.1s, background-color 0.1s;
+}
+
+#dictTable th.hdr-hierarchy {
+    border-top: 2px solid var(--primary);
+}
+
+#dictTable th.hdr-bytes {
+    border-top: 2px solid #64748B;
+}
+
+#dictTable th.hdr-format {
+    border-top: 2px solid #94A3B8;
 }
 
 #dictTable th:hover {
@@ -389,8 +402,9 @@ tr.selected-var-row td:first-child {
 }
 
 #dictTable td {
-    padding: 10px 14px;
-    border-bottom: 1px solid var(--border-color);
+    padding: 4px 10px;
+    min-height: 30px;
+    border-bottom: 1px solid #E2E8F0;
     vertical-align: middle;
     color: var(--text-primary);
 }
@@ -399,22 +413,31 @@ tr.selected-var-row td:first-child {
     border-bottom: none;
 }
 
-#dictTable tr:hover {
-    background-color: var(--surface-hover);
-}
-
 .filler-row {
-    opacity: 0.6;
-    background-color: #FAFAFA;
+    color: var(--text-muted);
 }
 
 .font-mono {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-family: "Cascadia Mono", Consolas, ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-variant-numeric: tabular-nums;
 }
 
 .text-center { text-align: center; }
+.text-right { text-align: right; }
 .text-sm { font-size: 0.78rem; }
 .text-muted { color: var(--text-muted); }
+
+.lvl-pill {
+    display: inline-block;
+    min-width: 22px;
+    text-align: center;
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: #334155;
+    background: #E2E8F0;
+    border-radius: 3px;
+    padding: 1px 4px;
+}
 
 .field-name {
     font-weight: 700;
@@ -1088,6 +1111,10 @@ tr:hover .tree-guide-col.line::before {
     border: 1px solid var(--primary-border);
     border-radius: 4px;
     padding: 0 6px;
+}
+
+.collapsed-pill[hidden] {
+    display: none;
 }
 
 .range-text {

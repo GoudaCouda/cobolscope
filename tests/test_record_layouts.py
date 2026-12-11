@@ -574,7 +574,9 @@ class TestRecordLayouts(unittest.TestCase):
         self.assertNotIn('>FILE: IN-FILE<', html_out)
         self.assertIn("redefines-member-row", html_out)
         self.assertIn("redefines-root-row", html_out)
-        self.assertIn("btn-redef-toggle", html_out)
+        self.assertIn("tree-guide-col tee", html_out)
+        self.assertIn("data-group-uid=", html_out)
+        self.assertIn("collapsed-pill", html_out)
         self.assertIn('data-redef-ancestors="WS_IN_BODY_ALT"', html_out)
 
         redef_rows = {r.id: r for r in gen.rows}

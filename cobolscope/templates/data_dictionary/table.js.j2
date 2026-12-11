@@ -1218,12 +1218,13 @@
 
                 htmlParts.push(
                     `<tr class="${rowCls.join(" ")}" style="${show ? "" : "display:none;"}" data-group-uid="${isGroupRow ? _escHtml(it.uid) : ""}" data-row-index="${rowIndex}" data-section="FILE: ${_escHtml(selRec.fd_name || "")}" data-program-id="${_escHtml(progId)}" data-field-id="${_escHtml(it.fid)}" data-root-field-id="${_escHtml(it.rootFid)}" data-start-pos="${it.sPos}" data-end-pos="${it.ePos}" data-fm-type="${_escHtml(it.fmType)}" data-name="${_escHtml(it.name.toUpperCase())}" data-var-name="${_escHtml(it.name)}" data-path="${_escHtml(it.qname.toUpperCase())}" data-type="${_escHtml(it.lType)}" data-pic="${_escHtml(it.pic)}" data-usage="${_escHtml(it.usage)}" data-byte-length="${it.bLen}" data-start-line="${_escHtml(it.sLine)}" data-end-line="${_escHtml(it.eLine)}">` +
-                    `<td class="text-center font-mono"><b>${_escHtml(lvlDisplay)}</b></td>` +
+                    `<td class="text-center font-mono"><span class="lvl-pill">${_escHtml(lvlDisplay)}</span></td>` +
                     `<td><div class="tree-node">${guidesHtml}<div class="tree-label-wrap"><span class="field-name font-mono">${_escHtml(it.name)}</span>${collapsedBadge}${blastBtn}${occursBadge}</div></div>${condHtml}</td>` +
-                    `<td class="zone-gap">${typeBadge}</td>` +
-                    `<td class="font-mono text-sm">${_escHtml(it.pic || "—")}<br/><span class="text-muted">${_escHtml(it.usage)}</span></td>` +
-                    `<td class="text-center font-mono range-text zone-gap" title="0-based offset: ${Math.max(it.sPos - 1, 0)}">${posText}</td>` +
-                    `<td class="text-center font-mono len-val"><b>${it.bLen}</b></td>` +
+                    `<td class="text-right font-mono range-text zone-gap" title="0-based offset: ${Math.max(it.sPos - 1, 0)}">${posText}</td>` +
+                    `<td class="text-right font-mono len-val">${it.bLen}</td>` +
+                    `<td class="text-center zone-gap">${typeBadge}</td>` +
+                    `<td class="font-mono text-sm">${_escHtml(it.pic || "—")}</td>` +
+                    `<td class="font-mono text-sm text-muted">${_escHtml(it.usage)}</td>` +
                     `<td class="sample-col sample-val-cell font-mono" hidden></td>` +
                     `<td class="zone-gap">${refsHtml}</td>` +
                     `</tr>`
@@ -1261,20 +1262,31 @@
             }
 
             _renderRecordByteMap(null);
+            const filtering = Boolean(query || typ !== 'ALL');
             rows.forEach(r => {
                 const text = r.textContent.toLowerCase();
                 const rSec = r.getAttribute('data-section');
                 const rTyp = r.getAttribute('data-type');
+                const rGrpUid = r.getAttribute('data-group-uid') || '';
+                const grpAncAttr = r.getAttribute('data-group-ancestors') || '';
+                const hiddenByGroup = (!filtering && grpAncAttr)
+                    ? grpAncAttr.split(',').some(id => id && collapsedRecordGroups.has(id))
+                    : false;
                 const ancAttr = r.getAttribute('data-redef-ancestors') || '';
                 const hiddenByRedef = ancAttr
                     ? ancAttr.split(',').some(id => id && collapsedRedefGroups.has(id))
                     : false;
 
+                const pill = rGrpUid ? r.querySelector('.collapsed-pill') : null;
+                if (pill) {
+                    pill.hidden = filtering || !collapsedRecordGroups.has(rGrpUid);
+                }
+
                 const matchQuery = !query || text.includes(query);
                 const matchSec = (sec === 'ALL' || rSec === sec);
                 const matchTyp = typ === 'ALL' || rTyp === typ;
 
-                r.style.display = (matchQuery && matchSec && matchTyp && !hiddenByRedef) ? '' : 'none';
+                r.style.display = (matchQuery && matchSec && matchTyp && !hiddenByGroup && !hiddenByRedef) ? '' : 'none';
             });
             syncExportDictButton();
             syncSampleRecordDecode();
@@ -1564,7 +1576,7 @@
                 const row = e.target.closest("tr.dict-row-clickable");
                 if (row) {
                     const grpUid = row.getAttribute("data-group-uid");
-                    if (grpUid && tbodyEl === recordByteMapBody) {
+                    if (grpUid) {
                         if (collapsedRecordGroups.has(grpUid)) collapsedRecordGroups.delete(grpUid);
                         else collapsedRecordGroups.add(grpUid);
                         filterRows();
