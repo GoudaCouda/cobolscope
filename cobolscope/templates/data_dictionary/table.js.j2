@@ -344,7 +344,7 @@
             return candidate;
         }
 
-        function _buildSheetXmlJs(headers, rowsWithStyles) {
+        function _buildSheetXmlJs(headers, rowsWithStyles, outlineLevels) {
             const widths = headers.map(h => String(h).length);
             for (const [vals] of rowsWithStyles) {
                 vals.forEach((v, idx) => {
@@ -355,6 +355,8 @@
                 });
             }
             const colsXml = widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${Math.max(8, Math.min(54, w + 3))}" customWidth="1"/>`).join("");
+            const hasOutline = Array.isArray(outlineLevels) && outlineLevels.some(l => l > 0);
+            const sheetPrXml = hasOutline ? '<sheetPr><outlinePr summaryBelow="0"/></sheetPr>' : "";
             const rowParts = [];
             const hdrCells = headers.map((h, i) => `<c r="${_colLetter(i + 1)}1" t="inlineStr" s="1"><is><t>${_xmlEsc(h)}</t></is></c>`).join("");
             rowParts.push(`<row r="1" ht="22" customHeight="1">${hdrCells}</row>`);
@@ -370,12 +372,14 @@
                     }
                     return `<c r="${ref}" t="inlineStr" s="${st}"><is><t xml:space="preserve">${_xmlEsc(v)}</t></is></c>`;
                 }).join("");
-                rowParts.push(`<row r="${rowNum}">${cells}</row>`);
+                const oLvl = (Array.isArray(outlineLevels) && outlineLevels[rIdx]) ? outlineLevels[rIdx] : 0;
+                const oAttr = oLvl > 0 ? ` outlineLevel="${oLvl}"` : "";
+                rowParts.push(`<row r="${rowNum}"${oAttr}>${cells}</row>`);
             });
 
             const lastCol = _colLetter(Math.max(headers.length, 1));
             const lastRow = Math.max(rowsWithStyles.length + 1, 1);
-            return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${colsXml}</cols><sheetData>${rowParts.join("")}</sheetData><autoFilter ref="A1:${lastCol}${lastRow}"/></worksheet>`;
+            return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${sheetPrXml}<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${colsXml}</cols><sheetData>${rowParts.join("")}</sheetData><autoFilter ref="A1:${lastCol}${lastRow}"/></worksheet>`;
         }
 
         function buildDataDictionaryXlsxBytes(payload) {
@@ -481,6 +485,7 @@
                     "Picture", "Usage", "Redefines", "Occurs", "Initial Value", "Level 88 Conditions", "Where-Used",
                 ]);
                 const recRows = [];
+                const recOutlines = [];
                 for (const rl of grp) {
                     const matched = (rl.row_field_ids || []).map(fid => rowsById[fid]).filter(Boolean);
                     if (matched.length > 0) {
@@ -493,8 +498,10 @@
                             const redef = mr.redefines || "";
                             const isFiller = Boolean(mr.is_filler);
                             const isGroup = !pic && bLen > 0;
-                            const rowSt = redef ? 5 : (isFiller ? 4 : ((lvl === 1 || isGroup) ? 2 : 0));
-                            const nameSt = (lvl === 1 || isGroup) && !isFiller ? 2 : (isFiller ? 4 : 3);
+                            const inRedef = Boolean(mr.in_redefines);
+                            const oLvl = Math.min(Array.isArray(mr.redefines_ancestors) ? mr.redefines_ancestors.length : 0, 7);
+                            const rowSt = redef ? 5 : (isFiller ? 4 : (inRedef ? 11 : ((lvl === 1 || isGroup) ? 2 : 0)));
+                            const nameSt = redef ? 5 : (isFiller ? 4 : (inRedef ? 11 : ((lvl === 1 || isGroup) ? 2 : 3)));
                             const conds = (mr.conditions_88 || []).map(c => `${c.name || ""}=${(c.values || []).join(",")}`).join("; ");
                             const refs = (mr.references || []).join("; ");
                             const vals = (isGrouped ? [rl.record_name || ""] : []).concat([
@@ -506,23 +513,27 @@
                                 10, 3, nameSt, rowSt, 10, 10, 10, 3, rowSt, redef ? 5 : rowSt, rowSt, rowSt, rowSt, rowSt,
                             ]);
                             recRows.push([vals, styles]);
+                            recOutlines.push(oLvl);
                         });
                     }
                 }
-                sheets.push({ name: tabName, xml: _buildSheetXmlJs(recHeaders, recRows) });
+                sheets.push({ name: tabName, xml: _buildSheetXmlJs(recHeaders, recRows, recOutlines) });
             }
 
             const fullHeaders = [
                 "Section", "Level", "Field Name", "FM Type", "Start Pos", "End Pos", "Byte Length",
                 "PIC", "USAGE", "Logical Type", "Occurs", "Redefines", "Initial Value", "Level 88 Conditions", "Where-Used", "Is Filler",
             ];
+            const fullOutlines = [];
             const fullRows = rows.map(r => {
                 const lvl = Number(r.level) || 1;
                 const depth = Number(r.depth) || 0;
                 const pic = r.pic || "";
                 const redef = r.redefines || "";
                 const isFiller = Boolean(r.is_filler);
-                const base = redef ? 5 : (isFiller ? 4 : ((lvl === 1 || !pic) ? 2 : 0));
+                const inRedef = Boolean(r.in_redefines);
+                fullOutlines.push(Math.min(Array.isArray(r.redefines_ancestors) ? r.redefines_ancestors.length : 0, 7));
+                const base = redef ? 5 : (isFiller ? 4 : (inRedef ? 11 : ((lvl === 1 || !pic) ? 2 : 0)));
                 const conds = (r.conditions_88 || []).map(c => `${c.name || ""}=${(c.values || []).join(",")}`).join("; ");
                 const refs = (r.references || []).join("; ");
                 return [
@@ -535,9 +546,9 @@
                     [base, 3, 3, base, 10, 10, 10, 3, base, base, base, redef ? 5 : base, base, base, base, base],
                 ];
             });
-            sheets.push({ name: fullDictName, xml: _buildSheetXmlJs(fullHeaders, fullRows) });
+            sheets.push({ name: fullDictName, xml: _buildSheetXmlJs(fullHeaders, fullRows, fullOutlines) });
 
-            const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="7"><font><sz val="10"/><color rgb="FF1A202C"/><name val="Calibri"/></font><font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><b/><sz val="10"/><color rgb="FF0F172A"/><name val="Calibri"/></font><font><sz val="10"/><color rgb="FF1A202C"/><name val="Consolas"/></font><font><i/><sz val="10"/><color rgb="FF64748B"/><name val="Calibri"/></font><font><b/><sz val="10"/><color rgb="FF92400E"/><name val="Calibri"/></font><font><b/><sz val="10"/><color rgb="FF166534"/><name val="Calibri"/></font></fonts><fills count="10"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1E293B"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFEBF3FC"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF8FAFC"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFF8E1"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFEF3C7"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFDCFCE7"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFEE2E2"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFDBEAFE"/></patternFill></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left/><right/><top/><bottom style="thin"><color rgb="FFCBD5E1"/></bottom><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="11"><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="3" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="4" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="5" fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="5" fillId="6" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="6" fillId="7" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="8" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="9" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="3" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf></cellXfs></styleSheet>`;
+            const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="7"><font><sz val="10"/><color rgb="FF1A202C"/><name val="Calibri"/></font><font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><b/><sz val="10"/><color rgb="FF0F172A"/><name val="Calibri"/></font><font><sz val="10"/><color rgb="FF1A202C"/><name val="Consolas"/></font><font><i/><sz val="10"/><color rgb="FF64748B"/><name val="Calibri"/></font><font><b/><sz val="10"/><color rgb="FF92400E"/><name val="Calibri"/></font><font><b/><sz val="10"/><color rgb="FF166534"/><name val="Calibri"/></font></fonts><fills count="11"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1E293B"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFEBF3FC"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF8FAFC"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFF8E1"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFEF3C7"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFDCFCE7"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFEE2E2"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFDBEAFE"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFFDF5"/></patternFill></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left/><right/><top/><bottom style="thin"><color rgb="FFCBD5E1"/></bottom><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="12"><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="3" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="4" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="5" fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="5" fillId="6" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="6" fillId="7" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="8" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="9" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="3" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf><xf numFmtId="0" fontId="0" fillId="10" borderId="1" xfId="0" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf></cellXfs></styleSheet>`;
             const overrides = sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("");
             const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${overrides}</Types>`;
             const rootRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`;
@@ -625,6 +636,7 @@
         const sampleRecordLenBadge = document.getElementById('sampleRecordLenBadge');
         const btnClearSampleRecord = document.getElementById('btnClearSampleRecord');
         const thSampleValue = document.getElementById('thSampleValue');
+        const collapsedRedefGroups = new Set();
 
         function triggerFileDownload(filename, content, mimeType) {
             if (typeof Blob === "undefined") return false;
@@ -769,12 +781,16 @@
                 const rSec = r.getAttribute('data-section');
                 const rFid = r.getAttribute('data-field-id');
                 const rTyp = r.getAttribute('data-type');
+                const ancAttr = r.getAttribute('data-redef-ancestors') || '';
+                const hiddenByRedef = ancAttr
+                    ? ancAttr.split(',').some(id => id && collapsedRedefGroups.has(id))
+                    : false;
 
                 const matchQuery = !query || text.includes(query);
                 const matchSec = recIdSet ? recIdSet.has(rFid) : (sec === 'ALL' || rSec === sec);
                 const matchTyp = typ === 'ALL' || rTyp === typ;
 
-                r.style.display = (matchQuery && matchSec && matchTyp) ? '' : 'none';
+                r.style.display = (matchQuery && matchSec && matchTyp && !hiddenByRedef) ? '' : 'none';
             });
             syncExportDictButton();
             syncSampleRecordDecode();
@@ -1032,6 +1048,24 @@
 
         if (dictTableBody) {
             dictTableBody.addEventListener("click", (e) => {
+                const redefToggle = e.target.closest(".btn-redef-toggle");
+                if (redefToggle) {
+                    e.stopPropagation();
+                    const groupId = redefToggle.getAttribute("data-redef-toggle");
+                    if (groupId) {
+                        if (collapsedRedefGroups.has(groupId)) {
+                            collapsedRedefGroups.delete(groupId);
+                            redefToggle.textContent = "\u25BE";
+                            redefToggle.setAttribute("aria-expanded", "true");
+                        } else {
+                            collapsedRedefGroups.add(groupId);
+                            redefToggle.textContent = "\u25B8";
+                            redefToggle.setAttribute("aria-expanded", "false");
+                        }
+                        filterRows();
+                    }
+                    return;
+                }
                 if (e.target.closest(".ref-breadcrumb")) {
                     return; // Handled by handleBreadcrumbClick
                 }

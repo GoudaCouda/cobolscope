@@ -59,6 +59,11 @@ class DictionaryRow:
         end_pos: int = 1,
         fm_type: str = "AN",
         root_field_id: str = "",
+        in_redefines: bool = False,
+        is_redefines_root: bool = False,
+        redefines_depth: int = 0,
+        redefines_ancestors: Optional[List[str]] = None,
+        has_children: bool = False,
     ):
         self.section = section
         self.level = level
@@ -85,6 +90,11 @@ class DictionaryRow:
         self.end_pos = end_pos
         self.fm_type = fm_type
         self.root_field_id = root_field_id
+        self.in_redefines = in_redefines
+        self.is_redefines_root = is_redefines_root
+        self.redefines_depth = redefines_depth
+        self.redefines_ancestors = list(redefines_ancestors or [])
+        self.has_children = has_children
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -113,6 +123,11 @@ class DictionaryRow:
             "end_pos": self.end_pos,
             "fm_type": self.fm_type,
             "root_field_id": self.root_field_id,
+            "in_redefines": self.in_redefines,
+            "is_redefines_root": self.is_redefines_root,
+            "redefines_depth": self.redefines_depth,
+            "redefines_ancestors": self.redefines_ancestors,
+            "has_children": self.has_children,
         }
 
 
@@ -297,6 +312,7 @@ class DataDictionaryGenerator:
         depth: int,
         root_offset: Optional[int] = None,
         root_field_id: str = "",
+        redef_ancestors: Optional[List[str]] = None,
     ) -> None:
         if self.hide_fillers and field.is_filler:
             return
@@ -304,6 +320,12 @@ class DataDictionaryGenerator:
         if depth == 0 or root_offset is None:
             root_offset = field.byte_offset
             root_field_id = field.id or ""
+
+        cur_ancestors = list(redef_ancestors or [])
+        is_redef_root = bool(field.redefines)
+        in_redef = is_redef_root or bool(cur_ancestors)
+        redef_depth = len(cur_ancestors) + (1 if is_redef_root else 0)
+        child_ancestors = cur_ancestors + ([field.id] if (is_redef_root and field.id) else [])
 
         rel_0 = (field.byte_offset - root_offset) if field.byte_offset >= root_offset else field.relative_offset
         rel_0 = max(rel_0, 0)
@@ -357,11 +379,23 @@ class DataDictionaryGenerator:
             end_pos=end_pos,
             fm_type=fm_data_type(field),
             root_field_id=root_field_id,
+            in_redefines=in_redef,
+            is_redefines_root=is_redef_root,
+            redefines_depth=redef_depth,
+            redefines_ancestors=cur_ancestors,
+            has_children=bool(field.children),
         )
         self.rows.append(row)
 
         for child in field.children:
-            self._traverse_field(child, section, depth + 1, root_offset=root_offset, root_field_id=root_field_id)
+            self._traverse_field(
+                child,
+                section,
+                depth + 1,
+                root_offset=root_offset,
+                root_field_id=root_field_id,
+                redef_ancestors=child_ancestors,
+            )
 
     def _build_context(self) -> Dict[str, Any]:
         """Assembles data context for Jinja2 template rendering."""
@@ -380,6 +414,60 @@ class DataDictionaryGenerator:
 
         available_sections = list(sections.keys())
         available_types = sorted({r.logical_type for r in self.rows if r.logical_type})
+
+        fd_counts: Dict[str, int] = {}
+        for rl in self.record_layouts:
+            if not rl.is_raw_buffer:
+                k = rl.fd_name.upper().strip()
+                fd_counts[k] = fd_counts.get(k, 0) + 1
+
+        def _is_report_fd(fd_name: str) -> bool:
+            up = fd_name.upper().strip()
+            if fd_counts.get(up, 0) >= 3:
+                return True
+            return any(kw in up for kw in ("REPORT", "PRINT", "RPT", "SYSOUT"))
+
+        record_filter_groups: Dict[str, List[Dict[str, Any]]] = {
+            "input_records": [],
+            "output_records": [],
+            "io_records": [],
+            "report_records": [],
+            "other_records": [],
+        }
+        covered_fd_sections: set[str] = set()
+        for idx, rl in enumerate(self.record_layouts):
+            if rl.is_raw_buffer:
+                continue
+            covered_fd_sections.add(f"FILE: {rl.fd_name}")
+            entry = {
+                "index": idx,
+                "record_name": rl.record_name,
+                "fd_name": rl.fd_name,
+                "byte_length": rl.byte_length,
+                "direction": rl.direction,
+            }
+            if rl.direction == "INPUT":
+                record_filter_groups["input_records"].append(entry)
+            elif rl.direction == "I-O":
+                record_filter_groups["io_records"].append(entry)
+            elif rl.direction == "OUTPUT":
+                if _is_report_fd(rl.fd_name):
+                    record_filter_groups["report_records"].append(entry)
+                else:
+                    record_filter_groups["output_records"].append(entry)
+            else:
+                record_filter_groups["other_records"].append(entry)
+
+        friendly_sec_names = {
+            "WORKING-STORAGE": "Working Storage",
+            "LINKAGE": "Linkage",
+            "LOCAL-STORAGE": "Local Storage",
+        }
+        memory_sections = [
+            {"value": sec, "label": friendly_sec_names.get(sec, sec)}
+            for sec in available_sections
+            if sec not in covered_fd_sections
+        ]
 
         para_locs = {}
         for p in getattr(self.program, "paragraphs", []):
@@ -408,6 +496,8 @@ class DataDictionaryGenerator:
             "record_io_diffs": [d.model_dump(mode="json") for d in self.record_io_diffs],
             "root_copybooks": self.root_copybooks,
             "fd_directions": self.fd_directions,
+            "record_filter_groups": record_filter_groups,
+            "memory_sections": memory_sections,
             "available_sections": available_sections,
             "available_types": available_types,
         }

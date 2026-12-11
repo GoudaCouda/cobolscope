@@ -558,6 +558,23 @@ class TestRecordLayouts(unittest.TestCase):
         self.assertIn('id="embeddedRecordLayouts"', html_out)
         self.assertIn('id="embeddedDictionaryRows"', html_out)
         self.assertIn("__RECORD__:", html_out)
+        self.assertIn('<optgroup label="Input Files">', html_out)
+        self.assertIn('<optgroup label="Output Files">', html_out)
+        self.assertIn('<optgroup label="Input / Output (I-O) Files">', html_out)
+        self.assertIn('<optgroup label="Working Storage &amp; Memory">', html_out)
+        self.assertNotIn('>FILE: IN-FILE<', html_out)
+        self.assertIn("redefines-member-row", html_out)
+        self.assertIn("redefines-root-row", html_out)
+        self.assertIn("btn-redef-toggle", html_out)
+        self.assertIn('data-redef-ancestors="WS_IN_BODY_ALT"', html_out)
+
+        redef_rows = {r.id: r for r in gen.rows}
+        self.assertTrue(redef_rows["WS_IN_BODY_ALT"].is_redefines_root)
+        self.assertTrue(redef_rows["WS_IN_BODY_ALT"].in_redefines)
+        self.assertEqual(redef_rows["WS_IN_BODY_ALT"].redefines_ancestors, [])
+        self.assertFalse(redef_rows["WS_IN_AMT"].is_redefines_root)
+        self.assertTrue(redef_rows["WS_IN_AMT"].in_redefines)
+        self.assertEqual(redef_rows["WS_IN_AMT"].redefines_ancestors, ["WS_IN_BODY_ALT"])
 
         # Verify clean flat vertical record CSV (no horizontal === banners)
         rec_csv_all = gen.to_record_layout_csv()
@@ -656,6 +673,10 @@ console.log(JSON.stringify({{
                 s1 = zf.read("xl/worksheets/sheet1.xml").decode("utf-8")
                 self.assertIn('ySplit="1"', s1, label)
                 self.assertIn("<autoFilter", s1, label)
+                in_idx = sheet_names.index("IN_WS-IN-REC") + 1
+                in_sheet = zf.read(f"xl/worksheets/sheet{in_idx}.xml").decode("utf-8")
+                self.assertIn('<outlinePr summaryBelow="0"/>', in_sheet, label)
+                self.assertIn('outlineLevel="1"', in_sheet, label)
 
     def test_io_diff_computation_and_xlsx_tab(self):
         in_rec = DataField(

@@ -27,6 +27,7 @@ STYLE_DIFF_ADDED = 7
 STYLE_DIFF_REMOVED = 8
 STYLE_DIFF_REGROUP = 9
 STYLE_NUM_MONO = 10
+STYLE_REDEFINES_CHILD = 11
 
 
 def _clean_xml_text(val: Any) -> str:
@@ -75,7 +76,7 @@ def _styles_xml() -> str:
     <font><b/><sz val="10"/><color rgb="FF92400E"/><name val="Calibri"/></font>
     <font><b/><sz val="10"/><color rgb="FF166534"/><name val="Calibri"/></font>
   </fonts>
-  <fills count="10">
+  <fills count="11">
     <fill><patternFill patternType="none"/></fill>
     <fill><patternFill patternType="gray125"/></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FF1E293B"/></patternFill></fill>
@@ -86,6 +87,7 @@ def _styles_xml() -> str:
     <fill><patternFill patternType="solid"><fgColor rgb="FFDCFCE7"/></patternFill></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FFFEE2E2"/></patternFill></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FFDBEAFE"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFFFFDF5"/></patternFill></fill>
   </fills>
   <borders count="2">
     <border><left/><right/><top/><bottom/><diagonal/></border>
@@ -94,7 +96,7 @@ def _styles_xml() -> str:
   <cellStyleXfs count="1">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>
   </cellStyleXfs>
-  <cellXfs count="11">
+  <cellXfs count="12">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
     <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
     <xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
@@ -106,6 +108,7 @@ def _styles_xml() -> str:
     <xf numFmtId="0" fontId="2" fillId="8" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
     <xf numFmtId="0" fontId="2" fillId="9" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
     <xf numFmtId="0" fontId="3" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="10" borderId="1" xfId="0" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
   </cellXfs>
 </styleSheet>
 """
@@ -117,6 +120,7 @@ def _build_sheet_xml(
     *,
     freeze_header: bool = True,
     autofilter: bool = True,
+    outline_levels: Optional[Sequence[int]] = None,
 ) -> str:
     col_count = len(headers)
     max_widths = [len(str(h)) for h in headers]
@@ -150,6 +154,9 @@ def _build_sheet_xml(
     row_xml_parts.append(f'<row r="1" ht="22" customHeight="1">{"".join(hdr_cells)}</row>')
 
     # Data rows
+    has_outline = bool(outline_levels and any(lvl > 0 for lvl in outline_levels))
+    sheet_pr_xml = '<sheetPr><outlinePr summaryBelow="0"/></sheetPr>' if has_outline else ""
+
     for r_idx, (vals, styles) in enumerate(rows, 2):
         cells = []
         for c_idx, val in enumerate(vals, 1):
@@ -161,7 +168,9 @@ def _build_sheet_xml(
             else:
                 txt = _xml_escape(_clean_xml_text(val))
                 cells.append(f'<c r="{ref}" t="inlineStr" s="{st}"><is><t xml:space="preserve">{txt}</t></is></c>')
-        row_xml_parts.append(f'<row r="{r_idx}">{"".join(cells)}</row>')
+        o_lvl = outline_levels[r_idx - 2] if (outline_levels and (r_idx - 2) < len(outline_levels)) else 0
+        o_attr = f' outlineLevel="{o_lvl}"' if o_lvl > 0 else ""
+        row_xml_parts.append(f'<row r="{r_idx}"{o_attr}>{"".join(cells)}</row>')
 
     last_col = _col_letter(max(col_count, 1))
     last_row = max(len(rows) + 1, 1)
@@ -170,6 +179,7 @@ def _build_sheet_xml(
     return (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        f"{sheet_pr_xml}"
         f"{sheet_views}"
         f"<cols>{cols_xml}</cols>"
         f'<sheetData>{"".join(row_xml_parts)}</sheetData>'
@@ -321,6 +331,7 @@ def build_data_dictionary_xlsx(
             "Picture", "Usage", "Redefines", "Occurs", "Initial Value", "Level 88 Conditions", "Where-Used",
         ]
         rec_rows_xml: List[Tuple[Sequence[Any], Sequence[int]]] = []
+        rec_outlines: List[int] = []
         for rl in grp_layouts:
             rec_name = _get_attr(rl, "record_name", "")
             field_ids = _get_attr(rl, "row_field_ids", []) or []
@@ -347,14 +358,24 @@ def build_data_dictionary_xlsx(
                     refs = "; ".join(_get_attr(mr, "references", []) or [])
                     is_filler = bool(_get_attr(mr, "is_filler", False))
                     is_group = not pic and b_len > 0
+                    in_redef = bool(_get_attr(mr, "in_redefines", False))
+                    redef_anc = _get_attr(mr, "redefines_ancestors", []) or []
+                    o_lvl = min(len(redef_anc), 7)
 
                     row_style = (
                         STYLE_REDEFINES if redef
                         else STYLE_MUTED if is_filler
+                        else STYLE_REDEFINES_CHILD if in_redef
                         else STYLE_GROUP if (lvl == 1 or is_group)
                         else STYLE_DEFAULT
                     )
-                    name_style = STYLE_GROUP if (lvl == 1 or is_group) and not is_filler else (STYLE_MUTED if is_filler else STYLE_MONO)
+                    name_style = (
+                        STYLE_REDEFINES if redef
+                        else STYLE_MUTED if is_filler
+                        else STYLE_REDEFINES_CHILD if in_redef
+                        else STYLE_GROUP if (lvl == 1 or is_group)
+                        else STYLE_MONO
+                    )
                     vals = ([rec_name] if is_grouped else []) + [
                         ref_idx, f"{lvl:02d}", f"{'  ' * depth}{name}", fm_t,
                         s_pos, e_pos, b_len, pic, usage, redef, occurs, init_v, conds, refs,
@@ -366,7 +387,8 @@ def build_data_dictionary_xlsx(
                         row_style, row_style, row_style, row_style,
                     ]
                     rec_rows_xml.append((vals, styles))
-        sheets.append((tab_name, _build_sheet_xml(rec_headers, rec_rows_xml)))
+                    rec_outlines.append(o_lvl)
+        sheets.append((tab_name, _build_sheet_xml(rec_headers, rec_rows_xml, outline_levels=rec_outlines)))
 
     # 4. Full_Dictionary Tab
     full_headers = [
@@ -374,6 +396,7 @@ def build_data_dictionary_xlsx(
         "PIC", "USAGE", "Logical Type", "Occurs", "Redefines", "Initial Value", "Level 88 Conditions", "Where-Used", "Is Filler",
     ]
     full_rows_xml: List[Tuple[Sequence[Any], Sequence[int]]] = []
+    full_outlines: List[int] = []
     for r in rows:
         lvl = _get_attr(r, "level", 1)
         depth = _get_attr(r, "depth", 0)
@@ -382,6 +405,9 @@ def build_data_dictionary_xlsx(
         b_len = _get_attr(r, "byte_length", 0)
         redef = _get_attr(r, "redefines", "")
         is_filler = bool(_get_attr(r, "is_filler", False))
+        in_redef = bool(_get_attr(r, "in_redefines", False))
+        redef_anc = _get_attr(r, "redefines_ancestors", []) or []
+        o_lvl = min(len(redef_anc), 7)
         occurs = _get_attr(r, "occurs", "") if isinstance(r, dict) else _get_attr(r, "occurs_str", "")
         init_v = _get_attr(r, "initial_value", "") if isinstance(r, dict) else _get_attr(r, "value", "")
         conds = "; ".join(
@@ -389,7 +415,13 @@ def build_data_dictionary_xlsx(
             for c in (_get_attr(r, "conditions_88", []) or [])
         )
         refs = "; ".join(_get_attr(r, "references", []) or [])
-        base_st = STYLE_REDEFINES if redef else STYLE_MUTED if is_filler else STYLE_GROUP if (lvl == 1 or not pic) else STYLE_DEFAULT
+        base_st = (
+            STYLE_REDEFINES if redef
+            else STYLE_MUTED if is_filler
+            else STYLE_REDEFINES_CHILD if in_redef
+            else STYLE_GROUP if (lvl == 1 or not pic)
+            else STYLE_DEFAULT
+        )
         full_rows_xml.append((
             [
                 _get_attr(r, "section", ""), f"{lvl:02d}", f"{'  ' * depth}{name}",
@@ -404,7 +436,8 @@ def build_data_dictionary_xlsx(
                 base_st, base_st, base_st, base_st,
             ],
         ))
-    sheets.append((full_dict_name, _build_sheet_xml(full_headers, full_rows_xml)))
+        full_outlines.append(o_lvl)
+    sheets.append((full_dict_name, _build_sheet_xml(full_headers, full_rows_xml, outline_levels=full_outlines)))
 
     # Assemble OOXML ZIP package
     overrides = "\n".join(

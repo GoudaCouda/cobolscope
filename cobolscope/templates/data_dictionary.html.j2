@@ -74,25 +74,49 @@
         <div class="toolbar">
             <input type="text" id="searchInput" class="search-box" placeholder="Search fields, qualified paths, or referencing paragraphs...">
             <select id="sectionFilter" class="filter-select">
-                <option value="ALL">All Sections</option>
-                {% set ns = namespace(has_records=false) %}
-                {% for rl in record_layouts %}
-                    {% if not rl.is_raw_buffer %}{% set ns.has_records = true %}{% endif %}
-                {% endfor %}
-                {% if ns.has_records %}
-                <optgroup label="Input / Output Records">
-                    {% for rl in record_layouts %}
-                    {% if not rl.is_raw_buffer %}
-                    <option value="__RECORD__:{{ loop.index0 }}">{{ rl.direction }} &middot; {{ rl.fd_name }} &rsaquo; {{ rl.record_name }} ({{ rl.byte_length }}B)</option>
-                    {% endif %}
+                <option value="ALL">All Fields</option>
+                {% if record_filter_groups.input_records %}
+                <optgroup label="Input Files">
+                    {% for item in record_filter_groups.input_records %}
+                    <option value="__RECORD__:{{ item.index }}">{{ item.record_name }} &mdash; {{ item.fd_name }} ({{ item.byte_length }} bytes)</option>
                     {% endfor %}
                 </optgroup>
                 {% endif %}
-                <optgroup label="Program Sections">
-                    {% for sec in available_sections %}
-                    <option value="{{ sec }}">{{ sec }}{% if fd_directions.get(sec) %} [{{ fd_directions.get(sec) }}]{% endif %}</option>
+                {% if record_filter_groups.output_records %}
+                <optgroup label="Output Files">
+                    {% for item in record_filter_groups.output_records %}
+                    <option value="__RECORD__:{{ item.index }}">{{ item.record_name }} &mdash; {{ item.fd_name }} ({{ item.byte_length }} bytes)</option>
                     {% endfor %}
                 </optgroup>
+                {% endif %}
+                {% if record_filter_groups.io_records %}
+                <optgroup label="Input / Output (I-O) Files">
+                    {% for item in record_filter_groups.io_records %}
+                    <option value="__RECORD__:{{ item.index }}">{{ item.record_name }} &mdash; {{ item.fd_name }} ({{ item.byte_length }} bytes)</option>
+                    {% endfor %}
+                </optgroup>
+                {% endif %}
+                {% if record_filter_groups.report_records %}
+                <optgroup label="Reports / Print Files">
+                    {% for item in record_filter_groups.report_records %}
+                    <option value="__RECORD__:{{ item.index }}">{{ item.record_name }} &mdash; {{ item.fd_name }} ({{ item.byte_length }} bytes)</option>
+                    {% endfor %}
+                </optgroup>
+                {% endif %}
+                {% if record_filter_groups.other_records %}
+                <optgroup label="Other File Records">
+                    {% for item in record_filter_groups.other_records %}
+                    <option value="__RECORD__:{{ item.index }}">{{ item.record_name }} &mdash; {{ item.fd_name }} ({{ item.byte_length }} bytes)</option>
+                    {% endfor %}
+                </optgroup>
+                {% endif %}
+                {% if memory_sections %}
+                <optgroup label="Working Storage &amp; Memory">
+                    {% for ms in memory_sections %}
+                    <option value="{{ ms.value }}">{{ ms.label }}</option>
+                    {% endfor %}
+                </optgroup>
+                {% endif %}
             </select>
             <select id="typeFilter" class="filter-select">
                 <option value="ALL">All Types</option>
@@ -134,10 +158,13 @@
                     </thead>
                     <tbody id="dictTableBody">
                         {% for r in rows %}
-                        <tr class="{% if r.is_filler %}filler-row{% endif %} dict-row-clickable" data-row-index="{{ loop.index0 }}" data-section="{{ r.section }}" data-program-id="{{ program.program_id }}" data-field-id="{{ r.id }}" data-root-field-id="{{ r.root_field_id }}" data-start-pos="{{ r.start_pos }}" data-end-pos="{{ r.end_pos }}" data-fm-type="{{ r.fm_type }}" data-name="{{ r.name | upper }}" data-var-name="{{ r.name }}" data-path="{{ r.qualified_name | upper }}" data-type="{{ r.logical_type }}" data-pic="{{ r.pic }}" data-usage="{{ r.usage }}" data-byte-length="{{ r.byte_length }}" data-start-line="{{ r.start_line or '' }}" data-end-line="{{ r.end_line or '' }}">
+                        <tr class="{% if r.is_filler %}filler-row{% endif %}{% if r.in_redefines %} redefines-member-row{% endif %}{% if r.is_redefines_root %} redefines-root-row{% endif %} dict-row-clickable" data-row-index="{{ loop.index0 }}" data-section="{{ r.section }}" data-program-id="{{ program.program_id }}" data-field-id="{{ r.id }}" data-root-field-id="{{ r.root_field_id }}" data-redef-ancestors="{{ r.redefines_ancestors | join(',') }}" data-start-pos="{{ r.start_pos }}" data-end-pos="{{ r.end_pos }}" data-fm-type="{{ r.fm_type }}" data-name="{{ r.name | upper }}" data-var-name="{{ r.name }}" data-path="{{ r.qualified_name | upper }}" data-type="{{ r.logical_type }}" data-pic="{{ r.pic }}" data-usage="{{ r.usage }}" data-byte-length="{{ r.byte_length }}" data-start-line="{{ r.start_line or '' }}" data-end-line="{{ r.end_line or '' }}">
                             <td class="text-center font-mono"><b>{{ "%02d" | format(r.level) }}</b></td>
                             <td>
                                 <div style="padding-left: {{ r.depth * 18 }}px;">
+                                    {% if r.is_redefines_root and r.has_children %}
+                                    <button type="button" class="btn-redef-toggle" data-redef-toggle="{{ r.id }}" aria-expanded="true" title="Collapse/expand REDEFINES overlay">&#9662;</button>
+                                    {% endif %}
                                     <span class="field-name font-mono">{{ r.name }}</span>
                                     {% if not r.is_filler %}
                                     <button type="button" class="btn-field-blast" title="Analyze Expansion Blast Radius">Blast Radius</button>

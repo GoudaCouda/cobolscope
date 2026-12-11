@@ -805,3 +805,39 @@ tr.selected-var-row td:first-child {
     color: #16A34A;
     border: 1px solid #BBF7D0;
 }
+
+/* Continuous REDEFINES Overlay Subtree Highlighting & Collapse Toggle */
+tr.redefines-member-row {
+    background-color: #FFFDF5;
+}
+
+tr.redefines-member-row td:first-child {
+    border-left: 3px solid var(--badge-redef);
+}
+
+tr.redefines-root-row {
+    background-color: #FFF9E6;
+}
+
+.btn-redef-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    margin-right: 4px;
+    padding: 0;
+    border: 1px solid var(--badge-redef-border);
+    border-radius: 4px;
+    background: var(--badge-redef-bg);
+    color: var(--badge-redef);
+    font-size: 0.72rem;
+    line-height: 1;
+    cursor: pointer;
+    vertical-align: middle;
+}
+
+.btn-redef-toggle:hover {
+    background: var(--badge-redef);
+    color: #FFFFFF;
+}
