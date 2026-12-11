@@ -139,3 +139,33 @@ def test_ruff_f821_undefined_names_clean() -> None:
         check=False,
     )
     assert proc.returncode == 0, f"ruff F821 failed:\n{proc.stdout}\n{proc.stderr}"
+
+
+def test_no_duplicate_data_division_traversal_in_program_model() -> None:
+    """Enforces reuse of ProgramModel.iter_fields() instead of duplicating 4-section traversal."""
+    prog_file = PROD_DIR / "models" / "program.py"
+    tree = ast.parse(prog_file.read_text(encoding="utf-8"), filename=str(prog_file))
+    section_attrs = {
+        "file_section",
+        "working_storage_section",
+        "local_storage_section",
+        "linkage_section",
+    }
+    allowed_methods = {"_rebuild_indices", "_build_memory_alias_index", "iter_fields"}
+    violations: list[str] = []
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef) and node.name == "ProgramModel":
+            for item in node.body:
+                if isinstance(item, ast.FunctionDef) and item.name not in allowed_methods:
+                    used = {
+                        sub.attr
+                        for sub in ast.walk(item)
+                        if isinstance(sub, ast.Attribute) and sub.attr in section_attrs
+                    }
+                    if len(used) >= 3:
+                        violations.append(
+                            f"ProgramModel.{item.name} accesses {sorted(used)} directly; reuse self.iter_fields()"
+                        )
+
+    assert not violations, "\n".join(violations)
