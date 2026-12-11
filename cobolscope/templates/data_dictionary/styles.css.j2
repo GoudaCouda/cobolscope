@@ -934,3 +934,168 @@ tr.group-band-row:hover td {
     font-weight: 600;
     color: var(--text-muted);
 }
+
+/* v5 Record Tree Hierarchy & Whitespace Zones */
+.zone-gap {
+    padding-left: 32px !important;
+}
+
+.redef-banner {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-size: 0.74rem;
+    font-weight: 600;
+    background: var(--badge-redef-bg);
+    color: var(--badge-redef);
+    border: 1px solid var(--badge-redef-border);
+}
+
+.slack-banner {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-size: 0.74rem;
+    font-weight: 700;
+    background: #FFF1F2;
+    color: #9F1239;
+    border: 1px solid #FECDD3;
+}
+
+.exact-banner {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-size: 0.74rem;
+    font-weight: 600;
+    background: #F0FDFA;
+    color: #0F766E;
+    border: 1px solid #99F6E4;
+}
+
+tr.row-root td {
+    background: #E2E8F0;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+tr.row-group td {
+    background: #F1F5F9;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+tr.row-leaf:nth-child(even) td {
+    background: #FAFCFF;
+}
+
+tr.row-sec-break td {
+    border-top: 1px solid #E2E8F0;
+    padding-top: 10px !important;
+}
+
+tr.row-slack td {
+    background: #FFF1F2 !important;
+    color: #9F1239;
+    border-bottom: 1px dashed #FECDD3;
+}
+
+tr.row-root:hover td,
+tr.row-group:hover td,
+tr.row-leaf:hover td {
+    background: #EBF3FC !important;
+}
+
+tr:hover .tree-guide-col.tee::before,
+tr:hover .tree-guide-col.tee::after,
+tr:hover .tree-guide-col.elbow::before,
+tr:hover .tree-guide-col.elbow::after,
+tr:hover .tree-guide-col.line::before {
+    background: var(--primary);
+}
+
+.tree-node {
+    display: flex;
+    align-items: stretch;
+    min-height: 22px;
+}
+
+.tree-guide-col {
+    width: 18px;
+    position: relative;
+    flex-shrink: 0;
+}
+
+.tree-guide-col.line::before,
+.tree-guide-col.tee::before {
+    content: "";
+    position: absolute;
+    left: 8px;
+    top: -6px;
+    bottom: -6px;
+    width: 1px;
+    background: #CBD5E1;
+}
+
+.tree-guide-col.tee::after,
+.tree-guide-col.elbow::after {
+    content: "";
+    position: absolute;
+    left: 8px;
+    top: 50%;
+    right: 2px;
+    height: 1px;
+    background: #CBD5E1;
+}
+
+.tree-guide-col.elbow::before {
+    content: "";
+    position: absolute;
+    left: 8px;
+    top: -6px;
+    height: calc(50% + 6px);
+    width: 1px;
+    background: #CBD5E1;
+}
+
+.tree-label-wrap {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    min-width: 0;
+}
+
+.group-lbl {
+    display: inline-block;
+    padding: 1px 6px;
+    border-radius: 3px;
+    font-size: 0.66rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: #64748B;
+    background: #E2E8F0;
+}
+
+.collapsed-pill {
+    font-size: 0.68rem;
+    font-weight: 600;
+    color: var(--primary);
+    background: var(--primary-light);
+    border: 1px solid var(--primary-border);
+    border-radius: 4px;
+    padding: 0 6px;
+}
+
+.range-text {
+    color: var(--text-muted);
+    font-size: 0.8rem;
+}
+
+.len-val {
+    font-weight: 700;
+    color: var(--text-primary);
+}

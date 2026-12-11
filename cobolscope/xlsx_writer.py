@@ -29,6 +29,15 @@ STYLE_DIFF_REGROUP = 9
 STYLE_NUM_MONO = 10
 STYLE_REDEFINES_CHILD = 11
 STYLE_MERGED_GROUP = 12
+STYLE_ZEBRA = 13
+STYLE_ZEBRA_MONO = 14
+STYLE_ZEBRA_NUM = 15
+STYLE_GROUP_LABEL = 16
+STYLE_ROOT = 17
+STYLE_RANGE_MUTED = 18
+STYLE_RANGE_ZEBRA = 19
+STYLE_LEN_BOLD = 20
+STYLE_LEN_ZEBRA = 21
 
 
 def _clean_xml_text(val: Any) -> str:
@@ -68,7 +77,7 @@ def _get_attr(obj: Any, key: str, default: Any = None) -> Any:
 def _styles_xml() -> str:
     return """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-  <fonts count="7">
+  <fonts count="10">
     <font><sz val="10"/><color rgb="FF1A202C"/><name val="Calibri"/></font>
     <font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>
     <font><b/><sz val="10"/><color rgb="FF0F172A"/><name val="Calibri"/></font>
@@ -76,28 +85,33 @@ def _styles_xml() -> str:
     <font><i/><sz val="10"/><color rgb="FF64748B"/><name val="Calibri"/></font>
     <font><b/><sz val="10"/><color rgb="FF3730A3"/><name val="Calibri"/></font>
     <font><b/><sz val="10"/><color rgb="FF166534"/><name val="Calibri"/></font>
+    <font><sz val="10"/><color rgb="FF64748B"/><name val="Consolas"/></font>
+    <font><b/><sz val="10"/><color rgb="FF0F172A"/><name val="Consolas"/></font>
+    <font><b/><sz val="9"/><color rgb="FF475569"/><name val="Calibri"/></font>
   </fonts>
-  <fills count="11">
+  <fills count="13">
     <fill><patternFill patternType="none"/></fill>
     <fill><patternFill patternType="gray125"/></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FF1E293B"/></patternFill></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FFF1F5F9"/></patternFill></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FFF8FAFC"/></patternFill></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FFEEF2FF"/></patternFill></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FFE0E7FF"/></patternFill></fill>
+    <fill><patternFill patternFill patternType="solid"><fgColor rgb="FFE0E7FF"/></patternFill></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FFDCFCE7"/></patternFill></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FFFEE2E2"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFFFF1F2"/></patternFill></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FFDBEAFE"/></patternFill></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FFF8FAFC"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFFAFCFF"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFE2E8F0"/></patternFill></fill>
   </fills>
   <borders count="2">
     <border><left/><right/><top/><bottom/><diagonal/></border>
-    <border><left/><right/><top/><bottom style="thin"><color rgb="FFCBD5E1"/></bottom><diagonal/></border>
+    <border><left/><right/><top/><bottom style="thin"><color rgb="FFE2E8F0"/></bottom><diagonal/></border>
   </borders>
   <cellStyleXfs count="1">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>
   </cellStyleXfs>
-  <cellXfs count="13">
+  <cellXfs count="22">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
     <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
     <xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
@@ -111,6 +125,15 @@ def _styles_xml() -> str:
     <xf numFmtId="0" fontId="3" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
     <xf numFmtId="0" fontId="4" fillId="10" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
     <xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="11" borderId="1" xfId="0" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
+    <xf numFmtId="0" fontId="3" fillId="11" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
+    <xf numFmtId="0" fontId="3" fillId="11" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="9" fillId="12" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="2" fillId="12" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
+    <xf numFmtId="0" fontId="7" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="7" fillId="11" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="8" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="8" fillId="11" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
   </cellXfs>
 </styleSheet>
 """
@@ -199,14 +222,36 @@ def _build_sheet_xml(
     )
 
 
-def _extract_parent_group(qualified_name: str, root_record_name: str) -> str:
-    parts = [p.strip() for p in (qualified_name or "").split(".") if p.strip()]
-    if len(parts) <= 2:
-        if len(parts) == 2 and root_record_name and parts[0].upper() != root_record_name.upper():
-            return parts[0]
-        return ""
-    mid = parts[1:-1] if (root_record_name and parts[0].upper() == root_record_name.upper()) else parts[:-1]
-    return " > ".join(mid)
+def _build_tree_prefixes(depths: Sequence[int]) -> List[str]:
+    """Computes Unicode box-drawing tree prefixes (│  , ├─ , └─ ) for sequential tree depths."""
+    n = len(depths)
+    prefixes: List[str] = []
+    for i, d in enumerate(depths):
+        if d <= 0:
+            prefixes.append("")
+            continue
+        parts: List[str] = []
+        # For each ancestor level 1..d-1, check if there is another sibling at that level before depth drops below it
+        for anc_lvl in range(1, d):
+            has_more = False
+            for j in range(i + 1, n):
+                if depths[j] < anc_lvl:
+                    break
+                if depths[j] == anc_lvl:
+                    has_more = True
+                    break
+            parts.append("│  " if has_more else "   ")
+        # Immediate connector at depth d
+        is_last = True
+        for j in range(i + 1, n):
+            if depths[j] < d:
+                break
+            if depths[j] == d:
+                is_last = False
+                break
+        parts.append("└─ " if is_last else "├─ ")
+        prefixes.append("".join(parts))
+    return prefixes
 
 
 def _get_primary_slots(rl: Any) -> List[Any]:
@@ -361,87 +406,106 @@ def build_data_dictionary_xlsx(
                 ))
         sheets.append((diff_name, _build_sheet_xml(diff_headers, diff_rows_xml)))
 
-    # 3. Record Layout Tabs (Elementary Fields Only, Strict 1..N, Merged Group Column)
+    # 3. Record Layout Tabs (v5 Tree Hierarchy + Combined Range + Tinted Group Rows + Collapsible Outline)
     for tab_name, is_grouped, grp_layouts in record_tabs:
         rec_headers = (["Record"] if is_grouped else []) + [
-            "Ref", "Group", "Lvl", "Field Name", "Type", "Start", "End", "Length",
+            "Lvl", "Field Structure", "Range", "Len", "Type",
             "Picture", "Usage", "Occurs", "Initial Value", "Level 88 Conditions", "Where-Used",
         ]
-        group_col_1based = 3 if is_grouped else 2
-        group_col_letter = _col_letter(group_col_1based)
         rec_rows_xml: List[Tuple[Sequence[Any], Sequence[int]]] = []
-        rec_merges: List[str] = []
-        run_key: Optional[Tuple[str, str]] = None
-        run_start_row = 0
-
-        def _flush_merge(end_row_num: int) -> None:
-            if run_key is not None and run_key[1] and end_row_num > run_start_row:
-                rec_merges.append(f"{group_col_letter}{run_start_row}:{group_col_letter}{end_row_num}")
+        rec_outlines: List[int] = []
 
         for rl in grp_layouts:
             rec_name = _get_attr(rl, "record_name", "")
-            slots = _get_primary_slots(rl)
-            if not slots:
-                # Fallback if no tracks populated
-                field_ids = _get_attr(rl, "row_field_ids", []) or []
-                slots = [
-                    rows_by_id[fid]
-                    for fid in field_ids
-                    if fid in rows_by_id and not _get_attr(rows_by_id[fid], "in_redefines", False)
-                ]
-            for ref_idx, slot in enumerate(slots, 1):
-                fid = _get_attr(slot, "field_id", "") or _get_attr(slot, "id", "")
-                mr = rows_by_id.get(fid)
-                lvl = _get_attr(slot, "level", _get_attr(mr, "level", 1) if mr else 1)
-                name = _get_attr(slot, "field_name", "") or _get_attr(slot, "name", "")
-                qname = _get_attr(slot, "qualified_name", "") or (_get_attr(mr, "qualified_name", "") if mr else "")
-                grp_label = _extract_parent_group(qname, rec_name)
-                fm_t = _get_attr(slot, "fm_type", "AN")
-                s_pos = _get_attr(slot, "start_pos", 1)
-                e_pos = _get_attr(slot, "end_pos", s_pos)
-                b_len = _get_attr(slot, "byte_length", 0)
-                pic = _get_attr(slot, "pic", "")
-                usage = _get_attr(slot, "usage", "DISPLAY")
-                occurs = _get_attr(slot, "occurs", "") or (_get_attr(mr, "occurs_str", "") if mr and not isinstance(mr, dict) else (_get_attr(mr, "occurs", "") if mr else ""))
-                init_v = (_get_attr(mr, "initial_value", "") if isinstance(mr, dict) else _get_attr(mr, "value", "")) if mr else ""
-                conds_src = _get_attr(slot, "conditions_88", None) or (_get_attr(mr, "conditions_88", []) if mr else [])
-                conds = "; ".join(
-                    f"{_get_attr(c, 'name', '')}={','.join(_get_attr(c, 'values', []) or [])}"
-                    for c in (conds_src or [])
-                )
-                refs = "; ".join(_get_attr(mr, "references", []) or []) if mr else ""
-                is_filler = bool(_get_attr(slot, "is_filler", False))
+            field_ids = _get_attr(rl, "row_field_ids", []) or []
+            tree_rows = [
+                rows_by_id[fid]
+                for fid in field_ids
+                if fid in rows_by_id and not _get_attr(rows_by_id[fid], "in_redefines", False)
+            ]
+            if tree_rows:
+                min_depth = min(_get_attr(mr, "depth", 0) for mr in tree_rows)
+                rel_depths = [max(_get_attr(mr, "depth", 0) - min_depth, 0) for mr in tree_rows]
+                tree_prefixes = _build_tree_prefixes(rel_depths)
+                leaf_idx = 0
+                for mr, rel_d, t_pfx in zip(tree_rows, rel_depths, tree_prefixes):
+                    lvl = _get_attr(mr, "level", 1)
+                    name = _get_attr(mr, "name", "")
+                    pic = _get_attr(mr, "pic", "")
+                    b_len = _get_attr(mr, "byte_length", 0)
+                    s_pos = _get_attr(mr, "start_pos", 1)
+                    e_pos = _get_attr(mr, "end_pos", s_pos)
+                    range_txt = f"{s_pos}-{e_pos}" if e_pos > s_pos else str(s_pos)
+                    is_group = bool(_get_attr(mr, "has_children", False)) or (not pic and b_len > 0)
+                    is_filler = bool(_get_attr(mr, "is_filler", False))
+                    fm_t = "GROUP" if is_group else _get_attr(mr, "fm_type", "AN")
+                    usage = _get_attr(mr, "usage", "DISPLAY")
+                    occurs = _get_attr(mr, "occurs", "") if isinstance(mr, dict) else _get_attr(mr, "occurs_str", "")
+                    init_v = _get_attr(mr, "initial_value", "") if isinstance(mr, dict) else _get_attr(mr, "value", "")
+                    conds = "; ".join(
+                        f"{_get_attr(c, 'name', '')}={','.join(_get_attr(c, 'values', []) or [])}"
+                        for c in (_get_attr(mr, "conditions_88", []) or [])
+                    )
+                    refs = "; ".join(_get_attr(mr, "references", []) or [])
 
-                excel_row_num = len(rec_rows_xml) + 2
-                cur_key = (rec_name if is_grouped else "", grp_label)
-                if cur_key != run_key:
-                    _flush_merge(excel_row_num - 1)
-                    run_key = cur_key
-                    run_start_row = excel_row_num
+                    if is_group:
+                        row_st = STYLE_ROOT if lvl == 1 else STYLE_GROUP
+                        name_st = STYLE_ROOT if lvl == 1 else STYLE_GROUP
+                        range_st = row_st
+                        len_st = row_st
+                        type_st = STYLE_GROUP_LABEL
+                    else:
+                        is_zebra = (leaf_idx % 2) == 1
+                        leaf_idx += 1
+                        row_st = STYLE_MUTED if is_filler else (STYLE_ZEBRA if is_zebra else STYLE_DEFAULT)
+                        name_st = STYLE_MUTED if is_filler else (STYLE_ZEBRA_MONO if is_zebra else STYLE_MONO)
+                        range_st = STYLE_RANGE_ZEBRA if is_zebra else STYLE_RANGE_MUTED
+                        len_st = STYLE_LEN_ZEBRA if is_zebra else STYLE_LEN_BOLD
+                        type_st = STYLE_MUTED if is_filler else (STYLE_ZEBRA if is_zebra else STYLE_DEFAULT)
 
-                row_style = STYLE_MUTED if is_filler else STYLE_DEFAULT
-                name_style = STYLE_MUTED if is_filler else STYLE_MONO
-                grp_style = STYLE_MERGED_GROUP if grp_label else STYLE_DEFAULT
+                    vals = ([rec_name] if is_grouped else []) + [
+                        f"{lvl:02d}", f"{t_pfx}{name}", range_txt, b_len, fm_t,
+                        pic, usage, occurs, init_v, conds, refs,
+                    ]
+                    styles = ([STYLE_MONO] if is_grouped else []) + [
+                        row_st, name_st, range_st, len_st, type_st,
+                        name_st, row_st, row_st, row_st, row_st, row_st,
+                    ]
+                    rec_rows_xml.append((vals, styles))
+                    rec_outlines.append(min(rel_d, 7))
+            else:
+                slots = _get_primary_slots(rl)
+                for leaf_idx, slot in enumerate(slots):
+                    lvl = _get_attr(slot, "level", 1)
+                    name = _get_attr(slot, "field_name", "")
+                    s_pos = _get_attr(slot, "start_pos", 1)
+                    e_pos = _get_attr(slot, "end_pos", s_pos)
+                    b_len = _get_attr(slot, "byte_length", 0)
+                    range_txt = f"{s_pos}-{e_pos}" if e_pos > s_pos else str(s_pos)
+                    is_filler = bool(_get_attr(slot, "is_filler", False))
+                    is_zebra = (leaf_idx % 2) == 1
+                    row_st = STYLE_MUTED if is_filler else (STYLE_ZEBRA if is_zebra else STYLE_DEFAULT)
+                    name_st = STYLE_MUTED if is_filler else (STYLE_ZEBRA_MONO if is_zebra else STYLE_MONO)
+                    vals = ([rec_name] if is_grouped else []) + [
+                        f"{lvl:02d}", name, range_txt, b_len, _get_attr(slot, "fm_type", "AN"),
+                        _get_attr(slot, "pic", ""), _get_attr(slot, "usage", "DISPLAY"),
+                        _get_attr(slot, "occurs", ""), "", "", "",
+                    ]
+                    styles = ([STYLE_MONO] if is_grouped else []) + [
+                        row_st, name_st, STYLE_RANGE_ZEBRA if is_zebra else STYLE_RANGE_MUTED,
+                        STYLE_LEN_ZEBRA if is_zebra else STYLE_LEN_BOLD, row_st,
+                        name_st, row_st, row_st, row_st, row_st, row_st,
+                    ]
+                    rec_rows_xml.append((vals, styles))
+                    rec_outlines.append(0)
 
-                vals = ([rec_name] if is_grouped else []) + [
-                    ref_idx, grp_label, f"{lvl:02d}", name, fm_t,
-                    s_pos, e_pos, b_len, pic, usage, occurs, init_v, conds, refs,
-                ]
-                styles = ([STYLE_MONO] if is_grouped else []) + [
-                    STYLE_NUM_MONO, grp_style, STYLE_MONO, name_style, row_style,
-                    STYLE_NUM_MONO, STYLE_NUM_MONO, STYLE_NUM_MONO,
-                    STYLE_MONO, row_style, row_style, row_style, row_style, row_style,
-                ]
-                rec_rows_xml.append((vals, styles))
+        sheets.append((tab_name, _build_sheet_xml(rec_headers, rec_rows_xml, outline_levels=rec_outlines)))
 
-        _flush_merge(len(rec_rows_xml) + 1)
-        sheets.append((tab_name, _build_sheet_xml(rec_headers, rec_rows_xml, merge_cells=rec_merges)))
-
-    # 3b. Optional Redefines_Overlays Tab
+    # 3b. Optional Redefines_Overlays Tab (with Slack Bytes detection)
     if redef_sheet_name:
         redef_headers = [
-            "Direction", "File (FD)", "Record", "Overlay Target", "Byte Span",
-            "Ref", "Group", "Lvl", "Field Name", "Type", "Start", "End", "Length",
+            "Direction", "File (FD)", "Record", "Overlay Target", "Target Span",
+            "Lvl", "Field Structure", "Range", "Len", "Type",
             "Picture", "Usage", "Level 88 Conditions",
         ]
         redef_rows_xml: List[Tuple[Sequence[Any], Sequence[int]]] = []
@@ -449,6 +513,7 @@ def build_data_dictionary_xlsx(
             direction = _get_attr(rl, "direction", "UNKNOWN")
             fd_name = _get_attr(rl, "fd_name", "")
             rec_name = _get_attr(rl, "record_name", "")
+            rec_len = _get_attr(rl, "byte_length", 0)
             for trk in (_get_attr(rl, "tracks", []) or []):
                 if _get_attr(trk, "track_kind", "") != "REDEFINES":
                     continue
@@ -456,38 +521,53 @@ def build_data_dictionary_xlsx(
                 t_start = _get_attr(trk, "start_pos", 1)
                 t_end = _get_attr(trk, "end_pos", t_start)
                 span_lbl = f"{t_start}-{t_end}" if t_end > t_start else str(t_start)
-                for ref_idx, slot in enumerate(_get_attr(trk, "slots", []) or [], 1):
+                trk_slots = _get_attr(trk, "slots", []) or []
+                max_slot_end = max((_get_attr(s, "end_pos", 0) for s in trk_slots), default=0)
+                for idx, slot in enumerate(trk_slots):
                     fid = _get_attr(slot, "field_id", "")
                     mr = rows_by_id.get(fid)
                     lvl = _get_attr(slot, "level", 1)
                     name = _get_attr(slot, "field_name", "")
-                    qname = _get_attr(slot, "qualified_name", "")
-                    grp_label = _extract_parent_group(qname, rec_name)
                     fm_t = _get_attr(slot, "fm_type", "AN")
                     s_pos = _get_attr(slot, "start_pos", 1)
                     e_pos = _get_attr(slot, "end_pos", s_pos)
                     b_len = _get_attr(slot, "byte_length", 0)
+                    range_txt = f"{s_pos}-{e_pos}" if e_pos > s_pos else str(s_pos)
                     pic = _get_attr(slot, "pic", "")
                     usage = _get_attr(slot, "usage", "DISPLAY")
                     is_filler = bool(_get_attr(slot, "is_filler", False))
+                    is_zebra = (idx % 2) == 1
                     conds_src = _get_attr(slot, "conditions_88", None) or (_get_attr(mr, "conditions_88", []) if mr else [])
                     conds = "; ".join(
                         f"{_get_attr(c, 'name', '')}={','.join(_get_attr(c, 'values', []) or [])}"
                         for c in (conds_src or [])
                     )
-                    st_base = STYLE_MUTED if is_filler else STYLE_REDEFINES_CHILD
+                    st_base = STYLE_MUTED if is_filler else (STYLE_ZEBRA if is_zebra else STYLE_DEFAULT)
+                    name_st = STYLE_MUTED if is_filler else (STYLE_ZEBRA_MONO if is_zebra else STYLE_MONO)
                     redef_rows_xml.append((
                         [
                             direction, fd_name, rec_name, target_lbl, span_lbl,
-                            ref_idx, grp_label, f"{lvl:02d}", name, fm_t,
-                            s_pos, e_pos, b_len, pic, usage, conds,
+                            f"{lvl:02d}", name, range_txt, b_len, fm_t, pic, usage, conds,
                         ],
                         [
                             STYLE_MONO, STYLE_MONO, STYLE_MONO, STYLE_REDEFINES, STYLE_MONO,
-                            STYLE_NUM_MONO, st_base, STYLE_MONO, STYLE_MONO, st_base,
-                            STYLE_NUM_MONO, STYLE_NUM_MONO, STYLE_NUM_MONO,
-                            STYLE_MONO, st_base, st_base,
+                            st_base, name_st, STYLE_RANGE_ZEBRA if is_zebra else STYLE_RANGE_MUTED,
+                            STYLE_LEN_ZEBRA if is_zebra else STYLE_LEN_BOLD, st_base,
+                            name_st, st_base, st_base,
                         ],
+                    ))
+                # Flag trailing slack bytes if overlay stops short of target end
+                expected_end = t_end if t_end > 0 else rec_len
+                if max_slot_end > 0 and expected_end > max_slot_end:
+                    slack_start = max_slot_end + 1
+                    slack_len = expected_end - max_slot_end
+                    redef_rows_xml.append((
+                        [
+                            direction, fd_name, rec_name, target_lbl, span_lbl,
+                            "—", "TRAILING SLACK BYTES (unmapped)", f"{slack_start}-{expected_end}",
+                            slack_len, "SLACK", f"{slack_len}B slack", "—", "",
+                        ],
+                        [STYLE_DIFF_REMOVED] * 13,
                     ))
         sheets.append((redef_sheet_name, _build_sheet_xml(redef_headers, redef_rows_xml)))
 

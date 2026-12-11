@@ -556,7 +556,10 @@ class TestRecordLayouts(unittest.TestCase):
         self.assertIn('id="recordViewBar"', html_out)
         self.assertIn('id="recordTrackSwitcher"', html_out)
         self.assertIn('id="recordByteMapBody"', html_out)
-        self.assertIn("group-band-row", html_out)
+        self.assertIn("tree-guide-col", html_out)
+        self.assertIn("group-lbl", html_out)
+        self.assertIn("zone-gap", html_out)
+        self.assertIn("row-sec-break", html_out)
         for yellow_hex in ("#FFF8E1", "#FFFDF5", "#FFF9E6", "#FEF3C7"):
             self.assertNotIn(yellow_hex.lower(), html_out.lower())
         self.assertIn('id="embeddedRecordIoDiffs"', html_out)
@@ -871,8 +874,12 @@ console.log(JSON.stringify({{
             ]
             idx = sheet_names.index("IN_WS-GRP-REC") + 1
             xml_txt = zf.read(f"xl/worksheets/sheet{idx}.xml").decode("utf-8")
-            self.assertIn('<mergeCells count="1"><mergeCell ref="B2:B3"/></mergeCells>', xml_txt)
-            self.assertNotIn(">GRP-HDR<", xml_txt.replace("GRP-HDR", ""))
+            self.assertIn('<outlinePr summaryBelow="0"/>', xml_txt)
+            self.assertIn('outlineLevel="1"', xml_txt)
+            self.assertIn('outlineLevel="2"', xml_txt)
+            self.assertIn("GROUP", xml_txt)
+            self.assertIn("├─", xml_txt)
+            self.assertIn("└─", xml_txt)
             self.assertIn("HDR-A", xml_txt)
             self.assertIn("HDR-B", xml_txt)
             self.assertIn("TAIL-X", xml_txt)
