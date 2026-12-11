@@ -23,6 +23,7 @@ class TestCliStreamlining(unittest.TestCase):
         self.assertIn("--disentangle", help_text)
         self.assertIn("--cluster-mode", help_text)
         self.assertIn("--hide-fillers", help_text)
+        self.assertIn("--dict-format", help_text)
 
         # Internal rendering knobs should NOT be visible in help
         self.assertNotIn("--splines", help_text)

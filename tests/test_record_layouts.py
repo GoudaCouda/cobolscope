@@ -13,6 +13,8 @@ import json
 import subprocess
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 
 from cobolscope import (
@@ -23,7 +25,9 @@ from cobolscope import (
     FileDescriptionEntry,
     ParagraphNode,
     ProgramModel,
+    compute_record_io_diffs,
     generate_data_dictionary,
+    render_record_copybook,
 )
 from cobolscope.cli import parse_args
 from cobolscope.models import (
@@ -35,6 +39,7 @@ from cobolscope.models import (
     SourceLocation,
     WriteStatementNode,
 )
+from cobolscope.parser import parse
 
 
 def _build_batch_program() -> ProgramModel:
@@ -542,39 +547,49 @@ class TestRecordLayouts(unittest.TestCase):
         )
 
         html_out = gen.to_html()
-        self.assertIn('id="recordLayoutsCard"', html_out)
-        self.assertIn('id="btnExportRecordLayoutsCsv"', html_out)
+        self.assertNotIn('id="recordLayoutsCard"', html_out)
+        self.assertIn('id="btnExportMenu"', html_out)
+        self.assertIn('id="btnExportXlsx"', html_out)
+        self.assertIn('id="btnExportCopybook"', html_out)
         self.assertIn('id="btnExportDictCsv"', html_out)
+        self.assertIn('id="sampleRecordBar"', html_out)
+        self.assertIn('id="embeddedRecordIoDiffs"', html_out)
+        self.assertIn('id="embeddedRootCopybooks"', html_out)
         self.assertIn('id="embeddedRecordLayouts"', html_out)
         self.assertIn('id="embeddedDictionaryRows"', html_out)
-        self.assertIn("byte-slot", html_out)
+        self.assertIn("__RECORD__:", html_out)
 
-        # Verify horizontal record CSV structure in Python
+        # Verify clean flat vertical record CSV (no horizontal === banners)
         rec_csv_all = gen.to_record_layout_csv()
         rec_csv_in = gen.to_record_layout_csv(direction="INPUT")
         rec_csv_out = gen.to_record_layout_csv(direction="OUTPUT")
-        self.assertIn("Direction: INPUT", rec_csv_in)
-        self.assertNotIn("Direction: OUTPUT", rec_csv_in)
-        self.assertIn("Direction: OUTPUT", rec_csv_out)
-        self.assertNotIn("Direction: INPUT", rec_csv_out)
-        self.assertIn("Pos 1-50,Pos 51-98,Pos 99", rec_csv_in)
-        self.assertIn("=== REDEFINES OVERLAY ===", rec_csv_in)
-        self.assertIn("=== OCCURS ELEMENT ===", rec_csv_in)
+        self.assertNotIn("=== RECORD LAYOUT ===", rec_csv_all)
+        parsed_rec_in = list(csv.DictReader(io.StringIO(rec_csv_in)))
+        self.assertTrue(len(parsed_rec_in) > 0)
+        self.assertTrue(all(r["Direction"] == "INPUT" for r in parsed_rec_in))
+        self.assertTrue(all(r["Direction"] == "OUTPUT" for r in csv.DictReader(io.StringIO(rec_csv_out))))
 
         # Verify vertical CSV parses cleanly
         parsed_vert = list(csv.DictReader(io.StringIO(gen.to_csv())))
         self.assertEqual(len(parsed_vert), len(gen.rows))
+        self.assertIn("Start Pos", parsed_vert[0])
+        self.assertIn("End Pos", parsed_vert[0])
+        self.assertIn("FM Type", parsed_vert[0])
 
-        # Exact byte-for-byte parity with table.js.j2 under Node.js
+        # Exact byte-for-byte parity + Node.js .xlsx + live sample decoder tests
         ctx = gen._build_context()
         table_js = Path("cobolscope/templates/data_dictionary/table.js.j2").resolve()
+        sample_line = "CUST000001".ljust(50) + "BODY".ljust(48) + "A"
         with tempfile.TemporaryDirectory() as tmp_dir:
             driver = Path(tmp_dir) / "parity_check.js"
             payload_path = Path(tmp_dir) / "payload.json"
+            js_xlsx_path = Path(tmp_dir) / "js_out.xlsx"
             payload_path.write_text(
                 json.dumps({
+                    "programId": model.program_id,
                     "dictionary_rows": ctx["dictionary_rows"],
                     "record_layouts": ctx["record_layouts"],
+                    "record_io_diffs": ctx["record_io_diffs"],
                 }),
                 encoding="utf-8",
             )
@@ -583,31 +598,178 @@ class TestRecordLayouts(unittest.TestCase):
 const fs = require("fs");
 const mod = require({json.dumps(str(table_js))});
 const payload = JSON.parse(fs.readFileSync({json.dumps(str(payload_path))}, "utf-8"));
+const xlsxBytes = mod.buildDataDictionaryXlsxBytes({{
+  programId: payload.programId,
+  rows: payload.dictionary_rows,
+  recordLayouts: payload.record_layouts,
+  recordIoDiffs: payload.record_io_diffs,
+}});
+fs.writeFileSync({json.dumps(str(js_xlsx_path))}, Buffer.from(xlsxBytes));
+
+const statRow = payload.dictionary_rows.find(r => r.name === "WS-IN-STAT");
+const amtRow = payload.dictionary_rows.find(r => r.name === "WS-IN-AMT");
+const decStat = mod.decodeSampleFieldValue(statRow, {json.dumps(sample_line)});
+const decAmt = mod.decodeSampleFieldValue(amtRow, {json.dumps(sample_line)});
+const decSpaces = mod.decodeSampleFieldValue({{ start_pos: 11, end_pos: 20, byte_length: 10, fm_type: "AN", pic: "X(10)", conditions_88: [] }}, {json.dumps(sample_line)});
+
 console.log(JSON.stringify({{
   dictCsv: mod.formatDataDictionaryCsv(payload.dictionary_rows),
-  recCsvAll: mod.formatRecordLayoutsCsv(payload.record_layouts, {{ direction: "ALL", includeRawBuffers: false }}),
-  recCsvIn: mod.formatRecordLayoutsCsv(payload.record_layouts, {{ direction: "INPUT", includeRawBuffers: false }}),
-  recCsvOut: mod.formatRecordLayoutsCsv(payload.record_layouts, {{ direction: "OUTPUT", includeRawBuffers: false }}),
+  recCsvAll: mod.formatRecordLayoutsCsv(payload.record_layouts, {{ direction: "ALL", includeRawBuffers: false }}, payload.dictionary_rows),
+  recCsvIn: mod.formatRecordLayoutsCsv(payload.record_layouts, {{ direction: "INPUT", includeRawBuffers: false }}, payload.dictionary_rows),
+  recCsvOut: mod.formatRecordLayoutsCsv(payload.record_layouts, {{ direction: "OUTPUT", includeRawBuffers: false }}, payload.dictionary_rows),
+  decStat,
+  decAmt,
+  decSpaces,
 }}));
 """,
                 encoding="utf-8",
             )
             proc = subprocess.run(["node", str(driver)], capture_output=True, text=True, check=True)
             out = json.loads(proc.stdout)
+            js_xlsx_bytes = js_xlsx_path.read_bytes()
 
         self.assertEqual(out["dictCsv"], gen.to_csv())
         self.assertEqual(out["recCsvAll"], rec_csv_all)
         self.assertEqual(out["recCsvIn"], rec_csv_in)
         self.assertEqual(out["recCsvOut"], rec_csv_out)
+        self.assertEqual(out["decStat"]["display"], "A")
+        self.assertEqual(out["decStat"]["matched88"], "STAT-ACTIVE")
+        self.assertEqual(out["decAmt"]["kind"], "binary")
+        self.assertEqual(out["decSpaces"]["kind"], "spaces")
 
-    def test_cli_and_generate_data_dictionary_record_csv(self):
+        # Validate both Python and JS .xlsx archives via zipfile + XML
+        py_xlsx_bytes = gen.to_xlsx_bytes()
+        for label, xbytes in [("python", py_xlsx_bytes), ("js", js_xlsx_bytes)]:
+            with zipfile.ZipFile(io.BytesIO(xbytes), "r") as zf:
+                names = set(zf.namelist())
+                self.assertIn("xl/workbook.xml", names, label)
+                self.assertIn("xl/styles.xml", names, label)
+                wb = ET.fromstring(zf.read("xl/workbook.xml"))
+                sheet_names = [
+                    el.attrib["name"]
+                    for el in wb.findall(".//{http://schemas.openxmlformats.org/spreadsheetml/2006/main}sheet")
+                ]
+                self.assertIn("Overview", sheet_names, label)
+                self.assertIn("Full_Dictionary", sheet_names, label)
+                self.assertIn("IN_WS-IN-REC", sheet_names, label)
+                self.assertIn("OUT_WS-HDR-REC", sheet_names, label)
+                s1 = zf.read("xl/worksheets/sheet1.xml").decode("utf-8")
+                self.assertIn('ySplit="1"', s1, label)
+                self.assertIn("<autoFilter", s1, label)
+
+    def test_io_diff_computation_and_xlsx_tab(self):
+        in_rec = DataField(
+            id="WS_IN",
+            name="WS-IN",
+            qualified_name="WS-IN",
+            level=1,
+            byte_offset=0,
+            byte_length=30,
+            children=[
+                DataField(id="IN_K1", name="IN-K1", qualified_name="WS-IN.IN-K1", level=5, pic="X(05)", byte_offset=0, byte_length=5),
+                DataField(id="IN_K2", name="IN-K2", qualified_name="WS-IN.IN-K2", level=5, pic="X(05)", byte_offset=5, byte_length=5),
+                DataField(id="IN_AMT", name="IN-AMT", qualified_name="WS-IN.IN-AMT", level=5, pic="S9(14)", byte_offset=10, byte_length=14),
+                DataField(id="IN_OLD", name="IN-OLD", qualified_name="WS-IN.IN-OLD", level=5, pic="X(06)", byte_offset=24, byte_length=6),
+            ],
+        )
+        out_rec = DataField(
+            id="WS_OUT",
+            name="WS-OUT",
+            qualified_name="WS-OUT",
+            level=1,
+            byte_offset=100,
+            byte_length=30,
+            children=[
+                DataField(id="OUT_K", name="OUT-KEY", qualified_name="WS-OUT.OUT-KEY", level=5, pic="X(10)", byte_offset=100, byte_length=10),
+                DataField(id="OUT_AMT", name="OUT-AMT", qualified_name="WS-OUT.OUT-AMT", level=5, pic="X(14)", byte_offset=110, byte_length=14),
+                DataField(id="OUT_NEW", name="OUT-NEW", qualified_name="WS-OUT.OUT-NEW", level=5, pic="X(06)", byte_offset=124, byte_length=6),
+            ],
+        )
+        # Note: IN_OLD and OUT_NEW share exact 25-30 with identical X(6) -> UNCHANGED; test ADDED/REMOVED by adding extra tail
+        out_rec.children.append(
+            DataField(id="OUT_TAIL", name="OUT-TAIL", qualified_name="WS-OUT.OUT-TAIL", level=5, pic="X(2)", byte_offset=130, byte_length=2)
+        )
+        out_rec.byte_length = 32
+
+        model = ProgramModel(
+            program_id="DIFF01",
+            data_dictionary=DataDictionary(
+                file_section=[
+                    FileDescriptionEntry(name="IN-F", select_name="IN-F", records=[in_rec]),
+                    FileDescriptionEntry(name="OUT-F", select_name="OUT-F", records=[out_rec]),
+                ]
+            ),
+            paragraphs=[
+                ParagraphNode(
+                    name="MAIN",
+                    statements=[
+                        OpenStatementNode(expression="OPEN INPUT IN-F OUTPUT OUT-F"),
+                    ],
+                )
+            ],
+        )
+        layouts = model.get_record_layouts()
+        diffs = compute_record_io_diffs(model, layouts)
+        self.assertEqual(len(diffs), 1)
+        statuses = [r.status for r in diffs[0].rows]
+        self.assertEqual(statuses, ["REGROUPED", "TYPE_CHANGED", "UNCHANGED", "ADDED"])
+
+        gen = DataDictionaryGenerator(model)
+        with zipfile.ZipFile(io.BytesIO(gen.to_xlsx_bytes()), "r") as zf:
+            wb = ET.fromstring(zf.read("xl/workbook.xml"))
+            sheet_names = [
+                el.attrib["name"]
+                for el in wb.findall(".//{http://schemas.openxmlformats.org/spreadsheetml/2006/main}sheet")
+            ]
+            self.assertIn("IO_Diff", sheet_names)
+
+    def test_copybook_rendering_and_roundtrip_parse(self):
         model = _build_batch_program()
-        args = parse_args(["PROG.cbl", "--dict", "--dict-format", "record_csv"])
-        self.assertEqual(args.dict_format, "record_csv")
+        gen = DataDictionaryGenerator(model)
+        cpy = gen.to_copybook(record_name="WS-UPD-REC")
+        lines = cpy.splitlines()
+        self.assertTrue(all(len(line) <= 72 for line in lines))
+        self.assertIn("       01  WS-UPD-REC.", cpy)
 
-        out = generate_data_dictionary(model, format="record_csv")
-        self.assertIn("=== RECORD LAYOUT ===", out)
-        self.assertIn("Pos 1-50", out)
+        # Round-trip parse WS-IN-REC copybook (with REDEFINES & 88 levels) through ProLeap
+        in_cpy = gen.to_copybook(record_name="WS-IN-REC")
+        self.assertTrue(all(len(line) <= 72 for line in in_cpy.splitlines()))
+        wrapper = (
+            "       IDENTIFICATION DIVISION.\n"
+            "       PROGRAM-ID. CPYROUND.\n"
+            "       DATA DIVISION.\n"
+            "       WORKING-STORAGE SECTION.\n"
+            f"{in_cpy}"
+            "       PROCEDURE DIVISION.\n"
+            "       MAIN-P.\n"
+            "           STOP RUN.\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            cbl_p = Path(tmp_dir) / "CPYROUND.cbl"
+            cbl_p.write_text(wrapper, encoding="utf-8")
+            parsed = parse(str(cbl_p), format="FIXED")
+            rt_model = ProgramModel.from_dict(parsed)
+            rt_rec = rt_model.find_field("WS-IN-REC")
+            self.assertIsNotNone(rt_rec)
+            self.assertEqual(rt_rec.byte_length, 99)
+
+    def test_cli_and_generate_data_dictionary_formats(self):
+        model = _build_batch_program()
+        for fmt in ("record_csv", "copybook", "xlsx"):
+            args = parse_args(["PROG.cbl", "--dict", "--dict-format", fmt])
+            self.assertEqual(args.dict_format, fmt)
+
+        out_rec_csv = generate_data_dictionary(model, format="record_csv")
+        self.assertIsInstance(out_rec_csv, str)
+        self.assertIn("Direction,File (FD),Record", out_rec_csv)
+
+        out_cpy = generate_data_dictionary(model, format="copybook")
+        self.assertIsInstance(out_cpy, str)
+        self.assertIn("01  WS-IN-REC.", out_cpy)
+
+        out_xlsx = generate_data_dictionary(model, format="xlsx")
+        self.assertIsInstance(out_xlsx, bytes)
+        self.assertTrue(out_xlsx.startswith(b"PK"))
 
 
 if __name__ == "__main__":

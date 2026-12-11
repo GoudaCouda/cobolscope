@@ -40,6 +40,9 @@
                     "Level 88 Conditions",
                     "Referencing Paragraphs",
                     "Is Filler",
+                    "Start Pos",
+                    "End Pos",
+                    "FM Type",
                 ],
             ];
             for (const r of rowsList) {
@@ -65,38 +68,15 @@
                     condsStr,
                     refsStr,
                     r.is_filler ? "True" : "False",
+                    r.start_pos !== undefined && r.start_pos !== null ? r.start_pos : 1,
+                    r.end_pos !== undefined && r.end_pos !== null ? r.end_pos : 1,
+                    r.fm_type || "AN",
                 ]);
             }
             return lines.map(row => row.map(csvCell).join(",")).join("\n") + "\n";
         }
 
-        function _formatSlotPicUsage(slot) {
-            if (slot && slot.pic) {
-                return `${slot.pic} (${slot.usage || "DISPLAY"})`;
-            }
-            return (slot && slot.usage) || "DISPLAY";
-        }
-
-        function _formatSlotNotes(slot) {
-            const parts = [];
-            if (slot && slot.is_filler) {
-                parts.push("FILLER");
-            } else if (slot && slot.logical_type) {
-                parts.push(slot.logical_type);
-            }
-            if (slot && slot.occurs) {
-                parts.push(`OCCURS ${slot.occurs}`);
-            }
-            if (slot && Array.isArray(slot.conditions_88) && slot.conditions_88.length > 0) {
-                const condStr = slot.conditions_88
-                    .map(c => `${c.name || ""}=${(c.values || []).join(",")}`)
-                    .join("; ");
-                parts.push(`88: ${condStr}`);
-            }
-            return parts.join(" | ");
-        }
-
-        function formatRecordLayoutsCsv(layouts, options) {
+        function formatRecordLayoutsCsv(layouts, options, dictRows) {
             const opts = options || {};
             const dirFilter = String(opts.direction || "ALL").toUpperCase().trim();
             const includeRaw = Boolean(opts.includeRawBuffers);
@@ -108,65 +88,473 @@
                 return "";
             }
 
-            const lines = [];
-            selected.forEach((rl, idx) => {
-                if (idx > 0) {
-                    lines.push([]);
+            const rowsById = {};
+            if (Array.isArray(dictRows)) {
+                for (const dr of dictRows) {
+                    if (dr && dr.id) rowsById[dr.id] = dr;
                 }
+            }
+
+            const lines = [[
+                "Direction", "File (FD)", "Record", "Source", "Ref", "Level",
+                "Field Name", "Type", "Start", "End", "Length", "Picture",
+                "Usage", "Redefines", "Occurs", "Level 88 Conditions", "DSN",
+            ]];
+
+            for (const rl of selected) {
                 const srcLabel = (!rl.layout_source || rl.layout_source === "FD_RECORD" || !rl.associated_fd_record)
                     ? (rl.layout_source || "FD_RECORD")
                     : `${rl.layout_source} (FD: ${rl.associated_fd_record})`;
-                const meta = [
-                    "=== RECORD LAYOUT ===",
-                    `Program: ${rl.program_id || ""}`,
-                    `Direction: ${rl.direction || ""}`,
-                    `File (FD): ${rl.fd_name || ""}`,
-                    `Record: ${rl.record_name || ""}`,
-                    `Source: ${srcLabel}`,
-                    `Length: ${rl.byte_length !== undefined && rl.byte_length !== null ? rl.byte_length : 0} bytes`,
-                ];
-                if (rl.length_mismatch && rl.fd_byte_length) {
-                    meta.push(`FD Length Mismatch: FD is ${rl.fd_byte_length} bytes`);
-                }
-                if (Array.isArray(rl.dsns) && rl.dsns.length > 0) {
-                    meta.push(`DSN: ${rl.dsns.join("; ")}`);
-                }
-                lines.push(meta);
-
-                for (const track of (rl.tracks || [])) {
-                    const slots = Array.isArray(track.slots) ? track.slots : [];
-                    if (slots.length === 0) {
-                        continue;
-                    }
-                    if (track.track_kind !== "PRIMARY") {
-                        lines.push([]);
-                        const posLabel = track.end_pos > track.start_pos
-                            ? `Pos ${track.start_pos}-${track.end_pos}`
-                            : `Pos ${track.start_pos}`;
-                        if (track.track_kind === "REDEFINES") {
+                const dsnStr = Array.isArray(rl.dsns) ? rl.dsns.join("; ") : "";
+                const matched = (rl.row_field_ids || []).map(fid => rowsById[fid]).filter(Boolean);
+                if (matched.length > 0) {
+                    const minDepth = Math.min(...matched.map(m => Number(m.depth) || 0));
+                    matched.forEach((mr, idx) => {
+                        const indent = "  ".repeat(Math.max((Number(mr.depth) || 0) - minDepth, 0));
+                        const condStr = (mr.conditions_88 || [])
+                            .map(c => `${c.name || ""}=${(c.values || []).join(",")}`)
+                            .join("; ");
+                        lines.push([
+                            rl.direction || "",
+                            rl.fd_name || "",
+                            rl.record_name || "",
+                            srcLabel,
+                            idx + 1,
+                            String(mr.level !== undefined ? mr.level : 1).padStart(2, "0"),
+                            `${indent}${mr.name || ""}`,
+                            mr.fm_type || "AN",
+                            mr.start_pos !== undefined ? mr.start_pos : 1,
+                            mr.end_pos !== undefined ? mr.end_pos : 1,
+                            mr.byte_length !== undefined ? mr.byte_length : 0,
+                            mr.pic || "",
+                            mr.usage || "DISPLAY",
+                            mr.redefines || "",
+                            mr.occurs || "",
+                            condStr,
+                            dsnStr,
+                        ]);
+                    });
+                } else {
+                    let refIdx = 0;
+                    for (const track of (rl.tracks || [])) {
+                        for (const s of (track.slots || [])) {
+                            refIdx += 1;
+                            const condStr = (s.conditions_88 || [])
+                                .map(c => `${c.name || ""}=${(c.values || []).join(",")}`)
+                                .join("; ");
                             lines.push([
-                                "=== REDEFINES OVERLAY ===",
-                                `REDEFINES ${track.redefines_target || ""}`.trim(),
-                                posLabel,
-                            ]);
-                        } else {
-                            lines.push([
-                                "=== OCCURS ELEMENT ===",
-                                track.label || "",
-                                posLabel,
+                                rl.direction || "",
+                                rl.fd_name || "",
+                                rl.record_name || "",
+                                srcLabel,
+                                refIdx,
+                                String(s.level !== undefined ? s.level : 1).padStart(2, "0"),
+                                s.field_name || "",
+                                s.fm_type || "AN",
+                                s.start_pos !== undefined ? s.start_pos : 1,
+                                s.end_pos !== undefined ? s.end_pos : 1,
+                                s.byte_length !== undefined ? s.byte_length : 0,
+                                s.pic || "",
+                                s.usage || "DISPLAY",
+                                s.redefines || "",
+                                s.occurs || "",
+                                condStr,
+                                dsnStr,
                             ]);
                         }
                     }
-
-                    lines.push(["Track", ...slots.map(s => `Pos ${formatPosRange(s.start_pos, s.end_pos, s.byte_length)}`)]);
-                    lines.push(["Field Name", ...slots.map(s => s.field_name || "")]);
-                    lines.push(["PIC / Usage", ...slots.map(_formatSlotPicUsage)]);
-                    lines.push(["Length (Bytes)", ...slots.map(s => (s.byte_length !== undefined && s.byte_length !== null ? s.byte_length : 0))]);
-                    lines.push(["Type / Notes", ...slots.map(_formatSlotNotes)]);
                 }
+            }
+
+            return lines.map(row => row.map(csvCell).join(",")).join("\n") + "\n";
+        }
+
+        function decodeSampleFieldValue(rowMeta, rawLine) {
+            const raw = rawLine === null || rawLine === undefined ? "" : String(rawLine);
+            if (!raw) {
+                return { kind: "empty", display: "", matched88: null };
+            }
+            const startPos = Math.max(Number(rowMeta && rowMeta.start_pos) || 1, 1);
+            const byteLen = Math.max(Number(rowMeta && rowMeta.byte_length) || 0, 0);
+            const endPos = Math.max(Number(rowMeta && rowMeta.end_pos) || (startPos + byteLen - 1), startPos);
+            const fmType = String((rowMeta && rowMeta.fm_type) || "AN").toUpperCase();
+            const pic = String((rowMeta && rowMeta.pic) || "");
+            const isGroup = !pic && byteLen > 0;
+
+            if (fmType === "PD" || fmType === "BI" || fmType === "FP") {
+                return { kind: "binary", display: "(binary/packed)", matched88: null };
+            }
+
+            if (raw.length < startPos) {
+                return { kind: "short", display: "(past EOL)", matched88: null };
+            }
+
+            const slice = raw.slice(startPos - 1, endPos);
+            if (isGroup) {
+                const trimmed = slice.trim();
+                const preview = trimmed ? (trimmed.length > 24 ? `${trimmed.slice(0, 24)}...` : trimmed) : "(spaces)";
+                return { kind: "group", display: preview, matched88: null };
+            }
+
+            let matched88 = null;
+            const conds = (rowMeta && Array.isArray(rowMeta.conditions_88)) ? rowMeta.conditions_88 : [];
+            const sliceTrim = slice.trim();
+            for (const c of conds) {
+                for (const v of (c.values || [])) {
+                    const cleanV = String(v).replace(/^['"]|['"]$/g, "");
+                    if (slice === cleanV || sliceTrim === cleanV.trim()) {
+                        matched88 = c.name || null;
+                        break;
+                    }
+                }
+                if (matched88) break;
+            }
+
+            if (!sliceTrim) {
+                return { kind: "spaces", display: "(spaces)", matched88 };
+            }
+            return { kind: "text", display: slice, matched88 };
+        }
+
+        // Zero-Dependency OOXML (.xlsx) Builder
+        const _CRC_TABLE = (() => {
+            const tbl = new Uint32Array(256);
+            for (let n = 0; n < 256; n++) {
+                let c = n;
+                for (let k = 0; k < 8; k++) {
+                    c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+                }
+                tbl[n] = c >>> 0;
+            }
+            return tbl;
+        })();
+
+        function _crc32(bytes) {
+            let crc = 0xFFFFFFFF;
+            for (let i = 0; i < bytes.length; i++) {
+                crc = _CRC_TABLE[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
+            }
+            return (crc ^ 0xFFFFFFFF) >>> 0;
+        }
+
+        function _buildZipStore(entries) {
+            const enc = new TextEncoder();
+            const files = entries.map(e => ({
+                nameBytes: enc.encode(e.name),
+                dataBytes: typeof e.data === "string" ? enc.encode(e.data) : e.data,
+            }));
+
+            let totalSize = 22;
+            for (const f of files) {
+                totalSize += 30 + f.nameBytes.length + f.dataBytes.length + 46 + f.nameBytes.length;
+            }
+
+            const out = new Uint8Array(totalSize);
+            const dv = new DataView(out.buffer);
+            let offset = 0;
+            const cdOffsets = [];
+
+            for (const f of files) {
+                const crc = _crc32(f.dataBytes);
+                f.crc = crc;
+                cdOffsets.push(offset);
+
+                dv.setUint32(offset, 0x04034B50, true);
+                dv.setUint16(offset + 4, 20, true);
+                dv.setUint16(offset + 6, 0x0800, true);
+                dv.setUint16(offset + 8, 0, true);
+                dv.setUint16(offset + 10, 0, true);
+                dv.setUint16(offset + 12, 0, true);
+                dv.setUint32(offset + 14, crc, true);
+                dv.setUint32(offset + 18, f.dataBytes.length, true);
+                dv.setUint32(offset + 22, f.dataBytes.length, true);
+                dv.setUint16(offset + 26, f.nameBytes.length, true);
+                dv.setUint16(offset + 28, 0, true);
+                out.set(f.nameBytes, offset + 30);
+                out.set(f.dataBytes, offset + 30 + f.nameBytes.length);
+                offset += 30 + f.nameBytes.length + f.dataBytes.length;
+            }
+
+            const cdStart = offset;
+            files.forEach((f, idx) => {
+                dv.setUint32(offset, 0x02014B50, true);
+                dv.setUint16(offset + 4, 20, true);
+                dv.setUint16(offset + 6, 20, true);
+                dv.setUint16(offset + 8, 0x0800, true);
+                dv.setUint16(offset + 10, 0, true);
+                dv.setUint16(offset + 12, 0, true);
+                dv.setUint16(offset + 14, 0, true);
+                dv.setUint32(offset + 16, f.crc, true);
+                dv.setUint32(offset + 20, f.dataBytes.length, true);
+                dv.setUint32(offset + 24, f.dataBytes.length, true);
+                dv.setUint16(offset + 28, f.nameBytes.length, true);
+                dv.setUint16(offset + 30, 0, true);
+                dv.setUint16(offset + 32, 0, true);
+                dv.setUint16(offset + 34, 0, true);
+                dv.setUint16(offset + 36, 0, true);
+                dv.setUint32(offset + 38, 0, true);
+                dv.setUint32(offset + 42, cdOffsets[idx], true);
+                out.set(f.nameBytes, offset + 46);
+                offset += 46 + f.nameBytes.length;
             });
 
-            return lines.map(row => (row.length === 0 ? "" : row.map(csvCell).join(","))).join("\n") + "\n";
+            const cdSize = offset - cdStart;
+            dv.setUint32(offset, 0x06054B50, true);
+            dv.setUint16(offset + 4, 0, true);
+            dv.setUint16(offset + 6, 0, true);
+            dv.setUint16(offset + 8, files.length, true);
+            dv.setUint16(offset + 10, files.length, true);
+            dv.setUint32(offset + 12, cdSize, true);
+            dv.setUint32(offset + 16, cdStart, true);
+            dv.setUint16(offset + 20, 0, true);
+            return out;
+        }
+
+        function _xmlEsc(val) {
+            const cleaned = val === null || val === undefined ? "" : String(val).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, "");
+            return cleaned
+                .replace(/&/g, "&amp;")
+                .replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;")
+                .replace(/"/g, "&quot;");
+        }
+
+        function _colLetter(col1Based) {
+            let res = "";
+            let n = col1Based;
+            while (n > 0) {
+                const rem = (n - 1) % 26;
+                res = String.fromCharCode(65 + rem) + res;
+                n = Math.floor((n - 1) / 26);
+            }
+            return res;
+        }
+
+        function _uniqueSheetName(raw, used) {
+            const cleaned = String(raw || "Sheet").replace(/[\\/*?:\[\]]/g, "_").replace(/^'+|'+$/g, "") || "Sheet";
+            const base = cleaned.slice(0, 31);
+            let candidate = base;
+            let idx = 2;
+            while (used.has(candidate.toLowerCase())) {
+                const suf = `_${idx}`;
+                candidate = `${base.slice(0, 31 - suf.length)}${suf}`;
+                idx += 1;
+            }
+            used.add(candidate.toLowerCase());
+            return candidate;
+        }
+
+        function _buildSheetXmlJs(headers, rowsWithStyles) {
+            const widths = headers.map(h => String(h).length);
+            for (const [vals] of rowsWithStyles) {
+                vals.forEach((v, idx) => {
+                    if (idx < widths.length && v !== null && v !== undefined) {
+                        const len = String(v).length;
+                        if (len > widths[idx]) widths[idx] = len;
+                    }
+                });
+            }
+            const colsXml = widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${Math.max(8, Math.min(54, w + 3))}" customWidth="1"/>`).join("");
+            const rowParts = [];
+            const hdrCells = headers.map((h, i) => `<c r="${_colLetter(i + 1)}1" t="inlineStr" s="1"><is><t>${_xmlEsc(h)}</t></is></c>`).join("");
+            rowParts.push(`<row r="1" ht="22" customHeight="1">${hdrCells}</row>`);
+
+            rowsWithStyles.forEach(([vals, styles], rIdx) => {
+                const rowNum = rIdx + 2;
+                const cells = vals.map((v, cIdx) => {
+                    const ref = `${_colLetter(cIdx + 1)}${rowNum}`;
+                    const st = styles[cIdx] !== undefined ? styles[cIdx] : 0;
+                    if (typeof v === "number" && Number.isFinite(v)) {
+                        const numSt = st !== 0 ? st : 10;
+                        return `<c r="${ref}" t="n" s="${numSt}"><v>${v}</v></c>`;
+                    }
+                    return `<c r="${ref}" t="inlineStr" s="${st}"><is><t xml:space="preserve">${_xmlEsc(v)}</t></is></c>`;
+                }).join("");
+                rowParts.push(`<row r="${rowNum}">${cells}</row>`);
+            });
+
+            const lastCol = _colLetter(Math.max(headers.length, 1));
+            const lastRow = Math.max(rowsWithStyles.length + 1, 1);
+            return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${colsXml}</cols><sheetData>${rowParts.join("")}</sheetData><autoFilter ref="A1:${lastCol}${lastRow}"/></worksheet>`;
+        }
+
+        function buildDataDictionaryXlsxBytes(payload) {
+            const p = payload || {};
+            const programId = p.programId || "";
+            const rows = Array.isArray(p.rows) ? p.rows : [];
+            const recordLayouts = Array.isArray(p.recordLayouts) ? p.recordLayouts : [];
+            const recordIoDiffs = Array.isArray(p.recordIoDiffs) ? p.recordIoDiffs : [];
+            const used = new Set();
+            const sheets = [];
+            const rowsById = {};
+            for (const r of rows) {
+                if (r && r.id) rowsById[r.id] = r;
+            }
+
+            const nonRaw = recordLayouts.filter(rl => !rl.is_raw_buffer);
+            const byFdDir = new Map();
+            for (const rl of nonRaw) {
+                const key = `${rl.direction || "UNKNOWN"}||${rl.fd_name || ""}`;
+                if (!byFdDir.has(key)) byFdDir.set(key, []);
+                byFdDir.get(key).push(rl);
+            }
+
+            const dirPrefix = { INPUT: "IN", OUTPUT: "OUT", "I-O": "IO", UNKNOWN: "FD" };
+            const recordTabs = [];
+            const rlTabMap = {};
+
+            for (const [key, grp] of byFdDir.entries()) {
+                const [dir, fdName] = key.split("||");
+                const pfx = dirPrefix[dir] || "FD";
+                if (grp.length > 3) {
+                    const tabName = _uniqueSheetName(`${pfx}_${fdName}`, used);
+                    recordTabs.push({ tabName, isGrouped: true, grp });
+                    for (const rl of grp) rlTabMap[`${dir}||${fdName}||${rl.record_name || ""}`] = tabName;
+                } else {
+                    for (const rl of grp) {
+                        const recName = rl.record_name || fdName;
+                        const tabName = _uniqueSheetName(`${pfx}_${recName}`, used);
+                        recordTabs.push({ tabName, isGrouped: false, grp: [rl] });
+                        rlTabMap[`${dir}||${fdName}||${recName}`] = tabName;
+                    }
+                }
+            }
+
+            const overviewName = _uniqueSheetName("Overview", used);
+            const diffName = recordIoDiffs.length > 0 ? _uniqueSheetName("IO_Diff", used) : null;
+            const fullDictName = _uniqueSheetName("Full_Dictionary", used);
+
+            const ovHeaders = ["Program", "Direction", "File (FD)", "Record Name", "Source", "Length (Bytes)", "FD Mismatch", "DSN", "Worksheet Tab"];
+            const ovRows = nonRaw.map(rl => {
+                const dir = rl.direction || "UNKNOWN";
+                const srcLbl = (rl.associated_fd_record && rl.layout_source !== "FD_RECORD")
+                    ? `${rl.layout_source} (FD: ${rl.associated_fd_record})`
+                    : (rl.layout_source || "FD_RECORD");
+                const mismatch = rl.length_mismatch && rl.fd_byte_length ? `FD=${rl.fd_byte_length}B` : "";
+                const dirSt = dir === "INPUT" ? 7 : (dir === "OUTPUT" ? 9 : (dir === "I-O" ? 6 : 4));
+                return [
+                    [programId, dir, rl.fd_name || "", rl.record_name || "", srcLbl, Number(rl.byte_length) || 0, mismatch, (rl.dsns || []).join("; "), rlTabMap[`${dir}||${rl.fd_name || ""}||${rl.record_name || ""}`] || ""],
+                    [3, dirSt, 3, 2, 0, 10, mismatch ? 8 : 0, 3, 3],
+                ];
+            });
+            if (ovRows.length === 0) {
+                ovRows.push([[programId, "—", "No File Section records", "—", "—", rows.length, "", "", fullDictName], [0, 0, 0, 0, 0, 10, 0, 0, 0]]);
+            }
+            sheets.push({ name: overviewName, xml: _buildSheetXmlJs(ovHeaders, ovRows) });
+
+            if (diffName) {
+                const diffHeaders = [
+                    "Input Record", "Output Record", "Status",
+                    "In Pos", "In Len", "Input Field", "Input PIC", "In Type",
+                    "Out Pos", "Out Len", "Output Field", "Output PIC", "Out Type",
+                    "Change Summary",
+                ];
+                const stMap = { UNCHANGED: 4, TYPE_CHANGED: 6, MOVED_OR_RESIZED: 6, ADDED: 7, REMOVED: 8, REGROUPED: 9 };
+                const diffRows = [];
+                for (const summary of recordIoDiffs) {
+                    for (const d of (summary.rows || [])) {
+                        const st = d.status || "UNCHANGED";
+                        const base = st === "UNCHANGED" ? 4 : 0;
+                        const inPos = d.in_start !== null && d.in_start !== undefined
+                            ? (d.in_end > d.in_start ? `${d.in_start}-${d.in_end}` : String(d.in_start))
+                            : "";
+                        const outPos = d.out_start !== null && d.out_start !== undefined
+                            ? (d.out_end > d.out_start ? `${d.out_start}-${d.out_end}` : String(d.out_start))
+                            : "";
+                        diffRows.push([
+                            [
+                                summary.input_record || "", summary.output_record || "", st,
+                                inPos, d.in_length !== null && d.in_length !== undefined ? d.in_length : "", d.in_field_name || "", d.in_pic || "", d.in_fm_type || "",
+                                outPos, d.out_length !== null && d.out_length !== undefined ? d.out_length : "", d.out_field_name || "", d.out_pic || "", d.out_fm_type || "",
+                                d.change_summary || "",
+                            ],
+                            [3, 3, stMap[st] || 0, 3, 10, 3, 3, base, 3, 10, 3, 3, base, base],
+                        ]);
+                    }
+                }
+                sheets.push({ name: diffName, xml: _buildSheetXmlJs(diffHeaders, diffRows) });
+            }
+
+            for (const { tabName, isGrouped, grp } of recordTabs) {
+                const recHeaders = (isGrouped ? ["Record"] : []).concat([
+                    "Ref", "Level", "Field Name", "Type", "Start", "End", "Length",
+                    "Picture", "Usage", "Redefines", "Occurs", "Initial Value", "Level 88 Conditions", "Where-Used",
+                ]);
+                const recRows = [];
+                for (const rl of grp) {
+                    const matched = (rl.row_field_ids || []).map(fid => rowsById[fid]).filter(Boolean);
+                    if (matched.length > 0) {
+                        const minDepth = Math.min(...matched.map(m => Number(m.depth) || 0));
+                        matched.forEach((mr, idx) => {
+                            const lvl = Number(mr.level) || 1;
+                            const depth = Math.max((Number(mr.depth) || 0) - minDepth, 0);
+                            const pic = mr.pic || "";
+                            const bLen = Number(mr.byte_length) || 0;
+                            const redef = mr.redefines || "";
+                            const isFiller = Boolean(mr.is_filler);
+                            const isGroup = !pic && bLen > 0;
+                            const rowSt = redef ? 5 : (isFiller ? 4 : ((lvl === 1 || isGroup) ? 2 : 0));
+                            const nameSt = (lvl === 1 || isGroup) && !isFiller ? 2 : (isFiller ? 4 : 3);
+                            const conds = (mr.conditions_88 || []).map(c => `${c.name || ""}=${(c.values || []).join(",")}`).join("; ");
+                            const refs = (mr.references || []).join("; ");
+                            const vals = (isGrouped ? [rl.record_name || ""] : []).concat([
+                                idx + 1, String(lvl).padStart(2, "0"), `${"  ".repeat(depth)}${mr.name || ""}`, mr.fm_type || "AN",
+                                Number(mr.start_pos) || 1, Number(mr.end_pos) || 1, bLen, pic, mr.usage || "DISPLAY",
+                                redef, mr.occurs || "", mr.initial_value || "", conds, refs,
+                            ]);
+                            const styles = (isGrouped ? [3] : []).concat([
+                                10, 3, nameSt, rowSt, 10, 10, 10, 3, rowSt, redef ? 5 : rowSt, rowSt, rowSt, rowSt, rowSt,
+                            ]);
+                            recRows.push([vals, styles]);
+                        });
+                    }
+                }
+                sheets.push({ name: tabName, xml: _buildSheetXmlJs(recHeaders, recRows) });
+            }
+
+            const fullHeaders = [
+                "Section", "Level", "Field Name", "FM Type", "Start Pos", "End Pos", "Byte Length",
+                "PIC", "USAGE", "Logical Type", "Occurs", "Redefines", "Initial Value", "Level 88 Conditions", "Where-Used", "Is Filler",
+            ];
+            const fullRows = rows.map(r => {
+                const lvl = Number(r.level) || 1;
+                const depth = Number(r.depth) || 0;
+                const pic = r.pic || "";
+                const redef = r.redefines || "";
+                const isFiller = Boolean(r.is_filler);
+                const base = redef ? 5 : (isFiller ? 4 : ((lvl === 1 || !pic) ? 2 : 0));
+                const conds = (r.conditions_88 || []).map(c => `${c.name || ""}=${(c.values || []).join(",")}`).join("; ");
+                const refs = (r.references || []).join("; ");
+                return [
+                    [
+                        r.section || "", String(lvl).padStart(2, "0"), `${"  ".repeat(depth)}${r.name || ""}`,
+                        r.fm_type || "AN", Number(r.start_pos) || 1, Number(r.end_pos) || 1, Number(r.byte_length) || 0,
+                        pic, r.usage || "DISPLAY", r.logical_type || "", r.occurs || "", redef, r.initial_value || "",
+                        conds, refs, isFiller ? "True" : "False",
+                    ],
+                    [base, 3, 3, base, 10, 10, 10, 3, base, base, base, redef ? 5 : base, base, base, base, base],
+                ];
+            });
+            sheets.push({ name: fullDictName, xml: _buildSheetXmlJs(fullHeaders, fullRows) });
+
+            const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="7"><font><sz val="10"/><color rgb="FF1A202C"/><name val="Calibri"/></font><font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><b/><sz val="10"/><color rgb="FF0F172A"/><name val="Calibri"/></font><font><sz val="10"/><color rgb="FF1A202C"/><name val="Consolas"/></font><font><i/><sz val="10"/><color rgb="FF64748B"/><name val="Calibri"/></font><font><b/><sz val="10"/><color rgb="FF92400E"/><name val="Calibri"/></font><font><b/><sz val="10"/><color rgb="FF166534"/><name val="Calibri"/></font></fonts><fills count="10"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1E293B"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFEBF3FC"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF8FAFC"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFF8E1"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFEF3C7"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFDCFCE7"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFEE2E2"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFDBEAFE"/></patternFill></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left/><right/><top/><bottom style="thin"><color rgb="FFCBD5E1"/></bottom><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="11"><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="3" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="4" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="5" fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="5" fillId="6" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="6" fillId="7" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="8" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="9" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="3" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf></cellXfs></styleSheet>`;
+            const overrides = sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("");
+            const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${overrides}</Types>`;
+            const rootRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`;
+            const sheetTags = sheets.map((s, i) => `<sheet name="${_xmlEsc(s.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("");
+            const workbookXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${sheetTags}</sheets></workbook>`;
+            const wbRelTags = sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("");
+            const wbRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${wbRelTags}<Relationship Id="rId${sheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`;
+
+            const zipEntries = [
+                { name: "[Content_Types].xml", data: contentTypes },
+                { name: "_rels/.rels", data: rootRels },
+                { name: "xl/workbook.xml", data: workbookXml },
+                { name: "xl/_rels/workbook.xml.rels", data: wbRels },
+                { name: "xl/styles.xml", data: stylesXml },
+                ...sheets.map((s, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, data: s.xml })),
+            ];
+            return _buildZipStore(zipEntries);
         }
 
         if (typeof module !== "undefined" && module.exports) {
@@ -175,12 +563,16 @@
                 formatPosRange: formatPosRange,
                 formatDataDictionaryCsv: formatDataDictionaryCsv,
                 formatRecordLayoutsCsv: formatRecordLayoutsCsv,
+                decodeSampleFieldValue: decodeSampleFieldValue,
+                buildDataDictionaryXlsxBytes: buildDataDictionaryXlsxBytes,
             };
         }
         root.csvCell = csvCell;
         root.formatPosRange = formatPosRange;
         root.formatDataDictionaryCsv = formatDataDictionaryCsv;
         root.formatRecordLayoutsCsv = formatRecordLayoutsCsv;
+        root.decodeSampleFieldValue = decodeSampleFieldValue;
+        root.buildDataDictionaryXlsxBytes = buildDataDictionaryXlsxBytes;
 
         if (typeof document === "undefined") {
             return;
@@ -217,10 +609,22 @@
         const embeddedRecLayoutsEl = document.getElementById('embeddedRecordLayouts');
         const embeddedRecordLayouts = embeddedRecLayoutsEl ? JSON.parse(embeddedRecLayoutsEl.textContent || '[]') : [];
 
+        const embeddedDiffsEl = document.getElementById('embeddedRecordIoDiffs');
+        const embeddedRecordIoDiffs = embeddedDiffsEl ? JSON.parse(embeddedDiffsEl.textContent || '[]') : [];
+
+        const embeddedCopybooksEl = document.getElementById('embeddedRootCopybooks');
+        const embeddedRootCopybooks = embeddedCopybooksEl ? JSON.parse(embeddedCopybooksEl.textContent || '{}') : {};
+
+        const btnExportMenu = document.getElementById('btnExportMenu');
+        const exportDropdown = document.getElementById('exportDropdown');
+        const btnExportXlsx = document.getElementById('btnExportXlsx');
+        const btnExportCopybook = document.getElementById('btnExportCopybook');
         const btnExportDictCsv = document.getElementById('btnExportDictCsv');
-        const recordLayoutsCard = document.getElementById('recordLayoutsCard');
-        const btnExportRecordLayoutsCsv = document.getElementById('btnExportRecordLayoutsCsv');
-        let activeRecordDir = 'ALL';
+        const sampleRecordBar = document.getElementById('sampleRecordBar');
+        const sampleRecordInput = document.getElementById('sampleRecordInput');
+        const sampleRecordLenBadge = document.getElementById('sampleRecordLenBadge');
+        const btnClearSampleRecord = document.getElementById('btnClearSampleRecord');
+        const thSampleValue = document.getElementById('thSampleValue');
 
         function triggerFileDownload(filename, content, mimeType) {
             if (typeof Blob === "undefined") return false;
@@ -237,10 +641,15 @@
         }
 
         function getProgramSlug() {
-            const cardProg = recordLayoutsCard ? recordLayoutsCard.getAttribute("data-program-id") : "";
             const firstRowProg = rows.length > 0 ? rows[0].getAttribute("data-program-id") : "";
-            const raw = (cardProg || firstRowProg || "program").trim();
+            const raw = (firstRowProg || "program").trim();
             return raw.replace(/[^A-Za-z0-9_-]+/g, "_") || "program";
+        }
+
+        function getSelectedRecordLayout() {
+            if (!sectionFilter || !sectionFilter.value.startsWith("__RECORD__:")) return null;
+            const idx = parseInt(sectionFilter.value.slice("__RECORD__:".length), 10);
+            return (!isNaN(idx) && embeddedRecordLayouts[idx]) ? embeddedRecordLayouts[idx] : null;
         }
 
         function isTableFilterActive() {
@@ -266,12 +675,76 @@
         }
 
         function syncExportDictButton() {
-            if (!btnExportDictCsv) return;
             const visibleCount = getVisibleDictionaryRows().length;
-            btnExportDictCsv.disabled = visibleCount === 0;
-            btnExportDictCsv.title = isTableFilterActive()
-                ? `Export ${visibleCount} filtered rows to CSV`
-                : `Export all ${visibleCount} rows to CSV`;
+            if (btnExportDictCsv) {
+                btnExportDictCsv.disabled = visibleCount === 0;
+                btnExportDictCsv.title = isTableFilterActive()
+                    ? `Export ${visibleCount} filtered rows to CSV`
+                    : `Export all ${visibleCount} rows to CSV`;
+            }
+            const selRec = getSelectedRecordLayout();
+            if (btnExportCopybook) {
+                btnExportCopybook.disabled = !(selRec && selRec.copybook_text);
+                btnExportCopybook.title = selRec
+                    ? `Export ${selRec.record_name}.cpy for IBM File Manager`
+                    : "Select an Input/Output record in the Section dropdown to export its copybook";
+            }
+            if (sampleRecordBar) {
+                const hasSampleText = Boolean(sampleRecordInput && sampleRecordInput.value.length > 0);
+                sampleRecordBar.hidden = !(selRec || hasSampleText);
+            }
+        }
+
+        function syncSampleRecordDecode() {
+            if (!sampleRecordInput) return;
+            const raw = sampleRecordInput.value || "";
+            const active = raw.length > 0;
+            const selRec = getSelectedRecordLayout();
+            if (btnClearSampleRecord) btnClearSampleRecord.hidden = !active;
+            if (thSampleValue) thSampleValue.hidden = !active;
+
+            if (sampleRecordLenBadge) {
+                if (selRec && selRec.byte_length > 0) {
+                    sampleRecordLenBadge.textContent = `${raw.length} / ${selRec.byte_length} B`;
+                    sampleRecordLenBadge.classList.toggle("len-match", active && raw.length === selRec.byte_length);
+                    sampleRecordLenBadge.classList.toggle("len-mismatch", active && raw.length !== selRec.byte_length);
+                } else {
+                    sampleRecordLenBadge.textContent = `${raw.length} B`;
+                    sampleRecordLenBadge.classList.remove("len-match", "len-mismatch");
+                }
+            }
+
+            rows.forEach(r => {
+                const cell = r.querySelector(".sample-val-cell");
+                if (!cell) return;
+                cell.hidden = !active;
+                if (!active) {
+                    cell.textContent = "";
+                    return;
+                }
+                const idx = parseInt(r.getAttribute("data-row-index"), 10);
+                const meta = (!isNaN(idx) && embeddedDictionaryRows[idx]) ? embeddedDictionaryRows[idx] : {
+                    start_pos: parseInt(r.getAttribute("data-start-pos"), 10) || 1,
+                    end_pos: parseInt(r.getAttribute("data-end-pos"), 10) || 1,
+                    byte_length: parseInt(r.getAttribute("data-byte-length"), 10) || 0,
+                    fm_type: r.getAttribute("data-fm-type") || "AN",
+                    pic: r.getAttribute("data-pic") || "",
+                    conditions_88: [],
+                };
+                const dec = decodeSampleFieldValue(meta, raw);
+                cell.textContent = "";
+                const span = document.createElement("span");
+                if (dec.kind === "spaces") span.className = "sample-val-spaces";
+                else if (dec.kind === "binary" || dec.kind === "short") span.className = "sample-val-binary";
+                span.textContent = dec.display;
+                cell.appendChild(span);
+                if (dec.matched88) {
+                    const badge = document.createElement("span");
+                    badge.className = "sample-88-match";
+                    badge.textContent = dec.matched88;
+                    cell.appendChild(badge);
+                }
+            });
         }
 
         let isCodeSplitOpen = false;
@@ -288,19 +761,23 @@
             const query = searchInput.value.toLowerCase().trim();
             const sec = sectionFilter.value;
             const typ = typeFilter.value;
+            const selRec = getSelectedRecordLayout();
+            const recIdSet = selRec ? new Set(selRec.row_field_ids || []) : null;
 
             rows.forEach(r => {
                 const text = r.textContent.toLowerCase();
                 const rSec = r.getAttribute('data-section');
+                const rFid = r.getAttribute('data-field-id');
                 const rTyp = r.getAttribute('data-type');
 
                 const matchQuery = !query || text.includes(query);
-                const matchSec = sec === 'ALL' || rSec === sec;
+                const matchSec = recIdSet ? recIdSet.has(rFid) : (sec === 'ALL' || rSec === sec);
                 const matchTyp = typ === 'ALL' || rTyp === typ;
 
                 r.style.display = (matchQuery && matchSec && matchTyp) ? '' : 'none';
             });
             syncExportDictButton();
+            syncSampleRecordDecode();
         }
 
         searchInput.addEventListener('input', filterRows);
@@ -591,6 +1068,13 @@
                     launchBlastRadiusForRow(targetRow);
                 } else if (action === "inspect-code") {
                     openCodeForVar(targetRow);
+                } else if (action === "export-copybook") {
+                    const rootId = targetRow.getAttribute("data-root-field-id") || targetRow.getAttribute("data-field-id") || "";
+                    const cpyText = embeddedRootCopybooks[rootId];
+                    if (cpyText) {
+                        const slug = (targetRow.getAttribute("data-var-name") || rootId || "record").replace(/[^A-Za-z0-9_-]+/g, "_");
+                        triggerFileDownload(`${slug}.cpy`, cpyText, "text/plain;charset=utf-8");
+                    }
                 } else if (action === "copy-key") {
                     const p = buildBlastPayload(targetRow);
                     if (p && p.key && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
@@ -610,6 +1094,10 @@
             if (contextMenu && !contextMenu.hidden && !contextMenu.contains(e.target)) {
                 closeFieldContextMenu();
             }
+            if (exportDropdown && !exportDropdown.hidden && btnExportMenu && !exportDropdown.contains(e.target) && !btnExportMenu.contains(e.target)) {
+                exportDropdown.hidden = true;
+                btnExportMenu.setAttribute("aria-expanded", "false");
+            }
         });
 
         if (btnCloseDictCode) {
@@ -627,6 +1115,11 @@
 
         document.addEventListener("keydown", (e) => {
             if (e.key === "Escape") {
+                if (exportDropdown && !exportDropdown.hidden) {
+                    exportDropdown.hidden = true;
+                    if (btnExportMenu) btnExportMenu.setAttribute("aria-expanded", "false");
+                    return;
+                }
                 if (contextMenu && !contextMenu.hidden) {
                     closeFieldContextMenu();
                     return;
@@ -662,75 +1155,77 @@
             }
         }
 
-        // Initialize code viewer, splitter, and export controls
+        // Initialize code viewer, splitter, export menu, and sample record decoder
         dictCodeViewer.setSource(rawSource);
         setupDictSplitter();
         syncExportDictButton();
+        syncSampleRecordDecode();
+
+        function closeExportDropdown() {
+            if (exportDropdown) exportDropdown.hidden = true;
+            if (btnExportMenu) btnExportMenu.setAttribute("aria-expanded", "false");
+        }
+
+        if (btnExportMenu && exportDropdown) {
+            btnExportMenu.addEventListener("click", (e) => {
+                e.stopPropagation();
+                const nextOpen = exportDropdown.hidden;
+                exportDropdown.hidden = !nextOpen;
+                btnExportMenu.setAttribute("aria-expanded", nextOpen ? "true" : "false");
+            });
+        }
+
+        if (btnExportXlsx) {
+            btnExportXlsx.addEventListener("click", () => {
+                closeExportDropdown();
+                const bytes = buildDataDictionaryXlsxBytes({
+                    programId: getProgramSlug(),
+                    rows: embeddedDictionaryRows,
+                    recordLayouts: embeddedRecordLayouts,
+                    recordIoDiffs: embeddedRecordIoDiffs,
+                });
+                triggerFileDownload(
+                    `${getProgramSlug()}_data_dictionary.xlsx`,
+                    bytes,
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                );
+            });
+        }
+
+        if (btnExportCopybook) {
+            btnExportCopybook.addEventListener("click", () => {
+                closeExportDropdown();
+                const selRec = getSelectedRecordLayout();
+                if (!selRec || !selRec.copybook_text) return;
+                const recSlug = String(selRec.record_name || "record").replace(/[^A-Za-z0-9_-]+/g, "_");
+                triggerFileDownload(`${recSlug}.cpy`, selRec.copybook_text, "text/plain;charset=utf-8");
+            });
+        }
 
         if (btnExportDictCsv) {
             btnExportDictCsv.addEventListener("click", () => {
+                closeExportDropdown();
                 const visibleRows = getVisibleDictionaryRows();
                 if (visibleRows.length === 0) return;
                 const csvText = formatDataDictionaryCsv(visibleRows);
+                const selRec = getSelectedRecordLayout();
                 const slug = getProgramSlug();
-                const suffix = isTableFilterActive() ? "_dict_filtered.csv" : "_dict.csv";
-                triggerFileDownload(`${slug}${suffix}`, csvText, "text/csv;charset=utf-8");
+                const filename = selRec
+                    ? `${String(selRec.record_name || slug).replace(/[^A-Za-z0-9_-]+/g, "_")}_layout.csv`
+                    : `${slug}${isTableFilterActive() ? "_dict_filtered.csv" : "_dict.csv"}`;
+                triggerFileDownload(filename, csvText, "text/csv;charset=utf-8");
             });
         }
 
-        function syncRecordLayoutsView() {
-            if (!recordLayoutsCard) return;
-            const items = recordLayoutsCard.querySelectorAll(".record-layout-item");
-            let visibleCount = 0;
-            items.forEach(item => {
-                const isRaw = item.getAttribute("data-raw-buffer") === "true";
-                const itemDir = (item.getAttribute("data-direction") || "").toUpperCase();
-                const show = !isRaw && (activeRecordDir === "ALL" || itemDir === activeRecordDir);
-                item.style.display = show ? "" : "none";
-                if (show) visibleCount += 1;
-            });
-            if (btnExportRecordLayoutsCsv) {
-                btnExportRecordLayoutsCsv.disabled = visibleCount === 0;
-                btnExportRecordLayoutsCsv.title = activeRecordDir === "ALL"
-                    ? `Export ${visibleCount} record layout(s) as horizontal CSV`
-                    : `Export ${visibleCount} ${activeRecordDir} record layout(s) as horizontal CSV`;
-            }
+        if (sampleRecordInput) {
+            sampleRecordInput.addEventListener("input", syncSampleRecordDecode);
         }
 
-        if (recordLayoutsCard) {
-            syncRecordLayoutsView();
-            recordLayoutsCard.addEventListener("click", (e) => {
-                const pill = e.target.closest(".record-dir-pill");
-                if (pill) {
-                    activeRecordDir = (pill.getAttribute("data-dir") || "ALL").toUpperCase();
-                    recordLayoutsCard.querySelectorAll(".record-dir-pill").forEach(p => {
-                        p.classList.toggle("active", p === pill);
-                    });
-                    syncRecordLayoutsView();
-                    return;
-                }
-                const slotBtn = e.target.closest(".byte-slot");
-                if (slotBtn) {
-                    const varName = slotBtn.getAttribute("data-var-name") || "";
-                    const startLine = parseInt(slotBtn.getAttribute("data-start-line"), 10) || 0;
-                    const endLine = parseInt(slotBtn.getAttribute("data-end-line"), 10) || 0;
-                    openCodeForField(varName, startLine, endLine);
-                }
-            });
-        }
-
-        if (btnExportRecordLayoutsCsv) {
-            btnExportRecordLayoutsCsv.addEventListener("click", () => {
-                const csvText = formatRecordLayoutsCsv(embeddedRecordLayouts, {
-                    direction: activeRecordDir,
-                    includeRawBuffers: false,
-                });
-                if (!csvText) return;
-                const slug = getProgramSlug();
-                const dirSlug = activeRecordDir === "ALL"
-                    ? ""
-                    : `_${activeRecordDir.toLowerCase().replace(/[^a-z0-9]+/g, "")}`;
-                triggerFileDownload(`${slug}_record_layouts${dirSlug}.csv`, csvText, "text/csv;charset=utf-8");
+        if (btnClearSampleRecord && sampleRecordInput) {
+            btnClearSampleRecord.addEventListener("click", () => {
+                sampleRecordInput.value = "";
+                syncExportDictButton();
+                syncSampleRecordDecode();
             });
         }
 })(typeof window !== "undefined" ? window : globalThis);

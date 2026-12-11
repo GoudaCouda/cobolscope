@@ -51,7 +51,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--output",
         dest="output",
         metavar="PATH",
-        help="Output destination path (portal directory, HTML, Markdown, or JSON).",
+        help="Output destination path (portal directory, HTML, Markdown, CSV, or JSON).",
     )
     core_group.add_argument(
         "-f",
@@ -177,6 +177,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Hide FILLER variables in data dictionary output.",
     )
+    controls_group.add_argument(
+        "--dict-format",
+        choices=["markdown", "md", "html", "csv", "record_csv", "copybook", "xlsx", "json"],
+        default=None,
+        help="Data dictionary format: markdown, html, csv, record_csv, copybook, xlsx, json (default: inferred from -o or markdown).",
+    )
 
     # ---------------------------------------------------------
     # Configuration
@@ -204,12 +210,6 @@ def build_arg_parser() -> argparse.ArgumentParser:
         action="append",
         dest="copybook_exts",
         metavar="EXT",
-        help=argparse.SUPPRESS,
-    )
-    parser.add_argument(
-        "--dict-format",
-        choices=["markdown", "md", "html", "csv", "record_csv", "json"],
-        default=None,
         help=argparse.SUPPRESS,
     )
     parser.add_argument(
@@ -387,12 +387,18 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     return build_arg_parser().parse_args(normalized)
 
 
-def _write_output(content: str, output_path: Optional[str]) -> None:
+def _write_output(content: str | bytes, output_path: Optional[str]) -> None:
     """Helper to write content to a file or standard output."""
     if output_path:
         out_file = Path(output_path)
         out_file.parent.mkdir(parents=True, exist_ok=True)
-        out_file.write_text(content, encoding="utf-8")
+        if isinstance(content, bytes):
+            out_file.write_bytes(content)
+        else:
+            out_file.write_text(content, encoding="utf-8")
+    elif isinstance(content, bytes):
+        sys.stdout.buffer.write(content)
+        sys.stdout.buffer.flush()
     else:
         try:
             sys.stdout.write(content if content.endswith("\n") else content + "\n")
@@ -511,8 +517,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 args.dict_format = "html"
             elif suf in (".csv",):
                 args.dict_format = "csv"
+            elif suf in (".xlsx",):
+                args.dict_format = "xlsx"
+            elif suf in (".cpy",):
+                args.dict_format = "copybook"
             elif suf in (".json",):
                 args.dict_format = "json"
+            elif not suf and not args.generate_dictionary:
+                args.dict_format = "html"
         if not getattr(args, "dict_format", None):
             args.dict_format = "markdown"
 
@@ -605,7 +617,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 _write_output(json.dumps(job_res.model.to_dict(), indent=2), None)
 
         total_dur = (time.perf_counter() - overall_start) * 1000
-        if input_path.is_dir() and result.output_directory:
+        if result.portal_index_path:
+            out_desc = str(result.portal_index_path)
+        elif input_path.is_dir() and result.output_directory:
             out_desc = str(result.output_directory)
         elif args.output:
             out_desc = str(resolve_output_path(args.output)[0])

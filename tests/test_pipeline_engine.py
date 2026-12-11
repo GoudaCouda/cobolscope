@@ -93,6 +93,83 @@ def test_pipeline_cobol_single_file_with_artifacts():
 
         assert (out_path / prog_res.artifacts["data_dictionary"]).exists()
         assert (out_path / prog_res.artifacts["call_graph"]).exists()
+        assert result.portal_index_path is not None
+        assert result.portal_index_path.exists()
+
+
+def test_single_file_graph_and_dict_to_html_file_builds_portal_without_overwrite():
+    cbl_path = Path("tests/fixtures/TEST-DATA-DICT.cbl")
+    assert cbl_path.exists()
+
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        out_html = Path(tmp_dir) / "TSTDIC01.html"
+        config = PipelineConfig(
+            generate_dictionary=True,
+            generate_graph=True,
+            dict_format="html",
+            graph_format="html",
+        )
+        result = AnalysisPipeline.run(
+            target=cbl_path,
+            config=config,
+            output_dir=out_html,
+        )
+
+        assert result.success is True
+        assert result.portal_index_path == out_html.resolve()
+        assert out_html.exists()
+        portal_text = out_html.read_text(encoding="utf-8")
+        assert 'id="tab-dict"' in portal_text
+        assert 'id="content-frame"' in portal_text
+
+        prog_res = list(result.programs.values())[0]
+        assert prog_res.artifacts["call_graph"] == "TSTDIC01_graph.html"
+        assert prog_res.artifacts["data_dictionary_html"] == "TSTDIC01_dict.html"
+        assert (Path(tmp_dir) / "TSTDIC01_graph.html").exists()
+        dict_text = (Path(tmp_dir) / "TSTDIC01_dict.html").read_text(encoding="utf-8")
+        assert 'id="btnExportDictCsv"' in dict_text
+
+
+def test_single_file_output_dir_defaults_to_full_portal():
+    cbl_path = Path("tests/fixtures/TEST-DATA-DICT.cbl")
+    assert cbl_path.exists()
+
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        site_dir = Path(tmp_dir) / "site"
+        result = AnalysisPipeline.run(
+            target=cbl_path,
+            config=PipelineConfig(dict_format="html"),
+            output_dir=site_dir,
+        )
+
+        assert result.success is True
+        assert result.portal_index_path == (site_dir / "index.html").resolve()
+        assert result.portal_index_path.exists()
+        assert (site_dir / "TSTDIC01.html").exists()
+        assert (site_dir / "TSTDIC01_dict.html").exists()
+        assert (site_dir / "portfolio_graph.js").exists()
+
+
+def test_single_file_single_artifact_writes_directly_to_out_file():
+    cbl_path = Path("tests/fixtures/TEST-DATA-DICT.cbl")
+    assert cbl_path.exists()
+
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        out_csv = Path(tmp_dir) / "only_dict.csv"
+        result = AnalysisPipeline.run(
+            target=cbl_path,
+            config=PipelineConfig(
+                generate_dictionary=True,
+                dict_format="csv",
+            ),
+            output_dir=out_csv,
+        )
+
+        assert result.success is True
+        assert result.portal_index_path is None
+        assert out_csv.exists()
+        assert not (Path(tmp_dir) / "index.html").exists()
+        assert "Field Name" in out_csv.read_text(encoding="utf-8")
 
 
 def test_pipeline_batch_directory():

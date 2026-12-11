@@ -148,7 +148,7 @@ class AnalysisPipeline:
             if is_batch:
                 out_dir = out_p
             else:
-                if out_p.suffix:
+                if not out_p.is_dir() and out_p.suffix:
                     out_file = out_p
                     out_dir = out_p.parent
                 else:
@@ -157,6 +157,40 @@ class AnalysisPipeline:
         elif is_batch:
             out_dir = (Path("output") / target_path.name).resolve()
             out_dir.mkdir(parents=True, exist_ok=True)
+
+        # Effective artifact flags & single-file portal resolution
+        gen_graph = bool(self.config.generate_graph)
+        gen_dict = bool(self.config.generate_dictionary)
+        gen_reach = bool(self.config.generate_reachability or self.config.save_transitions)
+        cfg_target = self.config.cfg_target
+        requested_count = sum([gen_graph, gen_dict, gen_reach, bool(cfg_target)])
+
+        if not is_batch and (cobol_files or is_single_json) and out_dir is not None:
+            if requested_count == 0 and (out_file is None or out_file.suffix.lower() in (".html", ".htm")):
+                gen_graph = True
+                gen_dict = True
+                requested_count = 2
+
+        single_file_direct = bool(not is_batch and out_file is not None and requested_count == 1)
+        if self.config.generate_portal is not None:
+            should_gen_portal = bool(self.config.generate_portal)
+        else:
+            should_gen_portal = bool(
+                is_batch
+                or (
+                    (cobol_files or is_single_json)
+                    and out_dir is not None
+                    and not single_file_direct
+                    and (gen_graph or gen_dict)
+                )
+            )
+
+        portal_dest: Optional[Path] = None
+        if should_gen_portal and out_dir is not None:
+            if not is_batch and out_file is not None and out_file.suffix.lower() in (".html", ".htm"):
+                portal_dest = out_file
+            else:
+                portal_dest = out_dir / "index.html"
 
         ir_dir: Optional[Path] = (out_dir / "ir") if out_dir else None
         if ir_dir:
@@ -345,7 +379,7 @@ class AnalysisPipeline:
                     status="SUCCESS",
                     model=m,
                 )
-                if out_file and not (self.config.generate_graph or self.config.generate_dictionary or self.config.generate_reachability or self.config.cfg_target):
+                if out_file and not (gen_graph or gen_dict or gen_reach or cfg_target):
                     out_file.write_text(json.dumps(raw_dict, indent=2), encoding="utf-8")
                     p_res.artifacts["ir"] = str(out_file)
                 elif out_dir:
@@ -417,7 +451,7 @@ class AnalysisPipeline:
         # 6. Portfolio Cross-Reference Linking
         portfolio: Optional[PortfolioModel] = None
         portfolio_dict: Optional[Dict[str, Any]] = None
-        if (hydrated_programs and hydrated_jobs) or (is_batch and hydrated_programs):
+        if (hydrated_programs and hydrated_jobs) or ((is_batch or should_gen_portal) and hydrated_programs):
             emit(ProgressEventType.PORTFOLIO_LINKED, "Cross-referencing JCL batch jobs with COBOL programs, calls, copybooks, and datasets...")
             portfolio = link_portfolio(hydrated_programs, hydrated_jobs)
             portfolio_dict = {
@@ -443,17 +477,20 @@ class AnalysisPipeline:
             portfolio=portfolio,
             effective_asset_mode=effective_asset_mode,
             emit=emit,
+            gen_graph=gen_graph,
+            gen_dict=gen_dict,
+            gen_reach=gen_reach,
+            cfg_target=cfg_target,
+            single_file_direct=single_file_direct,
+            build_portal_html=should_gen_portal,
+            portal_dest=portal_dest,
         )
 
-        # 8. Portal Generation (for batch mode)
+        # 8. Portal Generation (for batch mode or multi-artifact single-file portal)
         manifest_data: Optional[Dict[str, Any]] = None
         portal_file: Optional[Path] = None
 
-        should_gen_portal = self.config.generate_portal
-        if should_gen_portal is None:
-            should_gen_portal = is_batch
-
-        if should_gen_portal and out_dir:
+        if should_gen_portal and out_dir and portal_dest is not None:
             manifest_programs = []
             for p_res in program_results.values():
                 if p_res.status == "FAILED" or not p_res.model:
@@ -528,7 +565,7 @@ class AnalysisPipeline:
             manifest_file = out_dir / "manifest.json"
             manifest_file.write_text(json.dumps(manifest_data, indent=2), encoding="utf-8")
 
-            portal_file = out_dir / "index.html"
+            portal_file = portal_dest
             try:
                 generate_portal(manifest_data, output_path=portal_file)
                 manifest_data["batch_summary"]["portal"] = portal_file.name
@@ -584,16 +621,31 @@ class AnalysisPipeline:
         portfolio: Optional[PortfolioModel],
         effective_asset_mode: AssetMode,
         emit: Callable[..., None],
+        gen_graph: Optional[bool] = None,
+        gen_dict: Optional[bool] = None,
+        gen_reach: Optional[bool] = None,
+        cfg_target: Optional[str] = None,
+        single_file_direct: bool = False,
+        build_portal_html: Optional[bool] = None,
+        portal_dest: Optional[Path] = None,
     ) -> None:
         """Dispatches artifact generation across COBOL programs."""
-        gen_graph = self.config.generate_graph
-        gen_dict = self.config.generate_dictionary
-        gen_reach = self.config.generate_reachability or self.config.save_transitions
-        cfg_target = self.config.cfg_target
+        if gen_graph is None:
+            gen_graph = self.config.generate_graph
+        if gen_dict is None:
+            gen_dict = self.config.generate_dictionary
+        if gen_reach is None:
+            gen_reach = self.config.generate_reachability or self.config.save_transitions
+        if cfg_target is None:
+            cfg_target = self.config.cfg_target
+        if build_portal_html is None:
+            build_portal_html = is_batch
 
         if is_batch and not (gen_graph or gen_dict or gen_reach or cfg_target):
             gen_graph = True
             gen_dict = True
+
+        portal_name_lower = portal_dest.name.lower() if portal_dest is not None else ""
 
         for p_res in program_results.values():
             if p_res.status == "FAILED" or not p_res.model:
@@ -624,9 +676,17 @@ class AnalysisPipeline:
                     if dict_fmt == "record_csv":
                         ext = "csv"
                         dict_filename = f"{prog_id}_record_layouts.csv"
+                    elif dict_fmt in ("copybook", "cpy"):
+                        ext = "cpy"
+                        dict_filename = f"{prog_id}_records.cpy"
+                    elif dict_fmt == "xlsx":
+                        ext = "xlsx"
+                        dict_filename = f"{prog_id}_dict.xlsx"
                     else:
                         ext = "md" if dict_fmt in ("markdown", "md") else dict_fmt
                         dict_filename = f"{prog_id}_dict.{ext}"
+                    if not single_file_direct and portal_name_lower and dict_filename.lower() == portal_name_lower:
+                        dict_filename = f"{prog_id}_dict_artifact.{ext}"
                     dict_content = generate_data_dictionary(
                         model,
                         format=dict_fmt,
@@ -635,13 +695,24 @@ class AnalysisPipeline:
                         file_mappings=prog_file_mappings,
                     )
                     if out_dir:
-                        dict_dest = out_file if (not is_batch and out_file) else (out_dir / dict_filename)
-                        dict_dest.write_text(dict_content, encoding="utf-8")
-                        p_res.artifacts["data_dictionary"] = dict_filename
+                        if single_file_direct and out_file:
+                            dict_dest = out_file
+                            p_res.artifacts["data_dictionary"] = out_file.name
+                        else:
+                            dict_dest = out_dir / dict_filename
+                            p_res.artifacts["data_dictionary"] = dict_filename
+                        if isinstance(dict_content, bytes):
+                            dict_dest.write_bytes(dict_content)
+                        else:
+                            dict_dest.write_text(dict_content, encoding="utf-8")
+                        if build_portal_html and dict_fmt == "html" and not single_file_direct:
+                            p_res.artifacts["data_dictionary_html"] = p_res.artifacts["data_dictionary"]
 
-                    # Generate interactive HTML dictionary for portal in batch mode
-                    if is_batch and dict_fmt != "html" and out_dir:
+                    # Generate interactive HTML dictionary for portal when primary dict format is non-HTML
+                    if build_portal_html and dict_fmt != "html" and out_dir:
                         html_dict_filename = f"{prog_id}_dict.html"
+                        if portal_name_lower and html_dict_filename.lower() == portal_name_lower:
+                            html_dict_filename = f"{prog_id}_dict_view.html"
                         html_dict_content = generate_data_dictionary(
                             model,
                             format="html",
@@ -661,6 +732,8 @@ class AnalysisPipeline:
                 try:
                     graph_fmt = self.config.graph_format.lower()
                     graph_filename = f"{prog_id}.{graph_fmt}"
+                    if not single_file_direct and portal_name_lower and graph_filename.lower() == portal_name_lower:
+                        graph_filename = f"{prog_id}_graph.{graph_fmt}"
                     graph_cfg = GraphConfig(
                         hide_fallthrough=not self.config.show_fallthrough,
                         collapse_exits=self.config.collapse_exits,
@@ -689,9 +762,13 @@ class AnalysisPipeline:
                         source_code=source_text,
                     )
                     if out_dir:
-                        graph_dest = out_file if (not is_batch and out_file) else (out_dir / graph_filename)
+                        if single_file_direct and out_file:
+                            graph_dest = out_file
+                            p_res.artifacts["call_graph"] = out_file.name
+                        else:
+                            graph_dest = out_dir / graph_filename
+                            p_res.artifacts["call_graph"] = graph_filename
                         graph_dest.write_text(graph_content, encoding="utf-8")
-                        p_res.artifacts["call_graph"] = graph_filename
                     emit(ProgressEventType.ARTIFACT_GENERATED, f"Generated Call Graph ({graph_fmt}) for {prog_id}", target_name=prog_id)
                 except Exception as e:
                     emit(ProgressEventType.LOG_MESSAGE, f"Error generating call graph for {prog_id}: {e}", level="WARNING")
@@ -707,9 +784,13 @@ class AnalysisPipeline:
                     reach_filename = f"{prog_id}_reachability.json"
                     reach_content = reachability_model.model_dump_json(indent=2)
                     if out_dir:
-                        reach_dest = out_file if (not is_batch and out_file) else (out_dir / reach_filename)
+                        if single_file_direct and out_file:
+                            reach_dest = out_file
+                            p_res.artifacts["reachability"] = out_file.name
+                        else:
+                            reach_dest = out_dir / reach_filename
+                            p_res.artifacts["reachability"] = reach_filename
                         reach_dest.write_text(reach_content, encoding="utf-8")
-                        p_res.artifacts["reachability"] = reach_filename
                     emit(ProgressEventType.ARTIFACT_GENERATED, f"Generated Reachability Model for {prog_id}", target_name=prog_id)
                 except Exception as e:
                     emit(ProgressEventType.LOG_MESSAGE, f"Error generating reachability for {prog_id}: {e}", level="WARNING")
@@ -739,9 +820,13 @@ class AnalysisPipeline:
                             cfg_content = json.dumps({"error": f"Paragraph or section '{target_name}' not found."})
 
                     if out_dir:
-                        cfg_dest = out_file if (not is_batch and out_file) else (out_dir / cfg_filename)
+                        if single_file_direct and out_file:
+                            cfg_dest = out_file
+                            p_res.artifacts["cfg"] = out_file.name
+                        else:
+                            cfg_dest = out_dir / cfg_filename
+                            p_res.artifacts["cfg"] = cfg_filename
                         cfg_dest.write_text(cfg_content, encoding="utf-8")
-                        p_res.artifacts["cfg"] = cfg_filename
                     emit(ProgressEventType.ARTIFACT_GENERATED, f"Generated CFG for {prog_id} ({target_name})", target_name=prog_id)
                 except Exception as e:
                     emit(ProgressEventType.LOG_MESSAGE, f"Error generating CFG for {prog_id}: {e}", level="WARNING")

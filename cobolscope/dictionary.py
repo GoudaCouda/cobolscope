@@ -17,9 +17,14 @@ from cobolscope.models import (
     ProgramModel,
     DataField,
     RecordLayout,
+    RecordIoDiffSummary,
+    compute_record_io_diffs,
     extract_program_record_layouts,
+    fm_data_type,
     infer_logical_type,
+    render_record_copybook,
 )
+from cobolscope.xlsx_writer import build_data_dictionary_xlsx
 
 
 # ---------------------------------------------------------
@@ -50,6 +55,10 @@ class DictionaryRow:
         element_byte_length: int = 0,
         start_line: int = 0,
         end_line: int = 0,
+        start_pos: int = 1,
+        end_pos: int = 1,
+        fm_type: str = "AN",
+        root_field_id: str = "",
     ):
         self.section = section
         self.level = level
@@ -72,6 +81,10 @@ class DictionaryRow:
         self.depth = depth
         self.start_line = start_line
         self.end_line = end_line
+        self.start_pos = start_pos
+        self.end_pos = end_pos
+        self.fm_type = fm_type
+        self.root_field_id = root_field_id
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -93,8 +106,13 @@ class DictionaryRow:
             "conditions_88": self.conditions_88,
             "references": self.references,
             "is_filler": self.is_filler,
+            "depth": self.depth,
             "start_line": self.start_line,
             "end_line": self.end_line,
+            "start_pos": self.start_pos,
+            "end_pos": self.end_pos,
+            "fm_type": self.fm_type,
+            "root_field_id": self.root_field_id,
         }
 
 
@@ -210,6 +228,11 @@ class DataDictionaryGenerator:
             sec_key = f"FILE: {rl.fd_name}"
             if sec_key not in self.fd_directions:
                 self.fd_directions[sec_key] = rl.direction
+        self.record_io_diffs: List[RecordIoDiffSummary] = compute_record_io_diffs(
+            program,
+            self.record_layouts,
+        )
+        self.root_copybooks: Dict[str, str] = self._build_root_copybooks()
 
     def _collect_rows(self) -> None:
         dd = self.program.data_dictionary
@@ -232,9 +255,61 @@ class DataDictionaryGenerator:
         for field in dd.local_storage_section:
             self._traverse_field(field, "LOCAL-STORAGE", depth=0)
 
-    def _traverse_field(self, field: DataField, section: str, depth: int) -> None:
+    def _build_root_copybooks(self) -> Dict[str, str]:
+        copybooks: Dict[str, str] = {}
+        for rl in self.record_layouts:
+            if rl.record_field_id and rl.copybook_text:
+                copybooks.setdefault(rl.record_field_id, rl.copybook_text)
+
+        dd = self.program.data_dictionary
+        if not dd:
+            return copybooks
+
+        def _index_roots(roots: List[DataField], fd_name: str = "") -> None:
+            for f in roots:
+                if not f.id or f.id in copybooks:
+                    continue
+                name_up = (f.name or "").upper().strip()
+                sibs = [
+                    s
+                    for s in roots
+                    if s is not f and s.redefines and s.redefines.upper().strip() == name_up
+                ]
+                copybooks[f.id] = render_record_copybook(
+                    f,
+                    redefine_siblings=sibs,
+                    program_id=self.program.program_id,
+                    fd_name=fd_name,
+                    byte_length=max(f.byte_length, 0),
+                )
+
+        for fd in dd.file_section:
+            _index_roots(fd.records, fd_name=fd.name)
+        _index_roots(dd.working_storage_section)
+        _index_roots(dd.linkage_section)
+        _index_roots(dd.local_storage_section)
+        return copybooks
+
+    def _traverse_field(
+        self,
+        field: DataField,
+        section: str,
+        depth: int,
+        root_offset: Optional[int] = None,
+        root_field_id: str = "",
+    ) -> None:
         if self.hide_fillers and field.is_filler:
             return
+
+        if depth == 0 or root_offset is None:
+            root_offset = field.byte_offset
+            root_field_id = field.id or ""
+
+        rel_0 = (field.byte_offset - root_offset) if field.byte_offset >= root_offset else field.relative_offset
+        rel_0 = max(rel_0, 0)
+        b_len = max(field.byte_length, 0)
+        start_pos = rel_0 + 1
+        end_pos = rel_0 + b_len if b_len > 0 else start_pos
 
         occurs_str = ""
         if field.occurs_max:
@@ -278,11 +353,15 @@ class DataDictionaryGenerator:
             depth=depth,
             start_line=start_line,
             end_line=end_line,
+            start_pos=start_pos,
+            end_pos=end_pos,
+            fm_type=fm_data_type(field),
+            root_field_id=root_field_id,
         )
         self.rows.append(row)
 
         for child in field.children:
-            self._traverse_field(child, section, depth + 1)
+            self._traverse_field(child, section, depth + 1, root_offset=root_offset, root_field_id=root_field_id)
 
     def _build_context(self) -> Dict[str, Any]:
         """Assembles data context for Jinja2 template rendering."""
@@ -326,6 +405,8 @@ class DataDictionaryGenerator:
             "rows": self.rows,
             "dictionary_rows": [r.to_dict() for r in self.rows],
             "record_layouts": [rl.model_dump(mode="json") for rl in self.record_layouts],
+            "record_io_diffs": [d.model_dump(mode="json") for d in self.record_io_diffs],
+            "root_copybooks": self.root_copybooks,
             "fd_directions": self.fd_directions,
             "available_sections": available_sections,
             "available_types": available_types,
@@ -365,6 +446,9 @@ class DataDictionaryGenerator:
             "Level 88 Conditions",
             "Referencing Paragraphs",
             "Is Filler",
+            "Start Pos",
+            "End Pos",
+            "FM Type",
         ])
 
         for r in self.rows:
@@ -388,6 +472,9 @@ class DataDictionaryGenerator:
                 conds_str,
                 refs_str,
                 r.is_filler,
+                r.start_pos,
+                r.end_pos,
+                r.fm_type,
             ])
         return output.getvalue()
 
@@ -396,7 +483,7 @@ class DataDictionaryGenerator:
         direction: Optional[str] = None,
         include_raw_buffers: bool = False,
     ) -> str:
-        """Renders horizontal (across-the-top) 1-based COBOL record layouts as RFC-4180 CSV."""
+        """Renders clean, flat vertical IBM File Manager Template CSV for Input/Output records."""
         dir_filter = direction.upper().strip() if direction else "ALL"
         selected = [
             rl
@@ -407,83 +494,125 @@ class DataDictionaryGenerator:
         if not selected:
             return ""
 
+        rows_by_id = {r.id: r for r in self.rows if r.id}
         output = io.StringIO()
         writer = csv.writer(output, lineterminator="\n")
+        writer.writerow([
+            "Direction",
+            "File (FD)",
+            "Record",
+            "Source",
+            "Ref",
+            "Level",
+            "Field Name",
+            "Type",
+            "Start",
+            "End",
+            "Length",
+            "Picture",
+            "Usage",
+            "Redefines",
+            "Occurs",
+            "Level 88 Conditions",
+            "DSN",
+        ])
 
-        def _fmt_pic_usage(slot: Any) -> str:
-            if slot.pic:
-                return f"{slot.pic} ({slot.usage})"
-            return slot.usage
-
-        def _fmt_notes(slot: Any) -> str:
-            parts: List[str] = []
-            if slot.is_filler:
-                parts.append("FILLER")
-            elif slot.logical_type:
-                parts.append(slot.logical_type)
-            if slot.occurs:
-                parts.append(f"OCCURS {slot.occurs}")
-            if slot.conditions_88:
-                cond_str = "; ".join(
-                    f"{c['name']}={','.join(c['values'])}"
-                    for c in slot.conditions_88
-                )
-                parts.append(f"88: {cond_str}")
-            return " | ".join(parts)
-
-        for idx, rl in enumerate(selected):
-            if idx > 0:
-                writer.writerow([])
+        for rl in selected:
             src_label = (
                 rl.layout_source
                 if rl.layout_source == "FD_RECORD" or not rl.associated_fd_record
                 else f"{rl.layout_source} (FD: {rl.associated_fd_record})"
             )
-            meta = [
-                "=== RECORD LAYOUT ===",
-                f"Program: {rl.program_id}",
-                f"Direction: {rl.direction}",
-                f"File (FD): {rl.fd_name}",
-                f"Record: {rl.record_name}",
-                f"Source: {src_label}",
-                f"Length: {rl.byte_length} bytes",
-            ]
-            if rl.length_mismatch and rl.fd_byte_length:
-                meta.append(f"FD Length Mismatch: FD is {rl.fd_byte_length} bytes")
-            if rl.dsns:
-                meta.append(f"DSN: {'; '.join(rl.dsns)}")
-            writer.writerow(meta)
-
-            for track in rl.tracks:
-                if not track.slots:
-                    continue
-                if track.track_kind != "PRIMARY":
-                    writer.writerow([])
-                    pos_label = (
-                        f"Pos {track.start_pos}-{track.end_pos}"
-                        if track.end_pos > track.start_pos
-                        else f"Pos {track.start_pos}"
-                    )
-                    if track.track_kind == "REDEFINES":
+            dsn_str = "; ".join(rl.dsns)
+            matched = [rows_by_id[fid] for fid in rl.row_field_ids if fid in rows_by_id]
+            if matched:
+                min_depth = min(r.depth for r in matched)
+                for ref_idx, r in enumerate(matched, 1):
+                    indent = "  " * max(r.depth - min_depth, 0)
+                    conds_str = "; ".join(f"{c['name']}={','.join(c['values'])}" for c in r.conditions_88)
+                    writer.writerow([
+                        rl.direction,
+                        rl.fd_name,
+                        rl.record_name,
+                        src_label,
+                        ref_idx,
+                        f"{r.level:02d}",
+                        f"{indent}{r.name}",
+                        r.fm_type,
+                        r.start_pos,
+                        r.end_pos,
+                        r.byte_length,
+                        r.pic,
+                        r.usage,
+                        r.redefines,
+                        r.occurs_str,
+                        conds_str,
+                        dsn_str,
+                    ])
+            else:
+                ref_idx = 0
+                for track in rl.tracks:
+                    for s in track.slots:
+                        ref_idx += 1
+                        conds_str = "; ".join(f"{c['name']}={','.join(c['values'])}" for c in s.conditions_88)
                         writer.writerow([
-                            "=== REDEFINES OVERLAY ===",
-                            f"REDEFINES {track.redefines_target or ''}".strip(),
-                            pos_label,
+                            rl.direction,
+                            rl.fd_name,
+                            rl.record_name,
+                            src_label,
+                            ref_idx,
+                            f"{s.level:02d}",
+                            s.field_name,
+                            s.fm_type,
+                            s.start_pos,
+                            s.end_pos,
+                            s.byte_length,
+                            s.pic,
+                            s.usage,
+                            s.redefines,
+                            s.occurs,
+                            conds_str,
+                            dsn_str,
                         ])
-                    else:
-                        writer.writerow([
-                            "=== OCCURS ELEMENT ===",
-                            track.label,
-                            pos_label,
-                        ])
-
-                writer.writerow(["Track", *(f"Pos {s.pos_range}" for s in track.slots)])
-                writer.writerow(["Field Name", *(s.field_name for s in track.slots)])
-                writer.writerow(["PIC / Usage", *(_fmt_pic_usage(s) for s in track.slots)])
-                writer.writerow(["Length (Bytes)", *(s.byte_length for s in track.slots)])
-                writer.writerow(["Type / Notes", *(_fmt_notes(s) for s in track.slots)])
 
         return output.getvalue()
+
+    def to_copybook(
+        self,
+        record_name: Optional[str] = None,
+        direction: Optional[str] = None,
+    ) -> str:
+        """Renders IBM File Manager-ready fixed-format COBOL copybook (.cpy) for record(s)."""
+        if record_name:
+            target_up = record_name.upper().strip()
+            for rl in self.record_layouts:
+                if rl.record_name.upper().strip() == target_up and rl.copybook_text:
+                    return rl.copybook_text
+            f = self.program.find_field(record_name)
+            if f is not None:
+                if f.id and f.id in self.root_copybooks:
+                    return self.root_copybooks[f.id]
+                return render_record_copybook(f, program_id=self.program.program_id)
+            return ""
+
+        dir_filter = direction.upper().strip() if direction else "ALL"
+        selected = [
+            rl
+            for rl in self.record_layouts
+            if not rl.is_raw_buffer
+            and rl.copybook_text
+            and (dir_filter == "ALL" or rl.direction.upper() == dir_filter)
+        ]
+        return "\n".join(rl.copybook_text.rstrip("\n") for rl in selected) + ("\n" if selected else "")
+
+    def to_xlsx_bytes(self) -> bytes:
+        """Renders a formatted multi-tab Excel (.xlsx) workbook."""
+        return build_data_dictionary_xlsx(
+            program_id=self.program.program_id,
+            rows=self.rows,
+            record_layouts=self.record_layouts,
+            record_io_diffs=self.record_io_diffs,
+        )
 
     def to_json(self, indent: int = 2) -> str:
         """Renders structured JSON representation."""
@@ -505,7 +634,7 @@ def generate_data_dictionary(
     output_path: Optional[str | Path] = None,
     source_code: Optional[str] = None,
     file_mappings: Optional[List[Any]] = None,
-) -> str:
+) -> str | bytes:
     """
     High-level entry point to generate a data dictionary in any format.
     Accepts a ProgramModel, COBOL source file path, or JSON file path.
@@ -530,21 +659,28 @@ def generate_data_dictionary(
     fmt = format.lower().strip()
 
     if fmt in ("md", "markdown"):
-        content = gen.to_markdown()
+        content: str | bytes = gen.to_markdown()
     elif fmt == "html":
         content = gen.to_html()
     elif fmt == "csv":
         content = gen.to_csv()
     elif fmt == "record_csv":
         content = gen.to_record_layout_csv()
+    elif fmt in ("copybook", "cpy"):
+        content = gen.to_copybook()
+    elif fmt == "xlsx":
+        content = gen.to_xlsx_bytes()
     elif fmt == "json":
         content = gen.to_json()
     else:
-        raise ValueError(f"Unknown format '{format}'. Supported: markdown, html, csv, record_csv, json")
+        raise ValueError(f"Unknown format '{format}'. Supported: markdown, html, csv, record_csv, copybook, xlsx, json")
 
     if output_path:
         out = Path(output_path)
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(content, encoding="utf-8")
+        if isinstance(content, bytes):
+            out.write_bytes(content)
+        else:
+            out.write_text(content, encoding="utf-8")
 
     return content
