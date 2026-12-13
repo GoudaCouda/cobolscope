@@ -92,12 +92,20 @@ export interface DictionaryRow {
   depth?: number;
   has_children?: boolean;
   is_filler?: boolean;
-  redefines?: string;
+  occurs?: string;
   occurs_str?: string;
+  redefines?: string;
+  initial_value?: string;
   value?: string;
+  conditions_88?: Array<{ name: string; values: string[] }>;
   start_line?: number;
   end_line?: number;
   references?: string[];
+  tree_guides?: string[];
+  is_05_break?: boolean;
+  child_count?: number;
+  in_redefines?: boolean;
+  is_redefines_root?: boolean;
 }
 
 export interface ParagraphLocation {
@@ -119,6 +127,10 @@ export interface DataDictionaryPayload {
   available_sections?: string[];
   available_types?: string[];
   paragraph_locations?: Record<string, ParagraphLocation>;
+  xlsx_base64?: string;
+  root_copybooks?: Record<string, string>;
+  record_filter_groups?: Record<string, Array<{ value: string; label: string }>>;
+  memory_sections?: Array<{ value: string; label: string }>;
 }
 
 export interface CallGraphPayload {

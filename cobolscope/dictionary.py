@@ -137,6 +137,12 @@ class DictionaryRow:
             "redefines_depth": self.redefines_depth,
             "redefines_ancestors": self.redefines_ancestors,
             "has_children": self.has_children,
+            "tree_guides": self.tree_guides,
+            "is_05_break": self.is_05_break,
+            "child_count": self.child_count,
+            "group_ancestors": self.group_ancestors,
+            "occurs_str": self.occurs_str,
+            "value": self.value,
         }
 
 
@@ -563,9 +569,9 @@ class DataDictionaryGenerator:
             "available_types": available_types,
         }
 
-    def to_portal_dict(self) -> Dict[str, Any]:
+    def to_portal_dict(self, include_xlsx: bool = True) -> Dict[str, Any]:
         """Returns a JSON-serializable payload for native Portal Data Dictionary mounting."""
-        ctx = self._build_context(include_xlsx=False)
+        ctx = self._build_context(include_xlsx=include_xlsx)
         return {
             "program_id": self.program.program_id,
             "paragraph_locations": ctx["paragraph_locations"],
@@ -574,6 +580,7 @@ class DataDictionaryGenerator:
             "record_layouts": ctx["record_layouts"],
             "record_io_diffs": ctx["record_io_diffs"],
             "root_copybooks": ctx["root_copybooks"],
+            "xlsx_base64": ctx["xlsx_base64"],
             "fd_directions": ctx["fd_directions"],
             "record_filter_groups": ctx["record_filter_groups"],
             "memory_sections": ctx["memory_sections"],

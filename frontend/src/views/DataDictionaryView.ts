@@ -12,6 +12,30 @@ export interface DataDictionaryView {
 
 const INITIAL_ROW_LIMIT = 250;
 
+function typePillClass(logicalType?: string): string {
+  const t = (logicalType || "").toLowerCase();
+  if (t.includes("packed") || t.includes("comp-3")) return "ndict-type-pill pill-packed";
+  if (t.includes("binary") || t.includes("comp-4") || t.includes("comp-5") || t.includes("smallint") || t.includes("integer")) {
+    return "ndict-type-pill pill-binary";
+  }
+  if (t.includes("numeric") || t.includes("decimal") || t.includes("float")) return "ndict-type-pill pill-numeric";
+  if (t.includes("88") || t.includes("condition")) return "ndict-type-pill pill-cond88";
+  return "ndict-type-pill";
+}
+
+function triggerDownload(filename: string, content: BlobPart, mimeType: string): void {
+  if (typeof Blob === "undefined") return;
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(url), 100);
+}
+
 export function createDataDictionaryView(
   options: DataDictionaryViewOptions = {}
 ): DataDictionaryView {
@@ -33,7 +57,14 @@ export function createDataDictionaryView(
           <input type="search" id="ndict-search" class="ndict-input" placeholder="Filter fields, paths, routines..." autocomplete="off" />
           <select id="ndict-section" class="ndict-select"><option value="ALL">All Sections</option></select>
           <select id="ndict-type" class="ndict-select"><option value="ALL">All Types</option></select>
-          <button type="button" id="ndict-export-csv" class="btn-secondary" style="padding:4px 10px;font-size:12px;">CSV</button>
+          <div class="ndict-export-wrap" id="ndict-export-wrap">
+            <button type="button" id="ndict-export-btn" class="btn-secondary ndict-export-btn" aria-haspopup="true" aria-expanded="false">Export &#9662;</button>
+            <div class="ndict-export-menu" id="ndict-export-menu" hidden>
+              <button type="button" id="ndict-export-xlsx" class="ndict-export-item">Excel (.xlsx)</button>
+              <button type="button" id="ndict-export-cpy" class="ndict-export-item">Copybook (.cpy)</button>
+              <button type="button" id="ndict-export-csv" class="ndict-export-item">CSV (.csv)</button>
+            </div>
+          </div>
         </div>
       </div>
       <div class="ndict-workspace">
@@ -43,12 +74,12 @@ export function createDataDictionaryView(
               <tr>
                 <th style="width:52px;text-align:center;">Lvl</th>
                 <th>Field Structure</th>
-                <th style="width:105px;text-align:right;">Range</th>
+                <th class="ndict-zone-gap" style="width:110px;text-align:right;">Range</th>
                 <th style="width:60px;text-align:right;">Len</th>
-                <th style="width:130px;text-align:center;">Type</th>
+                <th class="ndict-zone-gap" style="width:136px;text-align:center;">Type</th>
                 <th style="width:120px;">Picture</th>
                 <th style="width:90px;">Usage</th>
-                <th>Where-Used</th>
+                <th class="ndict-zone-gap">Where-Used</th>
               </tr>
             </thead>
             <tbody id="ndict-tbody"></tbody>
@@ -87,6 +118,25 @@ export function createDataDictionaryView(
       const pane = document.getElementById("ndict-code-pane");
       if (pane) pane.style.display = "none";
     });
+
+    const exportBtn = document.getElementById("ndict-export-btn");
+    const exportMenu = document.getElementById("ndict-export-menu");
+    exportBtn?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (!exportMenu) return;
+      const nextHidden = !exportMenu.hidden;
+      exportMenu.hidden = nextHidden;
+      exportBtn.setAttribute("aria-expanded", String(!nextHidden));
+    });
+    document.addEventListener("click", () => {
+      if (exportMenu && !exportMenu.hidden) {
+        exportMenu.hidden = true;
+        exportBtn?.setAttribute("aria-expanded", "false");
+      }
+    });
+
+    document.getElementById("ndict-export-xlsx")?.addEventListener("click", exportXlsx);
+    document.getElementById("ndict-export-cpy")?.addEventListener("click", exportCopybook);
     document.getElementById("ndict-export-csv")?.addEventListener("click", exportCsv);
 
     dictCodeViewer = createCodeViewer({
@@ -94,6 +144,33 @@ export function createDataDictionaryView(
       badgeEl: document.getElementById("ndict-code-badge"),
       lineIdPrefix: "ndict-line-",
     });
+  }
+
+  function exportXlsx(): void {
+    const b64 = currentPayload?.xlsx_base64;
+    if (!b64) return;
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    triggerDownload(
+      `${currentPayload?.program_id || "dictionary"}_dict.xlsx`,
+      bytes,
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    );
+  }
+
+  function exportCopybook(): void {
+    const cpyMap = currentPayload?.root_copybooks;
+    if (!cpyMap) return;
+    const text = Object.values(cpyMap).filter(Boolean).join("\n\n");
+    if (!text) return;
+    triggerDownload(
+      `${currentPayload?.program_id || "dictionary"}_records.cpy`,
+      text,
+      "text/plain;charset=utf-8"
+    );
   }
 
   function exportCsv(): void {
@@ -114,15 +191,11 @@ export function createDataDictionaryView(
     filteredRows.forEach((r) => {
       lines.push(cols.map((c) => `"${String(r[c] ?? "").replace(/"/g, '""')}"`).join(","));
     });
-    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${currentPayload.program_id || "dictionary"}_dict.csv`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    window.setTimeout(() => URL.revokeObjectURL(url), 100);
+    triggerDownload(
+      `${currentPayload.program_id || "dictionary"}_dict.csv`,
+      lines.join("\n"),
+      "text/csv;charset=utf-8"
+    );
   }
 
   function openCodeForRow(r: DictionaryRow, targetLine?: number, badgeText?: string): void {
@@ -156,25 +229,63 @@ export function createDataDictionaryView(
     renderRows();
   }
 
+  function buildTreeCellHtml(r: DictionaryRow, badges: string[]): string {
+    const guides = Array.isArray(r.tree_guides) && r.tree_guides.length > 0 ? r.tree_guides : null;
+    const guidesHtml = guides
+      ? `<div class="tree-guides" aria-hidden="true">${guides
+          .map((g) => `<span class="tree-guide-col${g ? ` ${escapeHtml(g)}` : ""}"></span>`)
+          .join("")}</div>`
+      : "";
+    const indentStyle = guides ? "" : `padding-left:${Math.max(0, (r.depth || 0) * 16)}px;`;
+
+    const conds = Array.isArray(r.conditions_88) ? r.conditions_88 : [];
+    const condsHtml = conds.length
+      ? `<div class="ndict-cond88-block">${conds
+          .map(
+            (c) =>
+              `<div class="ndict-cond88-item"><b>88 ${escapeHtml(c.name)}:</b> ${escapeHtml((c.values || []).join(", "))}</div>`
+          )
+          .join("")}</div>`
+      : "";
+
+    return `
+      <div class="tree-cell-wrap" style="${indentStyle}">
+        ${guidesHtml}
+        <div class="tree-content">
+          <div class="tree-label-wrap">
+            <span class="ndict-fname">${escapeHtml(r.name)}</span>
+            ${badges.join("")}
+          </div>
+          ${condsHtml}
+        </div>
+      </div>
+    `;
+  }
+
   function buildRowEl(r: DictionaryRow, idx: number): HTMLTableRowElement {
     const tr = document.createElement("tr");
     const isGrp = Boolean(r.has_children);
-    tr.className =
-      (r.level === 1 ? "ndict-row-root" : isGrp ? "ndict-row-group" : "ndict-row-leaf") +
-      (idx === activeRowIdx ? " active" : "");
+    const classes = [r.level === 1 ? "ndict-row-root" : isGrp ? "ndict-row-group" : "ndict-row-leaf"];
+    if (r.is_05_break) classes.push("ndict-row-sec-break");
+    if (r.is_filler) classes.push("ndict-filler-row");
+    if (r.in_redefines) classes.push("ndict-redef-member");
+    if (r.is_redefines_root) classes.push("ndict-redef-root");
+    if (idx === activeRowIdx) classes.push("active");
+    tr.className = classes.join(" ");
 
-    const indentPx = Math.max(0, (r.depth || 0) * 14);
     const startPos = r.start_pos ?? 0;
     const endPos = r.end_pos ?? 0;
     const rangeStr = endPos > startPos ? `${startPos}-${endPos}` : `${r.start_pos ?? ""}`;
     const typeHtml = isGrp
       ? '<span class="ndict-grp-lbl">GROUP</span>'
-      : `<span class="ndict-type-pill">${escapeHtml(r.logical_type)}</span>`;
+      : `<span class="${typePillClass(r.logical_type)}">${escapeHtml(r.logical_type)}</span>`;
 
+    const occursText = r.occurs_str || r.occurs;
+    const valueText = r.value ?? r.initial_value;
     const badges: string[] = [];
-    if (r.redefines) badges.push(`<span class="ndict-badge">REDEFINES ${escapeHtml(r.redefines)}</span>`);
-    if (r.occurs_str) badges.push(`<span class="ndict-badge">OCCURS ${escapeHtml(r.occurs_str)}</span>`);
-    if (r.value) badges.push(`<span class="ndict-badge">VALUE ${escapeHtml(r.value)}</span>`);
+    if (r.redefines) badges.push(`<span class="ndict-badge badge-redef">REDEFINES ${escapeHtml(r.redefines)}</span>`);
+    if (occursText) badges.push(`<span class="ndict-badge badge-occurs">OCCURS ${escapeHtml(occursText)}</span>`);
+    if (valueText) badges.push(`<span class="ndict-badge badge-value">VALUE ${escapeHtml(valueText)}</span>`);
 
     const refs = r.references || [];
     const refsHtml = refs.length
@@ -186,13 +297,13 @@ export function createDataDictionaryView(
 
     tr.innerHTML = `
       <td style="text-align:center;"><span class="ndict-lvl">${String(r.level || 0).padStart(2, "0")}</span></td>
-      <td><div style="padding-left:${indentPx}px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;"><span class="ndict-fname">${escapeHtml(r.name)}</span>${badges.join("")}</div></td>
-      <td style="text-align:right;font-family:monospace;">${escapeHtml(rangeStr)}</td>
-      <td style="text-align:right;font-family:monospace;">${escapeHtml(r.byte_length)}</td>
-      <td style="text-align:center;">${typeHtml}</td>
+      <td class="tree-cell-td">${buildTreeCellHtml(r, badges)}</td>
+      <td class="ndict-zone-gap range-text" style="text-align:right;font-family:monospace;">${escapeHtml(rangeStr)}</td>
+      <td class="len-val" style="text-align:right;font-family:monospace;">${escapeHtml(r.byte_length)}</td>
+      <td class="ndict-zone-gap" style="text-align:center;">${typeHtml}</td>
       <td style="font-family:monospace;font-size:11px;">${escapeHtml(r.pic || "—")}</td>
       <td style="font-family:monospace;font-size:11px;color:var(--text-muted);">${escapeHtml(r.usage || "")}</td>
-      <td><div class="ndict-refs">${refsHtml}</div></td>
+      <td class="ndict-zone-gap"><div class="ndict-refs">${refsHtml}</div></td>
     `;
 
     tr.addEventListener("click", (e) => {
@@ -245,6 +356,36 @@ export function createDataDictionaryView(
     tbody.replaceChildren(frag);
   }
 
+  function populateSectionDropdown(payload: DataDictionaryPayload): void {
+    const secEl = document.getElementById("ndict-section");
+    if (!secEl) return;
+    const groups = payload.record_filter_groups;
+    const memSecs = payload.memory_sections;
+    if (groups || memSecs) {
+      const parts: string[] = ['<option value="ALL">All Sections</option>'];
+      const addGroup = (label: string, items?: Array<{ value: string; label: string }>) => {
+        if (!items || !items.length) return;
+        parts.push(`<optgroup label="${escapeHtml(label)}">`);
+        items.forEach((it) => {
+          parts.push(`<option value="${escapeHtml(it.value)}">${escapeHtml(it.label)}</option>`);
+        });
+        parts.push("</optgroup>");
+      };
+      addGroup("Input Records", groups?.input_records);
+      addGroup("Output Records", groups?.output_records);
+      addGroup("Report Records", groups?.report_records);
+      addGroup("Other File Records", groups?.other_records);
+      addGroup("Memory Sections", memSecs);
+      secEl.innerHTML = parts.join("");
+      return;
+    }
+    secEl.innerHTML =
+      '<option value="ALL">All Sections</option>' +
+      (payload.available_sections || [])
+        .map((sec) => `<option value="${escapeHtml(sec)}">${escapeHtml(sec)}</option>`)
+        .join("");
+  }
+
   return {
     mount(container, payload, sourceText) {
       if (!container || !payload) return;
@@ -259,6 +400,12 @@ export function createDataDictionaryView(
       const codePane = document.getElementById("ndict-code-pane");
       if (codePane) codePane.style.display = "none";
 
+      const xlsxBtn = document.getElementById("ndict-export-xlsx") as HTMLButtonElement | null;
+      if (xlsxBtn) xlsxBtn.hidden = !payload.xlsx_base64;
+      const cpyBtn = document.getElementById("ndict-export-cpy") as HTMLButtonElement | null;
+      const hasCpy = Boolean(payload.root_copybooks && Object.keys(payload.root_copybooks).length > 0);
+      if (cpyBtn) cpyBtn.hidden = !hasCpy;
+
       const s = payload.summary || {};
       const statsEl = document.getElementById("ndict-stats");
       if (statsEl) {
@@ -270,14 +417,7 @@ export function createDataDictionaryView(
         `;
       }
 
-      const secEl = document.getElementById("ndict-section");
-      if (secEl) {
-        secEl.innerHTML =
-          '<option value="ALL">All Sections</option>' +
-          (payload.available_sections || [])
-            .map((sec) => `<option value="${escapeHtml(sec)}">${escapeHtml(sec)}</option>`)
-            .join("");
-      }
+      populateSectionDropdown(payload);
       const typeEl = document.getElementById("ndict-type");
       if (typeEl) {
         typeEl.innerHTML =

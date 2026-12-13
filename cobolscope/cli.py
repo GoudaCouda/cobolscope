@@ -355,6 +355,14 @@ def _write_output(content: str | bytes, output_path: Optional[str]) -> None:
             pass
 
 
+def _format_clickable_path(path: Path) -> str:
+    """Format a local file path as a clickable file:// URI (with OSC 8 on TTY)."""
+    uri = path.resolve().as_uri()
+    if hasattr(sys.stderr, "isatty") and sys.stderr.isatty():
+        return f"\x1b]8;;{uri}\x1b\\{uri}\x1b]8;;\x1b\\"
+    return uri
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """Main CLI entry point."""
     args = parse_args(argv)
@@ -425,7 +433,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     print(f"WARNING: {out_note}", file=sys.stderr)
             generate_portal(target_path, output_path=out_target)
             out_file = out_target or (target_path / "index.html" if target_path.is_dir() else target_path.parent / "index.html")
-            log_info(f"Documentation portal generated: {out_file.resolve()}")
+            log_info(f"Documentation portal generated: {_format_clickable_path(out_file)}")
             return 0
         except Exception as e:
             print(f"ERROR: Failed to generate documentation portal: {e}", file=sys.stderr)
@@ -563,7 +571,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
         total_dur = (time.perf_counter() - overall_start) * 1000
         if result.portal_index_path:
-            out_desc = str(result.portal_index_path)
+            out_desc = _format_clickable_path(result.portal_index_path)
         elif input_path.is_dir() and result.output_directory:
             out_desc = str(result.output_directory)
         elif args.output:

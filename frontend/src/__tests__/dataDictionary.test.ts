@@ -29,6 +29,8 @@ describe("DataDictionaryView", () => {
       start_line: i + 1,
       end_line: i + 1,
       references: i === 1 ? ["MAIN-SEC > 1000-INIT"] : [],
+      tree_guides: i === 0 ? [] : ["elbow"],
+      conditions_88: i === 1 ? [{ name: "VALID-FIELD", values: ["'Y'"] }] : [],
     }));
 
     const payload: DataDictionaryPayload = {
@@ -38,12 +40,20 @@ describe("DataDictionaryView", () => {
       available_sections: ["WORKING-STORAGE", "LINKAGE"],
       available_types: ["Alphanumeric"],
       paragraph_locations: { "1000-INIT": { start_line: 20, end_line: 25 } },
+      xlsx_base64: "UEsDBAo=",
+      root_copybooks: { "WS-ROOT": "       01 WS-ROOT.\n          05 WS-FIELD-1 PIC X(10)." },
     };
 
     const source = Array.from({ length: 30 }, (_, i) => `000${i + 1}0     MOVE A TO B.`).join("\n");
     view.mount(container, payload, source);
 
     expect(document.getElementById("ndict-stats")?.textContent).toContain("300 fields");
+    expect(document.querySelectorAll(".tree-guide-col.elbow").length).toBeGreaterThan(0);
+    expect(document.querySelector(".ndict-cond88-block")?.textContent).toContain("88 VALID-FIELD");
+    expect(document.querySelectorAll(".ndict-zone-gap").length).toBeGreaterThan(0);
+    expect((document.getElementById("ndict-export-xlsx") as HTMLButtonElement).hidden).toBe(false);
+    expect((document.getElementById("ndict-export-cpy") as HTMLButtonElement).hidden).toBe(false);
+    expect((document.getElementById("ndict-export-csv") as HTMLButtonElement).hidden).toBe(false);
     // 250 rows + 1 "Show more" row
     expect(document.querySelectorAll("#ndict-tbody tr").length).toBe(251);
 
