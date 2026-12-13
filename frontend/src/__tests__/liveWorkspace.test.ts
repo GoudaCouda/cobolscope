@@ -431,4 +431,28 @@ describe("LiveWorkspace Sandbox & UnitLoader hooks", () => {
     expect(values).toEqual(["fixed", "variable", "tandem"]);
     expect(formatSelect!.value).toBe("fixed");
   });
+
+  it("defaults Tolerant syntax (ignoreSyntaxErrors) to true and hides singular copybook download controls", async () => {
+    const unitLoader = createUnitLoader(document);
+    const mockPool = makeMockWorkerPool();
+
+    const controller = createLiveWorkspace({
+      toggleHostEl,
+      drawerHostEl,
+      unitLoader,
+      workerPool: mockPool.pool,
+      getBaseManifest: () => createBaseManifest({ demo_mode: true, wasm_enabled: true }),
+      applyWorkspaceDataset: vi.fn(),
+    });
+
+    const tolerantCheckbox = drawerHostEl.querySelector<HTMLInputElement>(".live-check-label input[type='checkbox']");
+    expect(tolerantCheckbox).not.toBeNull();
+    expect(tolerantCheckbox!.checked).toBe(true);
+    expect(drawerHostEl.textContent).not.toContain("Download .cpy");
+
+    await controller.enterSandbox();
+    expect(mockPool.parseProgram).toHaveBeenCalledWith(
+      expect.objectContaining({ ignoreSyntaxErrors: true }),
+    );
+  });
 });

@@ -24,6 +24,7 @@ export interface WasmWorkerPool {
     format: string,
     onProgress?: (done: number, total: number, currentFile: string) => void,
     existingCopybooks?: Record<string, string>,
+    ignoreSyntaxErrors?: boolean,
   ) => Promise<BatchParseResult>;
   terminate: () => void;
 }
@@ -295,6 +296,7 @@ export function createWasmWorkerPool(options: WasmWorkerPoolOptions = {}): WasmW
     format: string,
     onProgress?: (done: number, total: number, currentFile: string) => void,
     existingCopybooks?: Record<string, string>,
+    ignoreSyntaxErrors = false,
   ): Promise<BatchParseResult> {
     const results = new Map<string, string>();
     const errors = new Map<string, string>();
@@ -342,7 +344,7 @@ export function createWasmWorkerPool(options: WasmWorkerPoolOptions = {}): WasmW
           sourceName: fileName,
           copybooksJson,
           format,
-          ignoreSyntaxErrors: false,
+          ignoreSyntaxErrors,
         })
           .then((irJson) => {
             results.set(fileName, irJson);

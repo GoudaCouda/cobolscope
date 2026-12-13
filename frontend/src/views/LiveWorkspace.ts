@@ -172,6 +172,7 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
   let sandboxActive = false;
   let initialized = false;
   let editorFormat: "fixed" | "variable" | "tandem" = "fixed";
+  let ignoreSyntaxErrors = true;
   let activeEditorSourceName = STARTER_COBOL_NAME;
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
   let parseGeneration = 0;
@@ -193,8 +194,6 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
   let progressEl: HTMLElement | null = null;
   let jclNoticeEl: HTMLElement | null = null;
   let downloadZipBtn: HTMLButtonElement | null = null;
-  let copybookSelectEl: HTMLSelectElement | null = null;
-  let downloadCpyBtn: HTMLButtonElement | null = null;
   let fileInputEl: HTMLInputElement | null = null;
   let folderInputEl: HTMLInputElement | null = null;
 
@@ -250,22 +249,6 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
     if (!statusEl) return;
     statusEl.textContent = text;
     statusEl.classList.toggle("is-error", isError);
-  }
-
-  function updateCopybookControls(): void {
-    if (!copybookSelectEl || !downloadCpyBtn) return;
-    const keys = Object.keys(sandboxCopybooks).sort();
-    copybookSelectEl.replaceChildren();
-    keys.forEach((name) => {
-      const opt = document.createElement("option");
-      opt.value = name;
-      opt.textContent = name;
-      copybookSelectEl!.appendChild(opt);
-    });
-    const hasCopybooks = keys.length > 0;
-    copybookSelectEl.hidden = !hasCopybooks;
-    downloadCpyBtn.hidden = !hasCopybooks;
-    downloadCpyBtn.disabled = !hasCopybooks;
   }
 
   function updateDownloadZipState(): void {
@@ -335,7 +318,7 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
         sourceName,
         copybooksJson: JSON.stringify(effectiveCopybooks),
         format: editorFormat,
-        ignoreSyntaxErrors: false,
+        ignoreSyntaxErrors,
       });
       if (gen !== parseGeneration) return;
 
@@ -431,6 +414,7 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
         }
       },
       mergedExistingCopybooks,
+      ignoreSyntaxErrors,
     );
 
     for (const [key, val] of Object.entries(batchResult.copybooks)) {
@@ -450,7 +434,6 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
         sandboxCopybooks[base] = content;
       }
     }
-    updateCopybookControls();
 
     if (batchResult.skippedJclFiles.length > 0 && jclNoticeEl) {
       jclNoticeEl.style.display = "block";
@@ -544,21 +527,19 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
       }
     };
 
-    copybookSelectEl = document.createElement("select");
-    copybookSelectEl.className = "live-select";
-    copybookSelectEl.hidden = true;
-
-    downloadCpyBtn = document.createElement("button");
-    downloadCpyBtn.type = "button";
-    downloadCpyBtn.className = "tab-btn";
-    downloadCpyBtn.textContent = "Download .cpy";
-    downloadCpyBtn.hidden = true;
-    downloadCpyBtn.onclick = () => {
-      const selected = copybookSelectEl?.value;
-      if (selected && sandboxCopybooks[selected] !== undefined) {
-        triggerBlobDownload(selected, sandboxCopybooks[selected], "text/plain");
+    const tolerantLabel = document.createElement("label");
+    tolerantLabel.className = "live-check-label";
+    tolerantLabel.title = "Continue parsing and building graphs/dictionaries even when minor dialect syntax errors occur";
+    const tolerantCheckbox = document.createElement("input");
+    tolerantCheckbox.type = "checkbox";
+    tolerantCheckbox.checked = ignoreSyntaxErrors;
+    tolerantCheckbox.onchange = () => {
+      ignoreSyntaxErrors = tolerantCheckbox.checked;
+      if (sandboxActive && editorViewer) {
+        void parseSingleEditorSource(editorViewer.getSource(), activeEditorSourceName);
       }
     };
+    tolerantLabel.append(tolerantCheckbox, "Tolerant syntax");
 
     downloadZipBtn = document.createElement("button");
     downloadZipBtn.type = "button";
@@ -591,7 +572,7 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
       triggerBlobDownload("cobolscope-portal.zip", zipBytes, "application/zip");
     };
 
-    actions.append(formatSelect, copybookSelectEl, downloadCpyBtn, downloadZipBtn);
+    actions.append(formatSelect, tolerantLabel, downloadZipBtn);
     header.append(titleWrap, actions);
 
     const body = document.createElement("div");
@@ -721,7 +702,6 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
       if (Object.keys(sandboxCopybooks).length === 0) {
         sandboxCopybooks[STARTER_COPYBOOK_NAME] = STARTER_COPYBOOK_SOURCE;
       }
-      updateCopybookControls();
       await parseSingleEditorSource(STARTER_COBOL_SOURCE, STARTER_COBOL_NAME);
       return;
     }
