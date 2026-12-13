@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Python CLI entry point for ProLeap COBOL Parser, Data Dictionary,
+Python CLI entry point for CobolScope (cobol-rs COBOL Parser, Data Dictionary,
 Call Graph Visualizer, and Pushdown Reachability Analyzer.
 """
 

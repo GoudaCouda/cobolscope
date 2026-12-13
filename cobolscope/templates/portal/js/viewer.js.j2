@@ -72,6 +72,8 @@
       if (ngraph) ngraph.style.display = "none";
       const ndict = document.getElementById("native-dict-view");
       if (ndict) ndict.style.display = "none";
+      const njcl = document.getElementById("native-jcl-view");
+      if (njcl) njcl.style.display = "none";
       framePool.forEach(f => {
         if (f) f.style.display = "none";
       });
@@ -394,6 +396,18 @@
       }
     }
 
+    function mountNativeArtifact(unitKey, unitDataUrl, isStillActive, tryMount, fallbackUrl) {
+      loadUnitData(unitKey, unitDataUrl).then(payload => {
+        if (!isStillActive()) return;
+        if (payload && tryMount(payload)) {
+          return;
+        }
+        sourceContainer.style.display = "none";
+        messageContainer.style.display = "none";
+        showCachedFrame(fallbackUrl);
+      });
+    }
+
     function loadActiveJobArtifact(job) {
       if (!job) return;
       const artifacts = job.artifacts || {};
@@ -425,6 +439,27 @@
         return;
       }
 
+      if ((activeArtifactType === "jcl_graph" || activeArtifactType === "jcl_steps") && artifacts.unit_data && window.CobolScopeNativeJcl) {
+        const requestedMode = activeArtifactType;
+        mountNativeArtifact(
+          `job:${job.job_name}`,
+          artifacts.unit_data,
+          () => selectedJobName === job.job_name && activeArtifactType === requestedMode,
+          (payload) => {
+            if (!(payload.jcl_graph || payload.jcl_model)) return false;
+            hideAllFrames();
+            sourceContainer.style.display = "none";
+            messageContainer.style.display = "none";
+            const njcl = document.getElementById("native-jcl-view");
+            if (!njcl) return false;
+            njcl.style.display = "flex";
+            return window.CobolScopeNativeJcl.mount(njcl, payload, requestedMode);
+          },
+          targetUrl
+        );
+        return;
+      }
+
       sourceContainer.style.display = "none";
       messageContainer.style.display = "none";
       showCachedFrame(targetUrl);
@@ -440,7 +475,7 @@
           : "No specific error details reported by parser. Check copybook search paths (-I) or dialect syntax.";
         showErrorMessage(
           "COBOL Extraction Failed",
-          `ProLeap parser could not parse ${prog.program_id}. This usually occurs when referenced copybooks are not in the copybook search paths (-I) or dialect syntax differs.`,
+          `Native COBOL parser (cobol-rs) could not parse ${prog.program_id}. This usually occurs when referenced copybooks are not in the copybook search paths (-I) or dialect syntax differs.`,
           errorDetail
         );
         openTabBtn.style.display = "none";
@@ -479,48 +514,44 @@
 
       // Native In-Shell Call Graph Rendering (persistent Cytoscape)
       if (activeArtifactType === "call_graph" && artifacts.unit_data && window.CobolScopeNativeGraph && window.CobolScopeNativeGraph.isAvailable()) {
-        const unitKey = `program:${prog.program_id}`;
-        loadUnitData(unitKey, artifacts.unit_data).then(payload => {
-          if (activeArtifactType !== "call_graph" || selectedProgramId !== prog.program_id) return;
-          if (payload && payload.call_graph) {
+        mountNativeArtifact(
+          `program:${prog.program_id}`,
+          artifacts.unit_data,
+          () => activeArtifactType === "call_graph" && selectedProgramId === prog.program_id,
+          (payload) => {
+            if (!payload.call_graph) return false;
             hideAllFrames();
             sourceContainer.style.display = "none";
             messageContainer.style.display = "none";
             const ngraph = document.getElementById("native-graph-view");
-            if (ngraph) {
-              ngraph.style.display = "flex";
-              if (window.CobolScopeNativeGraph.mount(ngraph, payload.call_graph, payload.source || "")) {
-                return;
-              }
-            }
-          }
-          sourceContainer.style.display = "none";
-          messageContainer.style.display = "none";
-          showCachedFrame(targetUrl);
-        });
+            if (!ngraph) return false;
+            ngraph.style.display = "flex";
+            return window.CobolScopeNativeGraph.mount(ngraph, payload.call_graph, payload.source || "");
+          },
+          targetUrl
+        );
         return;
       }
 
       // Native In-Shell Data Dictionary Rendering
       if (activeArtifactType === "data_dictionary" && artifacts.unit_data && window.CobolScopeNativeDict) {
-        const unitKey = `program:${prog.program_id}`;
-        loadUnitData(unitKey, artifacts.unit_data).then(payload => {
-          if (activeArtifactType !== "data_dictionary" || selectedProgramId !== prog.program_id) return;
-          if (payload && payload.data_dictionary) {
+        mountNativeArtifact(
+          `program:${prog.program_id}`,
+          artifacts.unit_data,
+          () => activeArtifactType === "data_dictionary" && selectedProgramId === prog.program_id,
+          (payload) => {
+            if (!payload.data_dictionary) return false;
             hideAllFrames();
             sourceContainer.style.display = "none";
             messageContainer.style.display = "none";
             const ndict = document.getElementById("native-dict-view");
-            if (ndict) {
-              ndict.style.display = "flex";
-              window.CobolScopeNativeDict.mount(ndict, payload.data_dictionary, payload.source || "");
-              return;
-            }
-          }
-          sourceContainer.style.display = "none";
-          messageContainer.style.display = "none";
-          showCachedFrame(targetUrl);
-        });
+            if (!ndict) return false;
+            ndict.style.display = "flex";
+            window.CobolScopeNativeDict.mount(ndict, payload.data_dictionary, payload.source || "");
+            return true;
+          },
+          targetUrl
+        );
         return;
       }
 

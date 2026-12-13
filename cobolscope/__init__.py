@@ -1,4 +1,4 @@
-"""ProLeap COBOL Parser Python Bridge & Canonical IR Models"""
+"""CobolScope Native COBOL Parser (cobol-rs) & Canonical IR Models"""
 
 from cobolscope.parser import parse
 from cobolscope.models import (

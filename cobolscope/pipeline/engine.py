@@ -586,19 +586,16 @@ class AnalysisPipeline:
                         src_path = out_dir / j_res.artifacts["source"]
                         if src_path.is_file():
                             job_src = src_path.read_text(encoding="utf-8", errors="replace")
+                    from cobolscope.graph.jcl_graph import render_jcl_cytoscape_elements
+
                     unit_payload: Dict[str, Any] = {
                         "unit_type": "job",
                         "job_name": j_res.job_name,
                         "source": job_src,
                         "programs_executed": progs_run,
+                        "jcl_graph": render_jcl_cytoscape_elements(j_model),
+                        "jcl_model": j_model.to_dict(),
                     }
-                    if out_dir and j_res.artifacts.get("graph"):
-                        jg_path = out_dir / j_res.artifacts["graph"]
-                        if jg_path.is_file():
-                            try:
-                                unit_payload["jcl_graph"] = json.loads(jg_path.read_text(encoding="utf-8"))
-                            except Exception:
-                                pass
                     safe_unit_json = json.dumps(unit_payload, separators=(",", ":")).replace("</", "<\\/")
                     (data_dir / unit_filename).write_text(
                         f"window.__COBOLSCOPE_LOAD_UNIT__({json.dumps(unit_key)}, {safe_unit_json});\n",
