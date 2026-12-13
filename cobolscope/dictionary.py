@@ -69,6 +69,9 @@ class DictionaryRow:
         group_ancestors: Optional[List[str]] = None,
         child_count: int = 0,
         is_05_break: bool = False,
+        source_file: str = "",
+        is_from_copybook: bool = False,
+        copy_line: int = 0,
     ):
         self.section = section
         self.level = level
@@ -104,6 +107,9 @@ class DictionaryRow:
         self.group_ancestors = list(group_ancestors or [])
         self.child_count = child_count
         self.is_05_break = is_05_break
+        self.source_file = source_file
+        self.is_from_copybook = is_from_copybook
+        self.copy_line = copy_line
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -143,6 +149,9 @@ class DictionaryRow:
             "group_ancestors": self.group_ancestors,
             "occurs_str": self.occurs_str,
             "value": self.value,
+            "source_file": self.source_file,
+            "is_from_copybook": self.is_from_copybook,
+            "copy_line": self.copy_line,
         }
 
 
@@ -246,6 +255,15 @@ class DataDictionaryGenerator:
             if not self.source_code and hasattr(program, "get_source_text"):
                 self.source_code = program.get_source_text()
         self.usage_index = program.get_field_usage_index()
+        self._main_source_names: set[str] = set()
+        prog_src = getattr(program, "source_file", "") or ""
+        if prog_src:
+            p_src = Path(prog_src)
+            self._main_source_names.add(p_src.name.lower())
+            self._main_source_names.add(p_src.stem.lower())
+        if getattr(program, "program_id", ""):
+            self._main_source_names.add(program.program_id.lower())
+        self._copy_line_map: Dict[str, int] = self._index_copy_lines(self.source_code or "")
         self.rows: List[DictionaryRow] = []
         self._collect_rows()
         self.record_layouts: List[RecordLayout] = extract_program_record_layouts(
@@ -263,6 +281,22 @@ class DataDictionaryGenerator:
             self.record_layouts,
         )
         self.root_copybooks: Dict[str, str] = self._build_root_copybooks()
+
+    @staticmethod
+    def _index_copy_lines(source_code: str) -> Dict[str, int]:
+        import re
+
+        copy_re = re.compile(r"\bCOPY\s+['\"]?([A-Za-z0-9_-]+)['\"]?", re.IGNORECASE)
+        mapping: Dict[str, int] = {}
+        for idx, line in enumerate(source_code.splitlines(), start=1):
+            if (len(line) >= 7 and line[6] in ("*", "/")) or line.lstrip().startswith("*>"):
+                continue
+            m = copy_re.search(line)
+            if m:
+                key = m.group(1).upper()
+                if key not in mapping:
+                    mapping[key] = idx
+        return mapping
 
     def _collect_rows(self) -> None:
         dd = self.program.data_dictionary
@@ -418,6 +452,15 @@ class DataDictionaryGenerator:
 
         start_line = field.location.start_line if field.location else 0
         end_line = field.location.end_line if field.location else 0
+        raw_src_file = field.location.source_file if field.location else ""
+        src_name = Path(raw_src_file).name if raw_src_file else ""
+        src_stem = Path(raw_src_file).stem.lower() if raw_src_file else ""
+        is_from_copybook = bool(
+            src_name
+            and src_name.lower() not in self._main_source_names
+            and src_stem not in self._main_source_names
+        )
+        copy_line = self._copy_line_map.get(src_stem.upper(), 0) if is_from_copybook else 0
 
         row = DictionaryRow(
             section=section,
@@ -450,6 +493,9 @@ class DataDictionaryGenerator:
             redefines_depth=redef_depth,
             redefines_ancestors=cur_ancestors,
             has_children=bool(field.children),
+            source_file=src_name,
+            is_from_copybook=is_from_copybook,
+            copy_line=copy_line,
         )
         self.rows.append(row)
 

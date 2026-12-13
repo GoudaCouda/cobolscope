@@ -18,16 +18,19 @@ describe("DataDictionaryView", () => {
       name: i === 0 ? "WS-ROOT" : `WS-FIELD-${i}`,
       qualified_name: i === 0 ? "WS-ROOT" : `WS-ROOT.WS-FIELD-${i}`,
       section: i % 2 === 0 ? "WORKING-STORAGE" : "LINKAGE",
-      logical_type: "Alphanumeric",
-      pic: "X(10)",
+      logical_type: i === 0 ? "Group" : "Alphanumeric (50 chars)",
+      pic: "X(50)",
       usage: "DISPLAY",
       start_pos: 1,
-      end_pos: 10,
-      byte_length: 10,
+      end_pos: 50,
+      byte_length: 50,
       depth: i === 0 ? 0 : 1,
       has_children: i === 0,
-      start_line: i + 1,
-      end_line: i + 1,
+      start_line: i === 2 ? 999 : i + 1,
+      end_line: i === 2 ? 999 : i + 1,
+      is_from_copybook: i === 2,
+      source_file: i === 2 ? "CUSTCPY.cpy" : "PGMA.cbl",
+      copy_line: i === 2 ? 5 : 0,
       references: i === 1 ? ["MAIN-SEC > 1000-INIT"] : [],
       tree_guides: i === 0 ? [] : ["elbow"],
       conditions_88: i === 1 ? [{ name: "VALID-FIELD", values: ["'Y'"] }] : [],
@@ -38,19 +41,24 @@ describe("DataDictionaryView", () => {
       summary: { total_fields: 300, ws_bytes: 1500, total_redefines: 1, total_88s: 2 },
       dictionary_rows: rows,
       available_sections: ["WORKING-STORAGE", "LINKAGE"],
-      available_types: ["Alphanumeric"],
+      available_types: ["Alphanumeric (50 chars)"],
       paragraph_locations: { "1000-INIT": { start_line: 20, end_line: 25 } },
       xlsx_base64: "UEsDBAo=",
-      root_copybooks: { "WS-ROOT": "       01 WS-ROOT.\n          05 WS-FIELD-1 PIC X(10)." },
+      root_copybooks: { "WS-ROOT": "       01 WS-ROOT.\n          05 WS-FIELD-1 PIC X(50)." },
     };
 
-    const source = Array.from({ length: 30 }, (_, i) => `000${i + 1}0     MOVE A TO B.`).join("\n");
-    view.mount(container, payload, source);
+    const srcLines = Array.from({ length: 30 }, (_, i) => `000${i + 1}0     MOVE A TO B.`);
+    srcLines[4] = "000050     COPY CUSTCPY.";
+    srcLines[22] = "000230     MOVE WS-FIELD-1 TO OUT-REC.";
+    view.mount(container, payload, srcLines.join("\n"));
 
     expect(document.getElementById("ndict-stats")?.textContent).toContain("300 fields");
     expect(document.querySelectorAll(".tree-guide-col.elbow").length).toBeGreaterThan(0);
     expect(document.querySelector(".ndict-cond88-block")?.textContent).toContain("88 VALID-FIELD");
     expect(document.querySelectorAll(".ndict-zone-gap").length).toBeGreaterThan(0);
+    // Group row shows dash instead of GROUP, and Alphanumeric (50 chars) is shortened
+    expect(document.querySelector(".ndict-grp-lbl")).toBeNull();
+    expect(document.querySelector(".ndict-type-pill")?.textContent).toBe("Alphanumeric");
     expect((document.getElementById("ndict-export-xlsx") as HTMLButtonElement).hidden).toBe(false);
     expect((document.getElementById("ndict-export-cpy") as HTMLButtonElement).hidden).toBe(false);
     expect((document.getElementById("ndict-export-csv") as HTMLButtonElement).hidden).toBe(false);
@@ -63,19 +71,27 @@ describe("DataDictionaryView", () => {
     secSelect.dispatchEvent(new Event("change"));
     expect(document.querySelectorAll("#ndict-tbody tr").length).toBe(150);
 
-    // Reset filter and click a Where-Used breadcrumb with Ctrl+Click
+    // Reset filter and click a Where-Used breadcrumb:
+    // 1) Normal click jumps to exact usage line (line 23) inside 1000-INIT
     secSelect.value = "ALL";
     secSelect.dispatchEvent(new Event("change"));
 
     const refBtn = document.querySelector(".ndict-ref-btn") as HTMLButtonElement;
     expect(refBtn).not.toBeNull();
+    refBtn.click();
+    expect(document.getElementById("ndict-code-badge")?.textContent).toBe("[USED IN 1000-INIT] L23");
+    expect(document.getElementById("ndict-line-23")?.classList.contains("line-highlighted")).toBe(true);
+
+    // 2) Ctrl+Click jumps to Call Graph routine
     refBtn.dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }));
     expect(onJumpToRoutine).toHaveBeenCalledWith("1000-INIT", "MAIN-SEC");
 
-    // Normal click on a row opens the inline CodeViewer
-    const firstRow = document.querySelector("#ndict-tbody tr") as HTMLTableRowElement;
-    firstRow.click();
+    // Clicking a copybook row jumps to COPY statement line (line 5) instead of copybook line 999
+    const cpyRow = document.querySelectorAll("#ndict-tbody tr")[2] as HTMLTableRowElement;
+    cpyRow.click();
     expect((document.getElementById("ndict-code-pane") as HTMLElement).style.display).toBe("flex");
+    expect(document.getElementById("ndict-code-badge")?.textContent).toBe("[COPYBOOK] CUSTCPY.cpy:999");
+    expect(document.getElementById("ndict-line-5")?.classList.contains("line-highlighted")).toBe(true);
   });
 });
 

@@ -23,6 +23,16 @@ function typePillClass(logicalType?: string): string {
   return "ndict-type-pill";
 }
 
+function formatTypeLabel(logicalType?: string): string {
+  const raw = (logicalType || "").trim();
+  if (!raw) return "—";
+  // Drop redundant single-value length suffixes like "(50 chars)" or "(4 bytes)" since Len column shows size
+  return raw
+    .replace(/\s*\(\d+\s*(?:chars?|bytes?|digits?)\)/gi, "")
+    .replace(/\s*,\s*(?=\))/g, "")
+    .trim();
+}
+
 function triggerDownload(filename: string, content: BlobPart, mimeType: string): void {
   if (typeof Blob === "undefined") return;
   const blob = new Blob([content], { type: mimeType });
@@ -198,12 +208,32 @@ export function createDataDictionaryView(
     );
   }
 
-  function openCodeForRow(r: DictionaryRow, targetLine?: number, badgeText?: string): void {
+  function findLineInSource(fieldName: string, startLine = 1, endLine?: number): number {
+    if (!currentSource || !fieldName) return 0;
+    const target = fieldName.toUpperCase();
+    const lines = currentSource.split(/\r?\n/);
+    const lo = Math.max(1, startLine);
+    const hi = endLine ? Math.min(lines.length, endLine) : lines.length;
+    for (let ln = lo; ln <= hi; ln++) {
+      if (lines[ln - 1].toUpperCase().includes(target)) {
+        return ln;
+      }
+    }
+    return 0;
+  }
+
+  function openCodeForRow(
+    r: DictionaryRow,
+    targetLine?: number,
+    badgeText?: string,
+    targetEndLine?: number
+  ): void {
     const pane = document.getElementById("ndict-code-pane");
     if (!pane || !dictCodeViewer || !currentSource) return;
     pane.style.display = "flex";
     const line = targetLine || r.start_line || 1;
-    dictCodeViewer.highlightLines(line, r.end_line || line, {
+    const end = targetEndLine || line;
+    dictCodeViewer.highlightLines(line, end, {
       badgeText: badgeText || r.name || "FIELD",
     });
     if (r.name && !r.is_filler) {
@@ -277,8 +307,8 @@ export function createDataDictionaryView(
     const endPos = r.end_pos ?? 0;
     const rangeStr = endPos > startPos ? `${startPos}-${endPos}` : `${r.start_pos ?? ""}`;
     const typeHtml = isGrp
-      ? '<span class="ndict-grp-lbl">GROUP</span>'
-      : `<span class="${typePillClass(r.logical_type)}">${escapeHtml(r.logical_type)}</span>`;
+      ? '<span style="color:var(--text-muted)">—</span>'
+      : `<span class="${typePillClass(r.logical_type)}" title="${escapeHtml(r.logical_type)}">${escapeHtml(formatTypeLabel(r.logical_type))}</span>`;
 
     const occursText = r.occurs_str || r.occurs;
     const valueText = r.value ?? r.initial_value;
@@ -320,11 +350,26 @@ export function createDataDictionaryView(
           return;
         }
         const loc = currentPayload?.paragraph_locations?.[para];
-        openCodeForRow(r, loc ? loc.start_line : r.start_line, `[ROUTINE] ${para}`);
+        const usageLine =
+          loc && r.name
+            ? findLineInSource(r.name, loc.start_line, loc.end_line) || loc.start_line
+            : loc?.start_line || r.copy_line || 1;
+        openCodeForRow(r, usageLine, `[USED IN ${para}] L${usageLine}`, usageLine);
         return;
       }
       activeRowIdx = idx;
-      openCodeForRow(r, r.start_line, `[FIELD] ${r.name || ""}`);
+      if (r.is_from_copybook) {
+        const cpyLine =
+          (r.copy_line && r.copy_line > 0 ? r.copy_line : 0) ||
+          (r.name ? findLineInSource(r.name) : 0) ||
+          1;
+        const cpyLabel = r.source_file
+          ? `[COPYBOOK] ${r.source_file}${r.start_line ? `:${r.start_line}` : ""}`
+          : `[COPYBOOK] ${r.name || ""}`;
+        openCodeForRow(r, cpyLine, cpyLabel, cpyLine);
+        return;
+      }
+      openCodeForRow(r, r.start_line, `[FIELD] ${r.name || ""}`, r.end_line);
     });
 
     return tr;

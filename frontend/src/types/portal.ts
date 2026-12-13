@@ -106,6 +106,9 @@ export interface DictionaryRow {
   child_count?: number;
   in_redefines?: boolean;
   is_redefines_root?: boolean;
+  source_file?: string;
+  is_from_copybook?: boolean;
+  copy_line?: number;
 }
 
 export interface ParagraphLocation {
