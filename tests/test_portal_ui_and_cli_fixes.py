@@ -341,7 +341,6 @@ console.log(JSON.stringify({{
                 copybook_dirs=None,
                 copybook_exts=None,
                 ignore_syntax_errors=False,
-                show_portfolio_explorers=True,
             )
             exit_code = run_batch_directory(src_dir, args)
             self.assertEqual(exit_code, 0)
@@ -361,14 +360,13 @@ console.log(JSON.stringify({{
                         page.goto((out_dir / "index.html").resolve().as_uri(), wait_until="domcontentloaded")
                         page.wait_for_selector(".program-item")
 
-                        # Verify opening Datasets & Jobs auto-collapses expanded Programs sidebar
+                        # Verify initial portal load & selecting a program auto-collapses expanded Programs sidebar
                         self.assertFalse(page.locator("#portal-sidebar").evaluate("el => el.classList.contains('collapsed')"))
-                        page.click("#tab-lineage")
+                        page.locator(".program-item[data-id='PGMA']").first.click()
                         self.assertTrue(page.locator("#portal-sidebar").evaluate("el => el.classList.contains('collapsed')"))
 
-                        # Re-open sidebar, select a program, and check .content-toolbar layout
+                        # Re-open sidebar and check .content-toolbar layout
                         page.click("#btn-toggle-sidebar")
-                        page.locator(".program-item[data-id='PGMA']").first.click()
                         toolbar_boxes = page.evaluate(
                             """() => {
                               const box = sel => {
@@ -388,123 +386,6 @@ console.log(JSON.stringify({{
                         self.assertIsNotNone(toolbar_boxes["actions"])
                         self.assertFalse(_rects_overlap(toolbar_boxes["details"], toolbar_boxes["tabs"]))
                         self.assertFalse(_rects_overlap(toolbar_boxes["tabs"], toolbar_boxes["actions"]))
-
-                        # Click each Portfolio tab and verify elementFromPoint lands inside the active panel
-                        for tab_sel, panel_id, ctrl_sel in [
-                            ("#tab-lineage", "panel-lineage", "#lineage-search-input"),
-                            ("#tab-blast-radius", "panel-blast-radius", "#br-field-input"),
-                            ("#tab-subsystems", "panel-subsystems", "#subsys-search-input"),
-                        ]:
-                            page.click(tab_sel)
-                            self.assertTrue(page.locator("#portal-sidebar").evaluate("el => el.classList.contains('collapsed')"))
-                            hit = page.evaluate(
-                                """([panelId, ctrlSel]) => {
-                                  const panel = document.getElementById(panelId);
-                                  const ctrl = document.querySelector(ctrlSel);
-                                  const r = ctrl.getBoundingClientRect();
-                                  const topEl = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-                                  const hiddenSiblings = Array.from(document.querySelectorAll('.portfolio-tabpanel[hidden]')).map(el => ({
-                                    id: el.id,
-                                    hiddenAttr: el.getAttribute('hidden'),
-                                    display: getComputedStyle(el).display,
-                                  }));
-                                  return {
-                                    panelHidden: panel.hasAttribute('hidden'),
-                                    topElId: topEl ? topEl.id : null,
-                                    insideActivePanel: Boolean(topEl && panel.contains(topEl)),
-                                    hiddenSiblings,
-                                  };
-                                }""",
-                                [panel_id, ctrl_sel],
-                            )
-                            self.assertFalse(hit["panelHidden"], msg=f"{panel_id} remained hidden after clicking {tab_sel}")
-                            self.assertTrue(
-                                hit["insideActivePanel"],
-                                msg=f"elementFromPoint intercepted on {ctrl_sel}: landed on {hit['topElId']}",
-                            )
-                            for sib in hit["hiddenSiblings"]:
-                                self.assertEqual(sib["hiddenAttr"], "until-found")
-                                self.assertNotEqual(sib["display"], "none")
-
-                        # Datasets & Jobs checks: default Datasets scope, plain-English labels, Temp DSN toggle
-                        page.click("#tab-lineage")
-                        self.assertEqual(
-                            page.locator("[data-lineage-scope].active").get_attribute("data-lineage-scope"),
-                            "datasets",
-                        )
-                        expect(page.locator("#lineage-entity-list")).to_contain_text("PROD.REAL.MASTER")
-                        expect(page.locator("#lineage-detail-stage")).to_contain_text("Created / Written")
-                        expect(page.locator("#lineage-detail-stage")).to_contain_text("Read By")
-                        expect(page.locator("#lineage-detail-stage")).to_contain_text("Written: 1")
-                        expect(page.locator("#lineage-detail-stage")).to_contain_text("Read: 1")
-                        expect(page.locator("#lineage-detail-stage")).to_contain_text("NATBATCH")
-                        expect(page.locator("#lineage-detail-stage")).to_contain_text("Text, 8 chars")
-                        stage_txt = page.locator("#lineage-detail-stage").inner_text()
-                        self.assertNotIn("(STEP)", stage_txt)
-                        self.assertNotIn("Written 1x", stage_txt)
-                        self.assertNotIn("JCL DD & Disp", stage_txt)
-                        self.assertNotIn("&&SHARED", page.locator("#lineage-entity-list").inner_text())
-                        page.check("#lineage-show-temp-toggle")
-                        expect(page.locator("#lineage-entity-list")).to_contain_text("&&SHARED")
-
-                        # Non-jumping click check + Jobs scope + Job -> Dataset -> Back navigation
-                        page.click("[data-lineage-scope='jobs']")
-                        expect(page.locator("#lineage-entity-list")).to_contain_text("FIXJOB")
-                        expect(page.locator("#lineage-entity-list")).to_contain_text("BETAJOB")
-                        dom_preserved = page.evaluate(
-                            """() => {
-                              const list = document.getElementById('lineage-entity-list');
-                              window.__testNodeRef = list.querySelector("[data-entity-kind='job'][data-entity-id='FIXJOB']");
-                              return Boolean(window.__testNodeRef);
-                            }"""
-                        )
-                        self.assertTrue(dom_preserved)
-                        page.locator("#lineage-entity-list [data-entity-kind='job'][data-entity-id='FIXJOB']").click()
-                        self.assertTrue(
-                            page.evaluate("() => window.__testNodeRef === document.getElementById('lineage-entity-list').querySelector(\"[data-entity-kind='job'][data-entity-id='FIXJOB']\")")
-                        )
-                        expect(page.locator("#lineage-detail-stage")).to_contain_text("JCL BATCH JOB OVERVIEW")
-                        self.assertNotIn("(STEP)", page.locator("#lineage-detail-stage").inner_text())
-
-                        # Drill from FIXJOB to PROD.REAL.MASTER, then click Back to Job FIXJOB
-                        page.locator("#lineage-detail-stage [data-action='select-dsn'][data-dsn='PROD.REAL.MASTER']").first.click()
-                        expect(page.locator(".stage-back-btn")).to_contain_text("Back to Job FIXJOB")
-                        page.click(".stage-back-btn")
-                        expect(page.locator("#lineage-detail-stage .stage-title")).to_have_text("FIXJOB")
-
-                        # Plain-English Blast Radius risk tiles, size wording & By Program diff cards
-                        page.click("#tab-blast-radius")
-                        page.fill("#br-field-input", "PGMA:WS-KEY-PART")
-                        page.fill("#br-new-pic-input", "X(12)")
-                        page.click("#br-run-btn")
-                        expect(page.locator("#br-size-preview")).to_contain_text("8 bytes -> 12 bytes (+4 bytes wider)")
-                        expect(page.locator("#br-results-region")).to_contain_text("High Risk")
-                        expect(page.locator("#br-results-region")).to_contain_text("Review Needed")
-                        expect(page.locator("#br-results-region")).to_contain_text("Layout Alignment")
-                        expect(page.locator("#br-results-region")).to_contain_text("Trace This Field")
-                        self.assertNotIn("Re-seed", page.locator("#br-results-region").inner_text())
-                        self.assertTrue(
-                            page.locator("[data-view-mode='by_program']").evaluate("el => el.classList.contains('active')")
-                        )
-                        self.assertGreaterEqual(page.locator("#br-results-region .br-change-card").count(), 1)
-                        self.assertGreaterEqual(page.locator("#br-results-region .br-diff-box").count(), 1)
-                        # Toggle fast <details> accordion open/closed cleanly
-                        first_prog_det = page.locator("#br-program-accordion > details").first
-                        was_open = first_prog_det.evaluate("el => el.open")
-                        first_prog_det.locator("summary").click()
-                        self.assertEqual(first_prog_det.evaluate("el => el.open"), not was_open)
-                        first_prog_det.locator("summary").click()
-                        self.assertEqual(first_prog_det.evaluate("el => el.open"), was_open)
-
-                        # Subsystems plain-English Adabas decoding (FNR #12, Dynamic File #, L3, S1, MF -> RB-ADA-VAL)
-                        page.click("#tab-subsystems")
-                        expect(page.locator("#subsys-list")).to_contain_text("Adabas File #12")
-                        expect(page.locator("#subsys-list")).to_contain_text("Adabas Calls (Dynamic File #)")
-                        page.locator("#subsys-list [data-store-key='ADABAS:FNR:12']").click()
-                        expect(page.locator("#subsys-detail-stage")).to_contain_text("Read by Key (L3)")
-                        page.locator("#subsys-list [data-store-key='ADABAS:FNR:UNKNOWN']").click()
-                        expect(page.locator("#subsys-detail-stage")).to_contain_text("Search / Find (S1)")
-                        expect(page.locator("#subsys-detail-stage")).to_contain_text("RB-ADA-VAL")
 
                         self.assertEqual(page_errors, [])
                         page.close()
@@ -667,7 +548,6 @@ console.log(JSON.stringify({{
                 copybook_dirs=None,
                 copybook_exts=None,
                 ignore_syntax_errors=False,
-                show_portfolio_explorers=True,
             )
             exit_code = run_batch_directory(src_dir, args)
             self.assertEqual(exit_code, 0)
@@ -714,29 +594,7 @@ console.log(JSON.stringify({{
                     page.on("pageerror", lambda err, errs=page_errors: errs.append(str(err)))
                     page.goto((out_dir / "index.html").resolve().as_uri(), wait_until="domcontentloaded")
                     page.wait_for_selector(".program-item")
-
-                    page.click("#tab-lineage")
-                    page.click("[data-lineage-scope='jobs']")
-                    page.fill("#lineage-search-input", "d0405")
-                    page.wait_for_timeout(200)
-                    first_job_id = page.locator("#lineage-entity-list [data-entity-kind='job']").first.get_attribute("data-entity-id")
-                    self.assertEqual(first_job_id, "D040510A")
-
-                    page.click("[data-lineage-scope='fields']")
-                    page.fill("#lineage-search-input", "CONTROL-RPT")
-                    page.wait_for_timeout(200)
-                    expect(page.locator("#lineage-entity-list")).to_contain_text("CONTROL-REC")
-                    expect(page.locator("#lineage-entity-list")).to_contain_text("File: CONTROL-RPT")
-
-                    page.click("#tab-subsystems")
-                    expect(page.locator("#subsys-list")).to_contain_text("Adabas File #2928")
-                    page.locator("#subsys-list [data-store-key='ADABAS:FNR:0']").click()
-                    expect(page.locator("#subsys-detail-stage")).to_contain_text("Control")
-                    expect(page.locator("#subsys-detail-stage")).to_contain_text("Open Session (OP)")
-                    sub_txt = page.locator("#subsys-detail-stage").inner_text()
-                    self.assertNotIn("SPACES", sub_txt)
-                    self.assertNotIn("ADA-PROG-ID", sub_txt)
-
+                    page.locator(".program-item").first.click()
                     self.assertEqual(page_errors, [])
                     page.close()
                 finally:

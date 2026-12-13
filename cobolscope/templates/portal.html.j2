@@ -9,7 +9,6 @@
     {% include "portal/splitters.css.j2" %}
     {% include "shared/code_viewer.css.j2" %}
     {% include "portal/code_viewer.css.j2" %}
-    {% include "portal/portfolio_views.css.j2" %}
   </style>
 </head>
 <body>
@@ -39,11 +38,6 @@
     {% include "portal/js/native_graph_viewer.js.j2" %}
     {% include "portal/js/native_dict_viewer.js.j2" %}
     {% include "portal/js/native_jcl_viewer.js.j2" %}
-    {% if show_portfolio_explorers %}
-    {% include "portal/js/lineage_viewer.js.j2" %}
-    {% include "portal/js/blast_radius_viewer.js.j2" %}
-    {% include "portal/js/subsystems_viewer.js.j2" %}
-    {% endif %}
     {% include "portal/js/sidebar.js.j2" %}
     {% include "portal/js/viewer.js.j2" %}
     {% include "portal/js/splitters.js.j2" %}
