@@ -67,6 +67,124 @@ export interface BatchSummary {
   portfolio_graph_js?: string;
   portfolio_graph_json?: string;
   portal?: string;
+  wasm_enabled?: boolean;
+  demo_mode?: boolean;
+  copybooks_js?: string;
+}
+
+export interface CobolRsLocation {
+  startLine?: number;
+  endLine?: number;
+  startColumn?: number;
+  endColumn?: number;
+  sourceFile?: string;
+}
+
+export interface CobolRsCondition88 {
+  id?: string;
+  parentFieldId?: string;
+  name?: string;
+  values?: string[];
+  valueIntervals?: Array<{ from?: string; thru?: string }>;
+}
+
+export interface CobolRsDataItem {
+  id?: string;
+  qualifiedName?: string;
+  level?: number;
+  name?: string;
+  pic?: string;
+  usage?: string;
+  value?: string;
+  redefines?: string;
+  logicalType?: string;
+  byteOffset?: number;
+  relativeOffset?: number;
+  byteLength?: number;
+  elementByteLength?: number;
+  occursMin?: number;
+  occursMax?: number;
+  dependingOn?: string;
+  isFiller?: boolean;
+  conditions88?: CobolRsCondition88[];
+  children?: CobolRsDataItem[];
+  location?: CobolRsLocation;
+}
+
+export interface CobolRsFileSectionEntry {
+  name?: string;
+  selectName?: string;
+  assignTo?: string;
+  location?: CobolRsLocation;
+  records?: CobolRsDataItem[];
+}
+
+export interface CobolRsDataDictionary {
+  workingStorageBytes?: number;
+  fileSection?: CobolRsFileSectionEntry[];
+  workingStorageSection?: CobolRsDataItem[];
+  linkageSection?: CobolRsDataItem[];
+  localStorageSection?: CobolRsDataItem[];
+}
+
+export interface CobolRsStatement {
+  type?: string;
+  target?: string;
+  thru?: string;
+  dependingOn?: string;
+  untilCondition?: string;
+  varyingExpr?: string;
+  program?: string;
+  subsystem?: string;
+  rawPayload?: string;
+  rawText?: string;
+  sourceFieldIds?: string[];
+  targetFieldIds?: string[];
+  location?: CobolRsLocation;
+  thenStatements?: CobolRsStatement[];
+  elseStatements?: CobolRsStatement[];
+  nestedStatements?: CobolRsStatement[];
+  whenBranches?: Array<{ values?: string[]; statements?: CobolRsStatement[] }>;
+  searchWhenBranches?: Array<{ condition?: string; statements?: CobolRsStatement[] }>;
+  whenOtherStatements?: CobolRsStatement[];
+  invalidKeyStatements?: CobolRsStatement[];
+  notInvalidKeyStatements?: CobolRsStatement[];
+  onExceptionStatements?: CobolRsStatement[];
+  notOnExceptionStatements?: CobolRsStatement[];
+  atEndStatements?: CobolRsStatement[];
+  notAtEndStatements?: CobolRsStatement[];
+  onSizeErrorStatements?: CobolRsStatement[];
+  notOnSizeErrorStatements?: CobolRsStatement[];
+  onOverflowStatements?: CobolRsStatement[];
+  notOnOverflowStatements?: CobolRsStatement[];
+  auxNestedStatements?: CobolRsStatement[];
+}
+
+export interface CobolRsParagraph {
+  name?: string;
+  sectionParent?: string;
+  location?: CobolRsLocation;
+  calledBy?: string[];
+  successors?: string[];
+  isTerminal?: boolean;
+  fallthroughSuccessor?: string;
+  statements?: CobolRsStatement[];
+}
+
+export interface CobolRsSection {
+  name?: string;
+  location?: CobolRsLocation;
+  paragraphNames?: string[];
+  statements?: CobolRsStatement[];
+}
+
+export interface CobolRsIr {
+  irSchemaVersion?: number;
+  format?: string;
+  programId?: string;
+  dataDictionary?: CobolRsDataDictionary;
+  sections?: CobolRsSection[];
+  paragraphs?: CobolRsParagraph[];
 }
 
 export interface ManifestData {
