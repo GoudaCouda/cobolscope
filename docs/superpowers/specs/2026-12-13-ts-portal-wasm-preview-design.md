@@ -22,14 +22,17 @@ Two problems drive this work:
 - **Unified TypeScript + Vite frontend** in `frontend/` compiling down to static `cobolscope/templates/assets/` bundles (`portal.bundle.js`, `portal.css`) loaded once by `portal.html.j2`.
 - **100% zero-backend & `file://`-compatible**: Opening `index.html` directly from disk or a static web server continues to work with zero CORS issues (using lazy `<script>` data loaders `data/<unit>.js`).
 - **Typed Python↔TS data contracts**: Explicit TypeScript interfaces matching `manifest.json`, `data/<unit>.js`, and IR v3 JSON.
-- **Browser-side Live Preview (`cobol-rs.wasm`)**:
-  - Lazy-loaded only when a user opens the **Live Preview** drawer/modal or drops a `.cbl` file (zero overhead for normal browsing).
-  - Resolves `COPY` statements against a nightly-bundled `data/copybooks.js` map (plus any `.cpy` files dropped by the user, which override the nightly copybooks).
-  - Produces an immediate, interactive **Call Graph** and **Data Dictionary** using the exact same TypeScript UI components as nightly portal views.
+- **Opt-in Browser Live Workspace & Portal Export (`cobol-rs.wasm`)**:
+  - **Opt-in via `--enable-wasm` or `--demo`**: Standard CLI builds (`cobolscope ... --graph --dict -o portal/`) remain lean pure HTML/JS/CSS with zero WASM or copybook-library payloads.
+  - When enabled (`wasm_enabled: true` in `manifest.json`), `cobol-rs.wasm` stays lazy-loaded until the user opens the **Local Workspace** drawer or drops `.cbl`/`.cpy` files (zero overhead on initial page load).
+  - Runs `cobol-rs.wasm` inside a **Web Worker pool** (`1` worker for single-program live edits; `min(4, hardwareConcurrency)` workers for folder batches) so the UI never freezes and streams live parse progress.
+  - Resolves `COPY` statements against `data/copybooks.js` (referenced copybooks bundled during build, overridden/extended by any `.cpy` files dropped or opened by the user).
+  - Supports both **single-program live editing** (CodeMirror `setEditable(true)`) and **multi-program folder batches** (`Call Graph`, `Data Dictionary`, `Source Code` with copybook tabs, and cross-program `CALL` / `EXEC CICS LINK` links in `ConnectionsBar`) using the exact same TypeScript UI components.
+  - Lets users **view the generated portal immediately in-place** (by swapping `unitLoader` into an in-memory virtual workspace) **and export a self-contained static `.zip` Portal** (`index.html`, `assets/`, `data/*.js`, `manifest.json` — **excluding** `assets/wasm/` so exported snapshots stay lean).
 - **Clean `cobol-rs` boundary**: Add only core COBOL compiler semantics to `cobol-rs` (authoritative PIC geometry / byte offsets / `REDEFINES` layout + in-memory copybook resolver + `wasm32` build target).
 
 ### Non-Goals
-- **No live cross-program impact / portfolio lineage in browser preview**: Experimental portfolio explorers (`Datasets & Jobs`, `Blast Radius`, `Subsystems`) remain gated and are out of scope for Milestone 1 and browser-side recomputation.
+- **No JCL, dataset lineage, reachability, blast radius, or subsystems in browser WASM**: JCL parsing (`jcl_parser.py`), dataset lineage, pushdown reachability, and experimental portfolio explorers stay Python-only for v1; WASM batching focuses strictly on **COBOL programs + copybooks** (`Call Graph`, `Data Dictionary`, `Source Code`, and program-to-program `CALL` links).
 - **No full Rust port of CobolScope**: Python remains the orchestration layer for CLI batching, JCL parsing, portfolio linking, caching, XLSX/Markdown/CSV/SVG/DOT exports, and custom YAML rules.
 - **No backend server**: No `cobolscope serve` HTTP API or database requirement.
 
@@ -42,7 +45,9 @@ Two problems drive this work:
 
 ## 3. Constraints
 
-- **Python packaging**: `cobolscope` must continue to build self-contained platform wheels (`setup.py`, `uv` / `pip` compatible) without requiring Node.js at `pip install` time (pre-built `cobolscope/templates/assets/` remain checked in, rebuilt via `frontend/` scripts during development/CI).
+- **Python packaging & WASM distribution**:
+  - `cobolscope` continues to build lean, CLI-only platform wheels for PyPI (`setup.py`, `uv` / `pip` compatible) without requiring Node.js or `wasm32` at `pip install` time (pre-built TypeScript `portal.bundle.js` / `portal.css` stay checked in).
+  - **WASM on GitHub Releases (Settled)**: Pre-built `cobol_rs.js` and `cobol_rs_bg.wasm` stay **out of git and out of PyPI wheels**. A helper `scripts/build_wasm.py` (pinned to a verified `cobol-rs` commit/tag, reusing `../cobol-rs` when present) builds them for local dev and `pages.yml`, while `release.yml` attaches `cobol-rs-wasm.tar.gz` to GitHub Releases on `v*` tags. When `--enable-wasm` or `--demo` is passed at runtime, `cobolscope` checks `--wasm-dir` → local `templates/assets/wasm/` → user cache (`~/.cache/cobolscope/wasm/`). If not cached, on an interactive TTY it **prompts the user to confirm downloading** the release tarball (showing URL and cache path; non-interactive runs require `--yes` or `--wasm-dir`, or `scripts/build_wasm.py` for local clones).
 - **Existing CLI & Python API**: `ruff check cobolscope tests` and `pytest` must remain green; non-HTML exports (`md`, `csv`, `xlsx`, `svg`, `dot`, `json`) and existing Python APIs (`generate_call_graph`, `generate_data_dictionary`, `generate_portal`) remain backward-compatible.
 - **Corporate intranet safety**: Zero external CDN requests; all vendor assets (`cytoscape`, `dagre`, `elk`, `cobol-rs.wasm`) are self-hosted inside the static portal directory.
 
@@ -72,12 +77,15 @@ Two problems drive this work:
   - `src/types/portal.ts`: Typed contracts for `Manifest`, `UnitPayload`, `CallGraphPayload`, `DataDictionaryPayload`, `JclPayload`, and `CobolIrV3`.
   - `src/state/store.ts` & `src/state/unitLoader.ts`: Active scope/unit, Back/Forward navigation stack, LRU unit cache, lazy `<script>` loader (`window.__COBOLSCOPE_LOAD_UNIT__`).
   - `src/views/Sidebar.ts`: Debounced search, windowed rendering (250-item cap), status filter, Programs/JCL toggle.
-  - `src/views/CodeViewer.ts`: Virtualized code viewer (>300 lines) with line highlighting and identifier occurrence highlighting.
+  - `src/views/CodeViewer.ts` & `src/views/TabbedCodeHost.ts`: CodeMirror 6 viewer/editor with COBOL syntax, folding, `Ctrl+Click` navigation, copybook tabs, and `setEditable(true)` support for live editing.
   - `src/views/CallGraphView.ts`: Single persistent Cytoscape instance (Dagre/ELK/Breadthfirst), routine inspector, split code pane, and clickable external `CALL` jumps.
-  - `src/views/DataDictionaryView.ts`: Windowed table, search/section/type filters, CSV export, inline split code pane, and in-process `Ctrl+Click` routine jumps.
+  - `src/views/DataDictionaryView.ts`: Windowed table, search/section/type filters, XLSX/CPY/CSV exports, inline split code pane, and in-process `Ctrl+Click` routine jumps.
   - `src/views/JclPipelineView.ts`: Persistent Cytoscape JCL graph + Steps & DD Allocations table with direct `EXEC PGM` jumps.
-  - `src/views/LivePreview.ts`: Drag-and-drop / paste UI for `.cbl` + optional `.cpy` overrides, lazy-loading `cobol-rs.wasm` and rendering into the exact same `CallGraphView`, `DataDictionaryView`, and `CodeViewer`.
-- **`portal.html.j2`** becomes a minimal shell: mounts `#app`, embeds `#cobolscope-manifest`, loads `assets/vendor.bundle.js` + `assets/portal.bundle.js` + `assets/portal.css`.
+  - `src/wasm/workerPool.ts`: Lazy-loaded `cobol-rs.wasm` Web Worker pool (`cobol_rs.js` + `cobol_rs_bg.wasm`), with automatic main-thread fallback if `file://` restricts Worker instantiation.
+  - `src/wasm/irAdapter.ts`: Converts IR v3 JSON from `cobol-rs.wasm` into `CallGraphPayload`, `DataDictionaryPayload`, and portfolio `call_bindings` (`CALL` links between workspace programs).
+  - `src/wasm/portalExporter.ts`: Packages virtual workspace manifests, generated `data/<PROG>.js` scripts, `index.html`, and portal `assets/` into a downloadable offline `.zip` via `fflate`.
+  - `src/views/LiveWorkspace.ts`: Opt-in UI for single-file live edit/preview or `.cbl`/`.cpy` folder drop, swapping `unitLoader` between the pre-built nightly portal and the in-memory WASM workspace cleanly.
+- **`portal.html.j2`** remains a minimal shell: mounts `#app`, embeds `#cobolscope-manifest`, loads `assets/vendor.bundle.js` + `assets/portal.bundle.js` + `assets/portal.css`. (`cobol-rs.wasm` assets stay separate in `assets/wasm/` and are never loaded unless the user launches Live Workspace.)
 
 ### 5.2 `cobol-rs` Boundary (Clean Compiler Semantics Only)
 Additions to `cobol-rs`:
@@ -85,28 +93,34 @@ Additions to `cobol-rs`:
 2. **In-Memory Copybook Resolver**: Add `parse_source_in_memory(source, copybooks, options)` alongside the filesystem CLI.
 3. **WASM Target (`wasm32-unknown-unknown` + `wasm-bindgen`)**: Export `parse_cobol(source, copybooks_json, format) -> ir_json`.
 
-### 5.3 Nightly Copybook Bundle for Static Portals
-- During a batch portal build in `cobolscope/pipeline/engine.py`, when `-I` copybook dirs are supplied, emit a lazy script `data/copybooks.js` (`window.__COBOLSCOPE_LOAD_COPYBOOKS__({...})`).
-- Live Preview lazy-loads `data/copybooks.js` (if present), merges any `.cpy` files dropped by the user (local files override nightly), and passes the merged map to `cobol-rs.wasm`.
+### 5.3 Nightly Copybook Bundle for Opt-In WASM Portals
+- During a batch portal build in `cobolscope/pipeline/engine.py`, **only when `--enable-wasm` or `--demo` is passed** and `-I` copybook dirs are supplied, emit a lazy script `data/copybooks.js` (`window.__COBOLSCOPE_LOAD_COPYBOOKS__({...})`).
+- **Referenced-only bundle *(our call)***: `data/copybooks.js` includes only the copybooks actually referenced by the batch's parsed programs (so giant shared `-I` copybook libraries don't bloat portals); Live Workspace merges any `.cpy` files dropped by the user (local files override bundled copybooks) before passing the map to `cobol-rs.wasm`.
 
-### 5.4 Thin TS IR-to-View Adapter (`frontend/src/wasm/irAdapter.ts`)
-- **IR → CallGraphPayload**: Extracts paragraphs/sections as Cytoscape nodes, builds `PERFORM` / `PERFORM THRU` / `GO TO` / `CALL` edges, and emits the `CallGraphPayload` consumed by `CallGraphView`.
-- **IR → DataDictionaryPayload**: Reads authoritative offsets/lengths/types from IR v3 data items, computes hierarchy depth/parents and paragraph Where-Used references, and emits the `DataDictionaryPayload` consumed by `DataDictionaryView`.
+### 5.4 Thin TS IR-to-View Adapter & Exporter (`frontend/src/wasm/`)
+- **IR → `CallGraphPayload`**: Extracts paragraphs/sections as section-clustered Cytoscape nodes, builds `PERFORM` / `PERFORM THRU` / `GO TO` / `CALL` edges, and emits the `CallGraphPayload` consumed by `CallGraphView`. *(CLI-only exit-collapsing/reachability heuristics stay in Python — our call.)*
+- **IR → `DataDictionaryPayload`**: Reads authoritative offsets/lengths/types from IR v3 data items, computes hierarchy depth/parents, `root_copybooks` (enabling `.cpy` + `.csv` exports; `.xlsx` auto-hides cleanly), and paragraph Where-Used references, emitting `DataDictionaryPayload`. *(Our call: `.svg` and `.xlsx` stay CLI-only.)*
+- **Batch Linking (`buildWorkspaceManifest`)**: Aggregates multiple WASM-parsed `UnitPayload`s into a virtual `ManifestData` + `portfolio.call_bindings` matching both `CALL '<CALLEE>'` and `EXEC CICS LINK PROGRAM('<CALLEE>')` across workspace `program_id`s so `ConnectionsBar` works across uploaded programs *(our call)*.
+- **Offline `.zip` Export (`portalExporter.ts`)**: Uses `fflate` to package `index.html` (with `demo_mode: false` and `wasm_enabled: false`), `manifest.json`, `data/<PROG>.js`, `portfolio_graph.js`, and core portal `assets/` (`portal.bundle.js`, `portal.css`, `vendor.bundle.js`), **explicitly excluding `assets/wasm/`** and `data/copybooks.js`.
 
 ---
 
 ## 6. Phased Delivery Order (3 Independent Milestones)
 
-1. **Milestone 1 — TypeScript + Vite Portal Rewrite**:
-   - Port the 4 core views (`Sidebar`, `CodeViewer`, `CallGraphView`, `DataDictionaryView`, `JclPipelineView`, navigation history, `#program-connections-bar`) into `frontend/src/` with Vitest unit tests, compiling to `cobolscope/templates/assets/portal.bundle.js` + `portal.css`.
-2. **Milestone 2 — `cobol-rs` In-Memory Copybook API, Geometry Parity & WASM Build**:
-   - In `cobol-rs`, add `parse_source_in_memory`, verify IR v3 byte-offset/PIC completeness, and add a `wasm-pack` / `wasm-bindgen` build outputting `cobol_rs.js` + `cobol_rs_bg.wasm`.
-3. **Milestone 3 — Browser Live Preview & Nightly Copybook Bundle**:
-   - Emit lazy `data/copybooks.js` in `engine.py`, implement `irAdapter.ts` and `LivePreview.ts`, and verify end-to-end in Playwright.
+1. **Milestone 1 — TypeScript + Vite Portal Rewrite *(Done)***:
+   - Ported core views (`Sidebar`, CodeMirror 6 `CodeViewer`, `TabbedCodeHost`, `CallGraphView`, `DataDictionaryView`, `JclPipelineView`, `ConnectionsBar`) into `frontend/src/`.
+2. **Milestone 2 — `cobol-rs` Geometry Parity & WASM Build**:
+   - In `cobol-rs`, verify IR v3 byte-offset/PIC/`REDEFINES` completeness alongside existing `MemoryCopybookResolver`/`parse_str`, and add a `wasm-bindgen` target (`wasm32-unknown-unknown`) outputting `cobol_rs.js` + `cobol_rs_bg.wasm`.
+3. **Milestone 3 — Browser Live Workspace, Batch Portal & `.zip` Export**:
+   - Emit lazy `data/copybooks.js` in `engine.py`, implement `workerPool.ts`, `irAdapter.ts`, `portalExporter.ts`, `LiveWorkspace.ts`, virtual manifest switching in `unitLoader.ts`, and verify single-file + multi-program folder batches in Playwright.
+4. **Follow-on Spec — Custom GitHub Pages Interactive Demo**:
+   - Defined separately in [`docs/superpowers/specs/2026-12-13-gh-pages-demo-design.md`](2026-12-13-gh-pages-demo-design.md).
 
 ---
 
 ## 7. Approved Calls
 
 - **Skipping experimental Portfolio Explorers in Milestone 1**: `lineage`, `blast_radius`, and `subsystems` remain gated (`show_portfolio_explorers=False`) and are not ported into the Milestone 1 TS portal.
-- **Bundling `data/copybooks.js` by default when `-I` is passed**: Makes Live Preview work out-of-the-box for developers without manually hunting down copybooks.
+- **Opt-in `--enable-wasm` (no WASM by default)**: Standard `cobolscope` portal builds stay pure static HTML/JS; `--enable-wasm` opts in to `assets/wasm/` + `data/copybooks.js` + subtle `Local Workspace`, and `--demo` adds the prominent top-bar toggle for `gh-pages`.
+- **Keep `.wasm` binaries out of git and PyPI wheels**: Published as `cobol-rs-wasm.tar.gz` on GitHub Releases (`release.yml`), built on-demand via pinned `scripts/build_wasm.py` for local dev/`pages.yml`, and excluded from `.zip` portal exports.
+- **Our calls *(pending confirmation)***: `data/copybooks.js` bundles referenced copybooks only; `irAdapter.ts` handles `.csv` + `.cpy` exports (leaving `.xlsx`/`.svg`/exit-collapsing heuristics CLI-only) and cross-program links for both `CALL` and `EXEC CICS LINK`.
