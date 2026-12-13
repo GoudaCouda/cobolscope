@@ -76,8 +76,38 @@ jobs:
           name: dist-sdist
           path: dist/*.tar.gz
 
+  build-wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Cache wasm-bindgen-cli
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: ${{ runner.os }}-wasm-bindgen-${{ hashFiles('scripts/build_wasm.py') }}
+
+      - name: Build cobol-rs WASM bundle
+        run: python scripts/build_wasm.py --archive dist/cobol-rs-wasm.tar.gz
+
+      - name: Upload WASM artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-wasm
+          path: dist/cobol-rs-wasm.tar.gz
+
   publish-github-release:
-    needs: [build-wheels, build-sdist]
+    needs: [build-wheels, build-sdist, build-wasm]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:

@@ -29,3 +29,4 @@ new_site/
 *.db
 cobolscope/bin/
 node_modules/
+cobolscope/templates/assets/wasm/
