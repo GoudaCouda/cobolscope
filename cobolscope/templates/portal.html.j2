@@ -26,6 +26,9 @@
   {% if manifest.batch_summary and manifest.batch_summary.portfolio_graph_js %}
   <script src="{{ manifest.batch_summary.portfolio_graph_js }}"></script>
   {% endif %}
+  {% if manifest.batch_summary and manifest.batch_summary.copybooks_js %}
+  <script src="{{ manifest.batch_summary.copybooks_js }}"></script>
+  {% endif %}
 
   <!-- Shared Graph Vendor Bundle (Cytoscape, Dagre, ELK) + Compiled TypeScript Portal -->
   <script src="assets/vendor.bundle.js"></script>

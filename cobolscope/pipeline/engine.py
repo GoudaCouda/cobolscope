@@ -648,6 +648,23 @@ class AnalysisPipeline:
                 batch_summary["portfolio_graph_json"] = graph_json_path.name
                 batch_summary["portfolio_graph_js"] = graph_js_path.name
 
+            wasm_active = bool(self.config.enable_wasm or self.config.demo_mode)
+            if wasm_active:
+                from cobolscope.wasm_assets import stage_wasm_assets
+
+                wasm_dir_arg = Path(self.config.wasm_dir) if self.config.wasm_dir else None
+                stage_wasm_assets(out_dir / "assets", wasm_dir=wasm_dir_arg, yes=self.config.yes)
+
+                copybooks_map = self._collect_portal_copybooks(program_results)
+                safe_copybooks_json = json.dumps(copybooks_map, separators=(",", ":")).replace("</", "<\\/")
+                (data_dir / "copybooks.js").write_text(
+                    f"window.__COBOLSCOPE_LOAD_COPYBOOKS__({safe_copybooks_json});\n",
+                    encoding="utf-8",
+                )
+                batch_summary["wasm_enabled"] = True
+                batch_summary["demo_mode"] = bool(self.config.demo_mode)
+                batch_summary["copybooks_js"] = "data/copybooks.js"
+
             manifest_data = {
                 "batch_summary": batch_summary,
                 "programs": manifest_programs,
@@ -703,6 +720,36 @@ class AnalysisPipeline:
             if p.is_file() and p.suffix.lower() in JCL_EXTENSIONS
         ])
         return cobol_files, jcl_files, False
+
+    def _collect_portal_copybooks(self, program_results: Dict[str, ProgramResult]) -> Dict[str, str]:
+        """Collect referenced copybook source texts across succeeded batch programs."""
+        from cobolscope.cache.manager import resolve_copybook, scan_copybook_references
+
+        copybooks: Dict[str, str] = {}
+        exts = list(self.config.copybook_exts) or None
+
+        for p_res in program_results.values():
+            if p_res.status != "SUCCESS" or not p_res.model:
+                continue
+            search_dirs: List[Union[str, Path]] = []
+            if p_res.source_path and p_res.source_path.parent.is_dir():
+                search_dirs.append(p_res.source_path.parent)
+            for d in self.config.copybook_dirs:
+                if d not in search_dirs:
+                    search_dirs.append(d)
+
+            source_text = p_res.model.get_source_text()
+            names = set(scan_copybook_references(source_text))
+            for f in p_res.model.iter_fields():
+                if getattr(f, "is_from_copybook", False) and getattr(f, "source_file", None):
+                    names.add(str(f.source_file))
+
+            for name in sorted(names):
+                resolved = resolve_copybook(name, search_dirs, exts)
+                if resolved is not None and resolved.is_file() and resolved.name not in copybooks:
+                    copybooks[resolved.name] = resolved.read_text(encoding="utf-8", errors="replace")
+
+        return copybooks
 
     def _collect_copybook_sources(
         self,

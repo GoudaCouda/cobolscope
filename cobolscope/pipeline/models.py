@@ -95,6 +95,16 @@ class PipelineConfig:
     # Native Parser Runtime
     native_parser: Optional[Union[str, Path]] = None
 
+    # Opt-in Browser WASM Preview & Demo Mode
+    enable_wasm: bool = False
+    demo_mode: bool = False
+    wasm_dir: Optional[Union[str, Path]] = None
+    yes: bool = False
+
+    def __post_init__(self) -> None:
+        if self.demo_mode:
+            self.enable_wasm = True
+
     @classmethod
     def from_args(cls, args: Any, rules: Optional[Any] = None) -> PipelineConfig:
         """Constructs PipelineConfig from an argparse Namespace or configuration object."""
@@ -138,6 +148,10 @@ class PipelineConfig:
             rules_file=getattr(args, "rules_file", None),
             rules=rules or getattr(args, "rules", None),
             native_parser=getattr(args, "native_parser", None),
+            enable_wasm=bool(getattr(args, "enable_wasm", False) or getattr(args, "demo_mode", False)),
+            demo_mode=bool(getattr(args, "demo_mode", False)),
+            wasm_dir=getattr(args, "wasm_dir", None),
+            yes=bool(getattr(args, "yes", False)),
         )
 
 

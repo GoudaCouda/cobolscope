@@ -326,6 +326,35 @@ def build_arg_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help="Path to a custom cobol-rs native parser executable (defaults to bundled binary).",
     )
+    parser.add_argument(
+        "--enable-wasm",
+        action="store_true",
+        dest="enable_wasm",
+        default=False,
+        help="Bundle opt-in browser WASM live workspace assets into generated portals.",
+    )
+    parser.add_argument(
+        "--demo",
+        action="store_true",
+        dest="demo_mode",
+        default=False,
+        help="Enable interactive public demo toolbar in generated portals (implies --enable-wasm).",
+    )
+    parser.add_argument(
+        "--wasm-dir",
+        metavar="DIR",
+        dest="wasm_dir",
+        default=None,
+        help="Directory containing prebuilt cobol_rs.js and cobol_rs_bg.wasm assets.",
+    )
+    parser.add_argument(
+        "-y",
+        "--yes",
+        action="store_true",
+        dest="yes",
+        default=False,
+        help="Automatically confirm WASM asset downloads when running non-interactively.",
+    )
 
     return parser
 
