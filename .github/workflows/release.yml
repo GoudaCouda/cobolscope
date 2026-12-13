@@ -132,8 +132,14 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
+          pattern: dist-wheel-*
           path: dist
           merge-multiple: true
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist-sdist
+          path: dist
 
       - name: Publish to PyPI via Trusted Publishing
         uses: pypa/gh-action-pypi-publish@release/v1
