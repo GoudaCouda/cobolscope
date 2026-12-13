@@ -1,4 +1,120 @@
+    function updateNavButtons() {
+      if (btnNavBack) btnNavBack.disabled = navHistoryIndex <= 0;
+      if (btnNavForward) btnNavForward.disabled = navHistoryIndex < 0 || navHistoryIndex >= navHistory.length - 1;
+    }
+
+    function pushNavHistory(scope, id, artifact) {
+      if (isRestoringHistory || !id) return;
+      const cur = navHistory[navHistoryIndex];
+      if (cur && cur.scope === scope && cur.id === id && cur.artifact === artifact) return;
+      if (navHistoryIndex < navHistory.length - 1) {
+        navHistory.splice(navHistoryIndex + 1);
+      }
+      navHistory.push({ scope, id, artifact });
+      navHistoryIndex = navHistory.length - 1;
+      updateNavButtons();
+    }
+
+    function applyNavEntry(entry) {
+      if (!entry) return;
+      isRestoringHistory = true;
+      try {
+        if (entry.scope === "jobs") {
+          selectJob(entry.id, entry.artifact);
+        } else {
+          selectProgram(entry.id, entry.artifact);
+        }
+      } finally {
+        isRestoringHistory = false;
+        updateNavButtons();
+      }
+    }
+
+    function navBack() {
+      if (navHistoryIndex <= 0) return;
+      navHistoryIndex -= 1;
+      applyNavEntry(navHistory[navHistoryIndex]);
+    }
+
+    function navForward() {
+      if (navHistoryIndex < 0 || navHistoryIndex >= navHistory.length - 1) return;
+      navHistoryIndex += 1;
+      applyNavEntry(navHistory[navHistoryIndex]);
+    }
+
+    function loadUnitData(unitKey, unitDataUrl) {
+      if (unitCache[unitKey]) {
+        return Promise.resolve(unitCache[unitKey]);
+      }
+      if (!unitDataUrl) {
+        return Promise.resolve(null);
+      }
+      return new Promise((resolve) => {
+        if (!unitPending[unitKey]) {
+          unitPending[unitKey] = [];
+          const script = document.createElement("script");
+          script.src = unitDataUrl;
+          script.async = true;
+          script.onerror = () => {
+            const resolvers = unitPending[unitKey] || [];
+            delete unitPending[unitKey];
+            resolvers.forEach(fn => fn(null));
+          };
+          document.head.appendChild(script);
+        }
+        unitPending[unitKey].push(resolve);
+      });
+    }
+
+    function hideAllFrames() {
+      if (contentFrame) contentFrame.style.display = "none";
+      framePool.forEach(f => {
+        if (f) f.style.display = "none";
+      });
+    }
+
+    function showCachedFrame(targetUrl) {
+      hideAllFrames();
+      if (framePool.has(targetUrl)) {
+        const existing = framePool.get(targetUrl);
+        framePool.delete(targetUrl);
+        framePool.set(targetUrl, existing);
+        existing.style.display = "block";
+        activeFrame = existing;
+        return existing;
+      }
+      if (framePool.size >= MAX_CACHED_FRAMES) {
+        const oldestKey = framePool.keys().next().value;
+        const oldestFrame = framePool.get(oldestKey);
+        framePool.delete(oldestKey);
+        if (oldestFrame && oldestFrame !== contentFrame && oldestFrame.parentNode) {
+          oldestFrame.parentNode.removeChild(oldestFrame);
+        } else if (oldestFrame === contentFrame) {
+          delete contentFrame.dataset.poolUrl;
+          contentFrame.src = "about:blank";
+        }
+      }
+      let frame;
+      if (contentFrame && !contentFrame.dataset.poolUrl) {
+        frame = contentFrame;
+      } else {
+        frame = document.createElement("iframe");
+        frame.className = "portal-pooled-frame";
+        if (singlePaneView) {
+          singlePaneView.appendChild(frame);
+        }
+      }
+      frame.dataset.poolUrl = targetUrl;
+      frame.style.display = "block";
+      frame.src = targetUrl;
+      framePool.set(targetUrl, frame);
+      activeFrame = frame;
+      return frame;
+    }
+
     function clearPortfolioViewState() {
+      const connBar = document.getElementById("program-connections-bar");
+      if (connBar && activePortfolioView) connBar.style.display = "none";
       activePortfolioView = null;
       if (portfolioViewsContainer) portfolioViewsContainer.style.display = "none";
       [panelLineage, panelBlastRadius, panelSubsystems].forEach(p => {
@@ -69,6 +185,8 @@
       updateArtifactTabsUI();
 
       loadActiveArtifact(prog);
+      renderProgramConnections(prog);
+      pushNavHistory("programs", progId, activeArtifactType);
       updateUrlHash();
 
       // Auto-collapse sidebar after user selects a program
@@ -121,9 +239,118 @@
       updateArtifactTabsUI();
 
       loadActiveJobArtifact(job);
+      renderJobConnections(job);
+      pushNavHistory("jobs", jobName, activeArtifactType);
       updateUrlHash();
 
       collapseSidebar();
+    }
+
+    function renderConnectionPill(label, title, onClick) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "conn-pill";
+      btn.textContent = label;
+      btn.title = title;
+      btn.onclick = onClick;
+      return btn;
+    }
+
+    function renderConnectionsBarGroups(groups) {
+      const bar = document.getElementById("program-connections-bar");
+      if (!bar) return;
+      const nonEmpty = groups.filter(g => g.items && g.items.length > 0);
+      if (nonEmpty.length === 0) {
+        bar.style.display = "none";
+        bar.replaceChildren();
+        return;
+      }
+      const frag = document.createDocumentFragment();
+      nonEmpty.forEach(group => {
+        const wrap = document.createElement("div");
+        wrap.className = "conn-group";
+        const lbl = document.createElement("span");
+        lbl.className = "conn-label";
+        lbl.textContent = group.label;
+        wrap.appendChild(lbl);
+        group.items.slice(0, 12).forEach(item => {
+          wrap.appendChild(renderConnectionPill(item.text, item.title, item.onClick));
+        });
+        if (group.items.length > 12) {
+          const more = document.createElement("span");
+          more.className = "conn-more";
+          more.textContent = `+${group.items.length - 12}`;
+          wrap.appendChild(more);
+        }
+        frag.appendChild(wrap);
+      });
+      bar.replaceChildren(frag);
+      bar.style.display = "flex";
+    }
+
+    function renderProgramConnections(prog) {
+      const progIds = new Set(programs.map(p => p.program_id));
+      const jclItems = [];
+      const seenJobs = new Set();
+      (prog.jcl_invocations || []).forEach(inv => {
+        if (!inv.job_name || seenJobs.has(inv.job_name)) return;
+        seenJobs.add(inv.job_name);
+        jclItems.push({
+          text: inv.step_name ? `${inv.job_name}.${inv.step_name}` : inv.job_name,
+          title: `Open JCL Job ${inv.job_name}`,
+          onClick: () => selectJob(inv.job_name),
+        });
+      });
+
+      const pg = window.COBOLSCOPE_PORTFOLIO_GRAPH || manifestData.portfolio || {};
+      const bindings = Array.isArray(pg.call_bindings) ? pg.call_bindings : [];
+      const callees = [];
+      const callers = [];
+      const seenCallees = new Set();
+      const seenCallers = new Set();
+
+      bindings.forEach(b => {
+        const caller = b.caller_program || b.caller;
+        const callee = b.callee_program || b.callee;
+        if (caller === prog.program_id && callee && progIds.has(callee) && !seenCallees.has(callee)) {
+          seenCallees.add(callee);
+          callees.push({
+            text: callee,
+            title: `Jump to called program ${callee}`,
+            onClick: () => selectProgram(callee),
+          });
+        }
+        if (callee === prog.program_id && caller && progIds.has(caller) && !seenCallers.has(caller)) {
+          seenCallers.add(caller);
+          callers.push({
+            text: caller,
+            title: `Jump to caller program ${caller}`,
+            onClick: () => selectProgram(caller),
+          });
+        }
+      });
+
+      renderConnectionsBarGroups([
+        { label: "JCL", items: jclItems },
+        { label: "Calls", items: callees },
+        { label: "Called by", items: callers },
+      ]);
+    }
+
+    function renderJobConnections(job) {
+      const progIds = new Set(programs.map(p => p.program_id));
+      const seen = new Set();
+      const items = [];
+      (job.programs_executed || []).forEach(pid => {
+        if (!pid || seen.has(pid) || !progIds.has(pid)) return;
+        seen.add(pid);
+        items.push({
+          text: pid,
+          title: `Jump to program ${pid}`,
+          onClick: () => selectProgram(pid),
+        });
+      });
+      renderConnectionsBarGroups([{ label: "Executes", items }]);
     }
 
     function updateArtifactTabsUI() {
@@ -190,14 +417,13 @@
       openTabBtn.href = targetUrl;
 
       if (activeArtifactType === "source") {
-        renderPortalSource(targetUrl);
+        renderPortalSource(targetUrl, `job:${job.job_name}`, artifacts.unit_data);
         return;
       }
 
       sourceContainer.style.display = "none";
       messageContainer.style.display = "none";
-      contentFrame.style.display = "block";
-      contentFrame.src = targetUrl;
+      showCachedFrame(targetUrl);
     }
 
     function loadActiveArtifact(prog) {
@@ -243,15 +469,14 @@
 
       // Source Code Rendering
       if (activeArtifactType === "source") {
-        renderPortalSource(targetUrl);
+        renderPortalSource(targetUrl, `program:${prog.program_id}`, artifacts.unit_data);
         return;
       }
 
-      // Default: Load inside iframe
+      // Default: Load inside cached iframe
       sourceContainer.style.display = "none";
       messageContainer.style.display = "none";
-      contentFrame.style.display = "block";
-      contentFrame.src = targetUrl;
+      showCachedFrame(targetUrl);
     }
 
     const portalCodeViewer = window.CobolScopeCodeViewer.createCodeViewer({
@@ -259,13 +484,30 @@
       lineIdPrefix: "portal-line-",
     });
 
-    function renderPortalSource(url) {
-      contentFrame.style.display = "none";
+    function fetchSourceFallback(url) {
+      fetch(url)
+        .then(res => {
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return res.text();
+        })
+        .then(text => {
+          cachedSources[url] = text;
+          populatePortalSourceTable(text);
+        })
+        .catch(() => {
+          sourceContainer.style.display = "none";
+          showCachedFrame(url);
+        });
+    }
+
+    function renderPortalSource(url, unitKey, unitDataUrl) {
+      hideAllFrames();
       messageContainer.style.display = "none";
       sourceContainer.style.display = "flex";
 
-      if (cachedSources[url]) {
-        populatePortalSourceTable(cachedSources[url]);
+      const cacheKey = unitKey && cachedSources[unitKey] !== undefined ? unitKey : url;
+      if (cachedSources[cacheKey] !== undefined) {
+        populatePortalSourceTable(cachedSources[cacheKey]);
         return;
       }
 
@@ -279,21 +521,19 @@
         portalSourceTbody.replaceChildren(loadingTr);
       }
 
-      fetch(url)
-        .then(res => {
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          return res.text();
-        })
-        .then(text => {
-          cachedSources[url] = text;
-          populatePortalSourceTable(text);
-        })
-        .catch(() => {
-          // If fetch fails (e.g. file:// CORS), fallback to loading raw file into iframe
-          sourceContainer.style.display = "none";
-          contentFrame.style.display = "block";
-          contentFrame.src = url;
+      if (unitKey && unitDataUrl) {
+        loadUnitData(unitKey, unitDataUrl).then(payload => {
+          if (payload && typeof payload.source === "string") {
+            cachedSources[unitKey] = payload.source;
+            populatePortalSourceTable(payload.source);
+          } else {
+            fetchSourceFallback(url);
+          }
         });
+        return;
+      }
+
+      fetchSourceFallback(url);
     }
 
     function highlightPortalWord(wordToHighlight, forceState) {
@@ -313,7 +553,7 @@
     }
 
     function showErrorMessage(title, text, trace) {
-      contentFrame.style.display = "none";
+      hideAllFrames();
       sourceContainer.style.display = "none";
       messageContainer.style.display = "flex";
 
@@ -335,8 +575,8 @@
 
       function sendSelection() {
         try {
-          if (contentFrame && contentFrame.contentWindow) {
-            contentFrame.contentWindow.postMessage({
+          if (activeFrame && activeFrame.contentWindow) {
+            activeFrame.contentWindow.postMessage({
               type: "COBOLSCOPE_SELECT_ROUTINE",
               routine: routine,
               section: section
@@ -347,7 +587,9 @@
 
       sendSelection();
       setTimeout(sendSelection, 100);
-      contentFrame.addEventListener("load", sendSelection, { once: true });
+      if (activeFrame) {
+        activeFrame.addEventListener("load", sendSelection, { once: true });
+      }
     };
 
     let lineageController = null;

@@ -92,8 +92,7 @@
         return;
       }
 
-      const progFrag = document.createDocumentFragment();
-      filtered.forEach(p => {
+      function createProgramItem(p) {
         const item = document.createElement("div");
         item.className = "program-item" + (p.program_id === selectedProgramId ? " active" : "");
         item.dataset.id = p.program_id;
@@ -120,8 +119,26 @@
             `}
           </div>
         `;
-        progFrag.appendChild(item);
-      });
+        return item;
+      }
+
+      const sidebarRenderLimit = 250;
+      const visibleProgs = filtered.slice(0, sidebarRenderLimit);
+      const progFrag = document.createDocumentFragment();
+      visibleProgs.forEach(p => progFrag.appendChild(createProgramItem(p)));
+      if (filtered.length > visibleProgs.length) {
+        const moreBtn = document.createElement("button");
+        moreBtn.type = "button";
+        moreBtn.className = "btn-secondary";
+        moreBtn.style.cssText = "width:calc(100% - 16px); margin:8px; padding:6px 10px; font-size:12px;";
+        moreBtn.textContent = `Show all ${filtered.length} programs (${filtered.length - visibleProgs.length} more)...`;
+        moreBtn.onclick = () => {
+          const allFrag = document.createDocumentFragment();
+          filtered.slice(visibleProgs.length).forEach(p => allFrag.appendChild(createProgramItem(p)));
+          moreBtn.replaceWith(allFrag);
+        };
+        progFrag.appendChild(moreBtn);
+      }
       programListEl.replaceChildren(progFrag);
     }
 

@@ -10692,13 +10692,26 @@ module.exports = Worker;
     const badgeEl = cfg.badgeEl || null;
     const lineIdPrefix = cfg.lineIdPrefix || "code-line-";
     const deferredThreshold = typeof cfg.deferredThreshold === "number" ? cfg.deferredThreshold : 80;
+    const virtualThreshold = typeof cfg.virtualThreshold === "number" ? cfg.virtualThreshold : 300;
+    const rowHeight = typeof cfg.rowHeight === "number" ? cfg.rowHeight : 20;
+    const overscan = typeof cfg.overscan === "number" ? cfg.overscan : 40;
     const enableLineClick = cfg.enableLineClick !== false;
     const onLineClick = cfg.onLineClick || null;
     const onWordClick = cfg.onWordClick || null;
     const doc = cfg.document || (tbody && tbody.ownerDocument) || (typeof document !== "undefined" ? document : null);
+    const scrollContainer = cfg.scrollContainer || (tbody && typeof tbody.closest === "function"
+      ? tbody.closest(".source-table-wrap, .code-body-wrap, .dict-code-body")
+      : null);
 
     let lines = [];
+    let formattedCache = [];
     let activeWord = null;
+    let highlightStart = 0;
+    let highlightEnd = 0;
+    let isVirtualized = false;
+    let lastStart = -1;
+    let lastEnd = -1;
+    let scrollRaf = 0;
 
     function clearWordHighlight() {
       if (tbody) {
@@ -10733,10 +10746,103 @@ module.exports = Worker;
     }
 
     function clearLineHighlights() {
+      highlightStart = 0;
+      highlightEnd = 0;
       if (!tbody) return;
       tbody.querySelectorAll(".line-highlighted, .line-highlight-start").forEach(el => {
         el.classList.remove("line-highlighted", "line-highlight-start");
       });
+    }
+
+    function buildLineRow(i) {
+      const lineNum = i + 1;
+      const tr = doc.createElement("tr");
+      tr.id = `${lineIdPrefix}${lineNum}`;
+      tr.className = (!isVirtualized && lineNum > deferredThreshold)
+        ? "code-line-row code-line-row-deferred"
+        : "code-line-row";
+
+      if (highlightStart > 0 && lineNum >= highlightStart && lineNum <= highlightEnd) {
+        tr.classList.add("line-highlighted");
+        if (lineNum === highlightStart) {
+          tr.classList.add("line-highlight-start");
+        }
+      }
+
+      const tdNum = doc.createElement("td");
+      tdNum.className = "code-line-num";
+      tdNum.textContent = lineNum;
+      tdNum.dataset.lineNum = String(lineNum);
+      if (enableLineClick) {
+        tdNum.title = `Line ${lineNum} (Click to select)`;
+      }
+
+      const tdText = doc.createElement("td");
+      tdText.className = "code-line-text";
+
+      const codeEl = doc.createElement("code");
+      if (formattedCache[i] === undefined) {
+        formattedCache[i] = formatCodeLineHtml(lines[i]);
+      }
+      codeEl.innerHTML = formattedCache[i];
+      if (activeWord && typeof codeEl.querySelectorAll === "function") {
+        codeEl.querySelectorAll(`.code-word[data-word="${cssEscapeToken(activeWord)}"]`).forEach(el => {
+          el.classList.add("var-highlight");
+        });
+      }
+      tdText.appendChild(codeEl);
+
+      tr.appendChild(tdNum);
+      tr.appendChild(tdText);
+      return tr;
+    }
+
+    function buildSpacerRow(heightPx) {
+      const tr = doc.createElement("tr");
+      tr.className = "code-virtual-spacer";
+      tr.setAttribute("aria-hidden", "true");
+      const td = doc.createElement("td");
+      td.colSpan = 2;
+      td.style.height = `${Math.max(0, heightPx)}px`;
+      td.style.padding = "0";
+      td.style.border = "0";
+      tr.appendChild(td);
+      return tr;
+    }
+
+    function renderVirtualWindow(force) {
+      if (!isVirtualized || !tbody || !doc || !scrollContainer) return;
+      const scrollTop = scrollContainer.scrollTop || 0;
+      const viewportH = scrollContainer.clientHeight || 600;
+      const visibleStart = Math.max(0, Math.floor(scrollTop / rowHeight) - overscan);
+      const visibleEnd = Math.min(lines.length - 1, Math.ceil((scrollTop + viewportH) / rowHeight) + overscan);
+      if (!force && visibleStart === lastStart && visibleEnd === lastEnd) return;
+      lastStart = visibleStart;
+      lastEnd = visibleEnd;
+
+      const fragment = doc.createDocumentFragment();
+      if (visibleStart > 0) {
+        fragment.appendChild(buildSpacerRow(visibleStart * rowHeight));
+      }
+      for (let i = visibleStart; i <= visibleEnd; i++) {
+        fragment.appendChild(buildLineRow(i));
+      }
+      if (visibleEnd < lines.length - 1) {
+        fragment.appendChild(buildSpacerRow((lines.length - 1 - visibleEnd) * rowHeight));
+      }
+      tbody.replaceChildren(fragment);
+    }
+
+    if (scrollContainer && typeof scrollContainer.addEventListener === "function") {
+      scrollContainer.addEventListener("scroll", () => {
+        if (!isVirtualized) return;
+        if (scrollRaf) return;
+        const raf = typeof requestAnimationFrame === "function" ? requestAnimationFrame : (fn) => setTimeout(fn, 16);
+        scrollRaf = raf(() => {
+          scrollRaf = 0;
+          renderVirtualWindow(false);
+        });
+      }, { passive: true });
     }
 
     function highlightLines(startLine, endLine, options) {
@@ -10751,6 +10857,18 @@ module.exports = Worker;
       const start = parseInt(startLine, 10) || 0;
       const effectiveEnd = (endLine && parseInt(endLine, 10) >= start) ? parseInt(endLine, 10) : start;
       if (start <= 0) return;
+
+      highlightStart = start;
+      highlightEnd = effectiveEnd;
+
+      if (isVirtualized && scrollContainer) {
+        if (opts.scroll !== false) {
+          const viewportH = scrollContainer.clientHeight || 600;
+          scrollContainer.scrollTop = Math.max(0, (start - 1) * rowHeight - Math.floor(viewportH / 2));
+        }
+        renderVirtualWindow(true);
+        return;
+      }
 
       for (let l = start; l <= effectiveEnd; l++) {
         const row = doc.getElementById(`${lineIdPrefix}${l}`);
@@ -10814,7 +10932,13 @@ module.exports = Worker;
 
     function setSource(sourceText) {
       lines = sourceText ? String(sourceText).split(/\r?\n/) : [];
+      formattedCache = new Array(lines.length);
       activeWord = null;
+      highlightStart = 0;
+      highlightEnd = 0;
+      lastStart = -1;
+      lastEnd = -1;
+      isVirtualized = Boolean(scrollContainer && lines.length > virtualThreshold);
       if (!tbody || !doc) return;
 
       if (lines.length === 0) {
@@ -10829,33 +10953,15 @@ module.exports = Worker;
       if (table) table.style.display = "table";
       if (lineCountEl) lineCountEl.textContent = `${lines.length} lines`;
 
+      if (isVirtualized) {
+        if (scrollContainer) scrollContainer.scrollTop = 0;
+        renderVirtualWindow(true);
+        return;
+      }
+
       const fragment = doc.createDocumentFragment();
       for (let i = 0; i < lines.length; i++) {
-        const lineNum = i + 1;
-        const tr = doc.createElement("tr");
-        tr.id = `${lineIdPrefix}${lineNum}`;
-        tr.className = lineNum > deferredThreshold
-          ? "code-line-row code-line-row-deferred"
-          : "code-line-row";
-
-        const tdNum = doc.createElement("td");
-        tdNum.className = "code-line-num";
-        tdNum.textContent = lineNum;
-        tdNum.dataset.lineNum = String(lineNum);
-        if (enableLineClick) {
-          tdNum.title = `Line ${lineNum} (Click to select)`;
-        }
-
-        const tdText = doc.createElement("td");
-        tdText.className = "code-line-text";
-
-        const codeEl = doc.createElement("code");
-        codeEl.innerHTML = formatCodeLineHtml(lines[i]);
-        tdText.appendChild(codeEl);
-
-        tr.appendChild(tdNum);
-        tr.appendChild(tdText);
-        fragment.appendChild(tr);
+        fragment.appendChild(buildLineRow(i));
       }
 
       tbody.replaceChildren(fragment);

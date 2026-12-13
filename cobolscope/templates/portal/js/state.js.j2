@@ -18,6 +18,23 @@
     let searchQuery = "";
 
     const cachedSources = {};
+    const unitCache = {};
+    const unitPending = {};
+    const navHistory = [];
+    let navHistoryIndex = -1;
+    let isRestoringHistory = false;
+
+    window.__COBOLSCOPE_LOAD_UNIT__ = function(unitKey, payload) {
+      unitCache[unitKey] = payload || {};
+      if (payload && typeof payload.source === "string") {
+        cachedSources[unitKey] = payload.source;
+      }
+      if (unitPending[unitKey]) {
+        const resolvers = unitPending[unitKey];
+        delete unitPending[unitKey];
+        resolvers.forEach(fn => fn(unitCache[unitKey]));
+      }
+    };
 
     // 2. DOM Elements Cache
     const programListEl = document.getElementById("program-list");
@@ -27,6 +44,9 @@
     const portalSidebar = document.getElementById("portal-sidebar");
     const sidebarSplitter = document.getElementById("sidebar-splitter");
     const contentFrame = document.getElementById("content-frame");
+    const framePool = new Map();
+    const MAX_CACHED_FRAMES = 6;
+    let activeFrame = contentFrame;
     const messageContainer = document.getElementById("message-container");
     const messageTitle = document.getElementById("message-title");
     const messageText = document.getElementById("message-text");
@@ -51,6 +71,8 @@
     const sidebarTitle = document.getElementById("sidebar-title");
     const btnScopePrograms = document.getElementById("btn-scope-programs");
     const btnScopeJobs = document.getElementById("btn-scope-jobs");
+    const btnNavBack = document.getElementById("btn-nav-back");
+    const btnNavForward = document.getElementById("btn-nav-forward");
 
     // HTML Entity Escaping Utility
     function escapeHtml(str) {
@@ -130,7 +152,9 @@
       }
       if (openTabBtn) openTabBtn.style.display = "none";
 
-      if (contentFrame) {
+      if (typeof hideAllFrames === "function") {
+        hideAllFrames();
+      } else if (contentFrame) {
         contentFrame.style.display = "none";
         contentFrame.src = "about:blank";
       }
@@ -157,6 +181,9 @@
       // Check if URL hash specifies initial selection
       if (location.hash) {
         parseUrlHash();
+      } else if (programs.length === 1 && jobs.length === 0 && programs[0].status === "SUCCESS") {
+        // Single-program portal: open directly into the program with sidebar collapsed
+        selectProgram(programs[0].program_id);
       } else if (programs.length > 0) {
         // Start blank: require user to click onto a program first
         showBlankState();

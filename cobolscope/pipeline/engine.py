@@ -490,10 +490,12 @@ class AnalysisPipeline:
         portal_file: Optional[Path] = None
 
         if should_gen_portal and out_dir and portal_dest is not None:
+            data_dir = out_dir / "data"
+            data_dir.mkdir(parents=True, exist_ok=True)
             manifest_programs = []
             for p_res in program_results.values():
                 if p_res.status == "FAILED" or not p_res.model:
-                    err_msg = p_res.error if (p_res.error and str(p_res.error).strip().lower() not in ("null", "none", "unknown")) else "Failed during Java AST extraction or missing copybook"
+                    err_msg = p_res.error if (p_res.error and str(p_res.error).strip().lower() not in ("null", "none", "unknown")) else "Failed during native AST extraction or missing copybook"
                     manifest_programs.append({
                         "program_id": p_res.program_id,
                         "status": "FAILED",
@@ -505,6 +507,19 @@ class AnalysisPipeline:
                     prog_file_mappings = [m_entry.model_dump(mode="json") for m_entry in portfolio.get_program_datasets(p_res.program_id)] if portfolio else []
                     prog_invocations = [inv.to_manifest_dict() for inv in portfolio.get_program_jobs(p_res.program_id)] if portfolio else []
                     total_stmts = sum(len(p.statements) for p in m.paragraphs)
+                    unit_key = f"program:{p_res.program_id}"
+                    unit_filename = f"{p_res.program_id}.js"
+                    unit_payload = {
+                        "unit_type": "program",
+                        "program_id": p_res.program_id,
+                        "source": m.source_code or "",
+                    }
+                    safe_unit_json = json.dumps(unit_payload, separators=(",", ":")).replace("</", "<\\/")
+                    (data_dir / unit_filename).write_text(
+                        f"window.__COBOLSCOPE_LOAD_UNIT__({json.dumps(unit_key)}, {safe_unit_json});\n",
+                        encoding="utf-8",
+                    )
+                    p_res.artifacts["unit_data"] = f"data/{unit_filename}"
                     manifest_programs.append({
                         "program_id": p_res.program_id,
                         "total_paragraphs": len(m.paragraphs),
@@ -520,6 +535,25 @@ class AnalysisPipeline:
                 if j_res.status == "SUCCESS" and j_res.model:
                     j_model = j_res.model
                     progs_run = [s.target for s in j_model.steps if s.step_type == "PGM" and s.target]
+                    unit_key = f"job:{j_res.job_name}"
+                    unit_filename = f"job_{j_res.job_name}.js"
+                    job_src = ""
+                    if out_dir and j_res.artifacts.get("source"):
+                        src_path = out_dir / j_res.artifacts["source"]
+                        if src_path.is_file():
+                            job_src = src_path.read_text(encoding="utf-8", errors="replace")
+                    unit_payload = {
+                        "unit_type": "job",
+                        "job_name": j_res.job_name,
+                        "source": job_src,
+                        "programs_executed": progs_run,
+                    }
+                    safe_unit_json = json.dumps(unit_payload, separators=(",", ":")).replace("</", "<\\/")
+                    (data_dir / unit_filename).write_text(
+                        f"window.__COBOLSCOPE_LOAD_UNIT__({json.dumps(unit_key)}, {safe_unit_json});\n",
+                        encoding="utf-8",
+                    )
+                    j_res.artifacts["unit_data"] = f"data/{unit_filename}"
                     manifest_jobs.append({
                         "job_name": j_res.job_name,
                         "source_file": j_res.source_path.name,
