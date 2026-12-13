@@ -56,11 +56,16 @@ def get_test_model(cobol_path: str, force_parse: bool = False) -> ProgramModel:
         except Exception:
             pass
 
-    copybook_dirs = [
-        str(FIXTURES_DIR / "bank_of_z" / "copy"),
-        str(p.parent),
-    ]
-    raw = parse(str(p), copybook_dirs=copybook_dirs, format="FIXED", ignore_syntax_errors=True)
+    copybook_dirs = [str(FIXTURES_DIR / "bank_of_z" / "copy")]
+    if p.parent != (FIXTURES_DIR / "bank_of_z" / "cobol"):
+        copybook_dirs.append(str(p.parent))
+    raw = parse(
+        str(p),
+        copybook_dirs=copybook_dirs,
+        copybook_exts=["cpy", "copy", "inc"],
+        format="FIXED",
+        ignore_syntax_errors=True,
+    )
     try:
         cache_file.write_text(json.dumps(raw), encoding="utf-8")
     except Exception:

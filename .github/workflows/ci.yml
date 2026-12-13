@@ -45,7 +45,12 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -e . pytest ruff build
+          pip install -e . pytest ruff build playwright
+          python -m playwright install chromium
+
+      - name: Install Playwright Linux deps
+        if: runner.os == 'Linux'
+        run: python -m playwright install-deps chromium
 
       - name: Lint (ruff)
         run: ruff check cobolscope tests

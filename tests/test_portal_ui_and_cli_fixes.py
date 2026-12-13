@@ -315,7 +315,10 @@ console.log(JSON.stringify({{
             self.assertEqual(out["jsMd"], py_md)
 
     def test_playwright_portal_jcl_and_callgraph_layouts(self) -> None:
-        from playwright.sync_api import expect, sync_playwright
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            self.skipTest("playwright is not installed")
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
@@ -349,6 +352,11 @@ console.log(JSON.stringify({{
             index_html = (out_dir / "index.html").read_text(encoding="utf-8")
             self.assertNotIn('"nodes":', index_html)
             self.assertTrue((out_dir / "portfolio_graph.js").is_file())
+
+            try:
+                from playwright.sync_api import sync_playwright
+            except ImportError:
+                self.skipTest("playwright is not installed")
 
             with sync_playwright() as p:
                 browser = p.chromium.launch()
@@ -442,7 +450,6 @@ console.log(JSON.stringify({{
                     browser.close()
 
     def test_adabas_static_fnr_figuratives_search_ranking_and_control_rpt(self) -> None:
-        from playwright.sync_api import expect, sync_playwright
 
         pgm_ada_src = """\
        IDENTIFICATION DIVISION.
@@ -585,6 +592,11 @@ console.log(JSON.stringify({{
             self.assertIn("CTRLPGM:CONTROL-REC:FILE:CONTROL-RPT", out["ctrlBlastFields"])
             self.assertEqual(out["adaKeys"], ["ADABAS:FNR:2928", "ADABAS:FNR:0", "ADABAS:FNR:UNKNOWN"])
             self.assertFalse(out["hasSpacesField"])
+
+            try:
+                from playwright.sync_api import sync_playwright
+            except ImportError:
+                self.skipTest("playwright is not installed")
 
             with sync_playwright() as p:
                 browser = p.chromium.launch()
