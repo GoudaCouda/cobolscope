@@ -1,9 +1,11 @@
 import type { DataDictionaryPayload, DictionaryRow } from "../types/portal";
 import { escapeHtml } from "../utils/html";
-import { createCodeViewer, type CodeViewer } from "./CodeViewer";
+import { createTabbedCodeHost, type TabbedCodeHost } from "./TabbedCodeHost";
 
 export interface DataDictionaryViewOptions {
   onJumpToRoutine?: (routine: string, section: string) => void;
+  getProgramIds?: () => Set<string>;
+  onSelectProgram?: (progId: string) => void;
 }
 
 export interface DataDictionaryView {
@@ -52,13 +54,9 @@ export function createDataDictionaryView(
 ): DataDictionaryView {
   let currentPayload: DataDictionaryPayload | null = null;
   let currentSource = "";
-  let currentCopybooks: Record<string, string> = {};
-  let openCopybookTabs: string[] = [];
-  let activeCodeTab = "__MAIN__";
-  let lastCopyLine = 0;
   let currentRows: DictionaryRow[] = [];
   let filteredRows: DictionaryRow[] = [];
-  let dictCodeViewer: CodeViewer | null = null;
+  let codeHost: TabbedCodeHost | null = null;
   let activeRowIdx = -1;
   let renderLimit = INITIAL_ROW_LIMIT;
 
@@ -104,12 +102,9 @@ export function createDataDictionaryView(
           <div class="ndict-code-tabs" id="ndict-code-tabs"></div>
           <div class="ndict-code-header">
             <span class="ndict-code-badge" id="ndict-code-badge">SOURCE</span>
-            <div style="display:flex;align-items:center;gap:6px;">
-              <button type="button" id="ndict-jump-copy" class="btn-secondary ndict-jump-copy-btn" hidden>Jump to COPY</button>
-              <button type="button" id="ndict-code-close" class="btn-secondary" style="padding:2px 8px;font-size:11px;">Close</button>
-            </div>
+            <button type="button" id="ndict-code-close" class="btn-secondary" style="padding:2px 8px;font-size:11px;">Close</button>
           </div>
-          <div class="source-table-wrap" style="flex:1;overflow:auto;">
+          <div class="source-table-wrap" style="flex:1;min-height:0;overflow:auto;">
             <table class="cobol-code-table"><tbody id="ndict-code-tbody"></tbody></table>
           </div>
         </div>
@@ -137,11 +132,6 @@ export function createDataDictionaryView(
       const pane = document.getElementById("ndict-code-pane");
       if (pane) pane.style.display = "none";
     });
-    document.getElementById("ndict-jump-copy")?.addEventListener("click", () => {
-      if (lastCopyLine > 0) {
-        switchCodeTab("__MAIN__", lastCopyLine, `[COPY] L${lastCopyLine}`);
-      }
-    });
 
     const exportBtn = document.getElementById("ndict-export-btn");
     const exportMenu = document.getElementById("ndict-export-menu");
@@ -163,10 +153,13 @@ export function createDataDictionaryView(
     document.getElementById("ndict-export-cpy")?.addEventListener("click", exportCopybook);
     document.getElementById("ndict-export-csv")?.addEventListener("click", exportCsv);
 
-    dictCodeViewer = createCodeViewer({
+    codeHost = createTabbedCodeHost({
       tbody: document.getElementById("ndict-code-tbody"),
+      tabsEl: document.getElementById("ndict-code-tabs"),
       badgeEl: document.getElementById("ndict-code-badge"),
       lineIdPrefix: "ndict-line-",
+      getProgramIds: options.getProgramIds,
+      onSelectProgram: options.onSelectProgram,
     });
   }
 
@@ -236,86 +229,6 @@ export function createDataDictionaryView(
     return 0;
   }
 
-  function renderCodeTabs(): void {
-    const tabsEl = document.getElementById("ndict-code-tabs");
-    if (!tabsEl) return;
-    const mainName = `${currentPayload?.program_id || "PROGRAM"}.cbl`;
-    const frag = document.createDocumentFragment();
-
-    const mainBtn = document.createElement("button");
-    mainBtn.type = "button";
-    mainBtn.className = `ndict-code-tab${activeCodeTab === "__MAIN__" ? " active" : ""}`;
-    mainBtn.textContent = mainName;
-    mainBtn.onclick = () => switchCodeTab("__MAIN__");
-    frag.appendChild(mainBtn);
-
-    openCopybookTabs.forEach((cpyName) => {
-      const tabWrap = document.createElement("div");
-      tabWrap.className = `ndict-code-tab${activeCodeTab === cpyName ? " active" : ""}`;
-
-      const lbl = document.createElement("button");
-      lbl.type = "button";
-      lbl.className = "ndict-code-tab-lbl";
-      lbl.textContent = cpyName;
-      lbl.onclick = () => switchCodeTab(cpyName);
-      tabWrap.appendChild(lbl);
-
-      const closeBtn = document.createElement("button");
-      closeBtn.type = "button";
-      closeBtn.className = "ndict-code-tab-close";
-      closeBtn.title = `Close ${cpyName}`;
-      closeBtn.textContent = "×";
-      closeBtn.onclick = (e) => {
-        e.stopPropagation();
-        openCopybookTabs = openCopybookTabs.filter((n) => n !== cpyName);
-        if (activeCodeTab === cpyName) {
-          switchCodeTab("__MAIN__");
-        } else {
-          renderCodeTabs();
-        }
-      };
-      tabWrap.appendChild(closeBtn);
-      frag.appendChild(tabWrap);
-    });
-
-    tabsEl.replaceChildren(frag);
-  }
-
-  function switchCodeTab(
-    tabKey: string,
-    targetLine?: number,
-    badgeText?: string,
-    targetEndLine?: number,
-    highlightField?: string
-  ): void {
-    const nextSource = tabKey === "__MAIN__" ? currentSource : currentCopybooks[tabKey] || "";
-    const tabChanged = activeCodeTab !== tabKey;
-    activeCodeTab = tabKey;
-
-    if (tabKey !== "__MAIN__" && !openCopybookTabs.includes(tabKey)) {
-      openCopybookTabs.push(tabKey);
-    }
-    renderCodeTabs();
-
-    const jumpCopyBtn = document.getElementById("ndict-jump-copy") as HTMLButtonElement | null;
-    if (jumpCopyBtn) {
-      jumpCopyBtn.hidden = tabKey === "__MAIN__" || lastCopyLine <= 0;
-    }
-
-    if (dictCodeViewer && (tabChanged || dictCodeViewer.getLineCount() === 0)) {
-      dictCodeViewer.setSource(nextSource);
-    }
-
-    if (dictCodeViewer && targetLine && targetLine > 0) {
-      dictCodeViewer.highlightLines(targetLine, targetEndLine || targetLine, {
-        badgeText: badgeText || (tabKey === "__MAIN__" ? `L${targetLine}` : `${tabKey}:${targetLine}`),
-      });
-    }
-    if (dictCodeViewer && highlightField) {
-      dictCodeViewer.highlightWord(highlightField, true);
-    }
-  }
-
   function openCodeForRow(
     r: DictionaryRow,
     targetLine?: number,
@@ -324,18 +237,16 @@ export function createDataDictionaryView(
     tabKey = "__MAIN__"
   ): void {
     const pane = document.getElementById("ndict-code-pane");
-    const srcForTab = tabKey === "__MAIN__" ? currentSource : currentCopybooks[tabKey];
-    if (!pane || !dictCodeViewer || !srcForTab) return;
+    if (!pane || !codeHost || !codeHost.hasTabSource(tabKey)) return;
     pane.style.display = "flex";
     const line = targetLine || r.start_line || 1;
     const end = targetEndLine || line;
-    switchCodeTab(
-      tabKey,
-      line,
-      badgeText || r.name || "FIELD",
-      end,
-      r.name && !r.is_filler ? r.name : undefined
-    );
+    codeHost.switchTab(tabKey, {
+      startLine: line,
+      endLine: end,
+      badgeText: badgeText || r.name || "FIELD",
+      highlightField: r.name && !r.is_filler ? r.name : undefined,
+    });
   }
 
   function applyFilter(): void {
@@ -451,35 +362,34 @@ export function createDataDictionaryView(
           loc && r.name
             ? findLineInSource(r.name, loc.start_line, loc.end_line) || loc.start_line
             : loc?.start_line || r.copy_line || 1;
-        lastCopyLine = 0;
         openCodeForRow(r, usageLine, `[USED IN ${para}] L${usageLine}`, usageLine, "__MAIN__");
         return;
       }
       activeRowIdx = idx;
       if (r.is_from_copybook) {
-        lastCopyLine =
-          (r.copy_line && r.copy_line > 0 ? r.copy_line : 0) ||
-          (r.name ? findLineInSource(r.name) : 0);
         const cpyKey = r.source_file || "";
-        if (cpyKey && currentCopybooks[cpyKey]) {
+        if (cpyKey && codeHost?.hasTabSource(cpyKey)) {
           const lineInCpy = r.start_line && r.start_line > 0 ? r.start_line : 1;
+          const endInCpy = r.end_line && r.end_line >= lineInCpy ? r.end_line : lineInCpy;
           openCodeForRow(
             r,
             lineInCpy,
             `[COPYBOOK] ${cpyKey}:${lineInCpy}`,
-            r.end_line || lineInCpy,
+            endInCpy,
             cpyKey
           );
           return;
         }
-        const fallbackLine = lastCopyLine || 1;
+        const fallbackLine =
+          (r.copy_line && r.copy_line > 0 ? r.copy_line : 0) ||
+          (r.name ? findLineInSource(r.name) : 0) ||
+          1;
         const cpyLabel = r.source_file
           ? `[COPYBOOK] ${r.source_file}${r.start_line ? `:${r.start_line}` : ""}`
           : `[COPYBOOK] ${r.name || ""}`;
         openCodeForRow(r, fallbackLine, cpyLabel, fallbackLine, "__MAIN__");
         return;
       }
-      lastCopyLine = 0;
       openCodeForRow(r, r.start_line, `[FIELD] ${r.name || ""}`, r.end_line, "__MAIN__");
     });
 
@@ -548,16 +458,16 @@ export function createDataDictionaryView(
       buildShell(container);
       currentPayload = payload;
       currentSource = sourceText || "";
-      currentCopybooks = copybookSources || {};
-      openCopybookTabs = [];
-      activeCodeTab = "__MAIN__";
-      lastCopyLine = 0;
       currentRows = payload.dictionary_rows || [];
       activeRowIdx = -1;
       renderLimit = INITIAL_ROW_LIMIT;
 
-      dictCodeViewer?.setSource(currentSource);
-      renderCodeTabs();
+      codeHost?.setSources({
+        mainLabel: `${payload.program_id || "PROGRAM"}.cbl`,
+        mainSource: currentSource,
+        copybooks: copybookSources || {},
+        paragraphLocations: payload.paragraph_locations,
+      });
       const codePane = document.getElementById("ndict-code-pane");
       if (codePane) codePane.style.display = "none";
 

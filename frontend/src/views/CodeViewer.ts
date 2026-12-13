@@ -1,7 +1,18 @@
-import { cssEscapeToken, escapeHtml } from "../utils/html";
+import { defaultKeymap } from "@codemirror/commands";
+import { foldGutter } from "@codemirror/language";
+import { openSearchPanel, search, searchKeymap } from "@codemirror/search";
+import { Compartment, EditorState, RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
+import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, keymap, lineNumbers } from "@codemirror/view";
+import { createCobolLanguageExtension } from "../editor/cobolLanguage";
+import { type CobolLink } from "../editor/cobolLinks";
+import { escapeHtml } from "../utils/html";
 
 export { escapeHtml };
 
+/**
+ * Legacy helper kept for backward compatibility on window.CobolScopeCodeViewer
+ * and standalone non-portal artifacts.
+ */
 export function formatCodeLineHtml(lineStr: string): string {
   const s = lineStr || "";
   const isComment =
@@ -19,25 +30,29 @@ export function formatCodeLineHtml(lineStr: string): string {
 }
 
 export interface CodeViewerConfig {
-  tbody: HTMLElement | null;
+  container?: HTMLElement | null;
+  tbody?: HTMLElement | null;
   table?: HTMLElement | null;
   emptyState?: HTMLElement | null;
   lineCountEl?: HTMLElement | null;
   badgeEl?: HTMLElement | null;
   lineIdPrefix?: string;
-  deferredThreshold?: number;
-  virtualThreshold?: number;
-  rowHeight?: number;
-  overscan?: number;
   enableLineClick?: boolean;
   scrollContainer?: HTMLElement | null;
   document?: Document;
-  onLineClick?: (lineNum: number, td: HTMLElement, ev: MouseEvent) => void;
+  editable?: boolean;
+  onLineClick?: (lineNum: number, el: HTMLElement, ev: MouseEvent) => void;
   onWordClick?: (word: string, el: HTMLElement, ev: MouseEvent) => void;
+  onChange?: (sourceText: string) => void;
+  resolveLink?: (lineText: string, colOffset: number, lineNum: number) => CobolLink | null;
+  onFollowLink?: (link: CobolLink, ev: MouseEvent) => void;
 }
 
 export interface CodeViewer {
   setSource: (sourceText: string) => void;
+  getSource: () => string;
+  setEditable: (editable: boolean) => void;
+  openSearch: () => void;
   highlightLines: (
     startLine: number,
     endLine?: number,
@@ -49,170 +64,407 @@ export interface CodeViewer {
   clearWordHighlight: () => void;
   jumpOrSearch: (rawQuery: string, options?: { highlightMatch?: boolean }) => number;
   getLineCount: () => number;
+  destroy: () => void;
+}
+
+interface HighlightLineRange {
+  start: number;
+  end: number;
+  lineIdPrefix: string;
+}
+
+const setHighlightLinesEffect = StateEffect.define<HighlightLineRange | null>();
+const setActiveWordEffect = StateEffect.define<string | null>();
+const setHoverLinkEffect = StateEffect.define<{ from: number; to: number; title: string } | null>();
+
+const highlightLinesField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(decos, tr) {
+    if (tr.docChanged) {
+      decos = Decoration.none;
+    }
+    for (const eff of tr.effects) {
+      if (eff.is(setHighlightLinesEffect)) {
+        if (!eff.value || eff.value.start <= 0) {
+          return Decoration.none;
+        }
+        const { start, end, lineIdPrefix } = eff.value;
+        const maxLine = tr.state.doc.lines;
+        const clampedStart = Math.max(1, Math.min(maxLine, start));
+        const clampedEnd = Math.max(clampedStart, Math.min(maxLine, end));
+        const builder = new RangeSetBuilder<Decoration>();
+        for (let ln = clampedStart; ln <= clampedEnd; ln++) {
+          const line = tr.state.doc.line(ln);
+          const attrs: Record<string, string> = {
+            class: ln === clampedStart ? "line-highlighted line-highlight-start" : "line-highlighted",
+            "data-line-num": String(ln),
+          };
+          if (lineIdPrefix) {
+            attrs.id = `${lineIdPrefix}${ln}`;
+          }
+          builder.add(line.from, line.from, Decoration.line({ attributes: attrs }));
+        }
+        return builder.finish();
+      }
+    }
+    return decos;
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
+
+const activeWordField = StateField.define<string | null>({
+  create: () => null,
+  update(val, tr) {
+    if (tr.docChanged) val = null;
+    for (const eff of tr.effects) {
+      if (eff.is(setActiveWordEffect)) {
+        return eff.value;
+      }
+    }
+    return val;
+  },
+});
+
+const wordHighlightPlugin = ViewPlugin.fromClass(
+  class {
+    decorations: DecorationSet;
+    constructor(view: EditorView) {
+      this.decorations = this.buildDecorations(view);
+    }
+    update(update: ViewUpdate) {
+      if (
+        update.docChanged ||
+        update.viewportChanged ||
+        update.startState.field(activeWordField) !== update.state.field(activeWordField)
+      ) {
+        this.decorations = this.buildDecorations(update.view);
+      }
+    }
+    buildDecorations(view: EditorView): DecorationSet {
+      const word = view.state.field(activeWordField);
+      if (!word) return Decoration.none;
+      const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const re = new RegExp(`(?<![A-Za-z0-9_-])${escaped}(?![A-Za-z0-9_-])`, "gi");
+      const builder = new RangeSetBuilder<Decoration>();
+      const mark = Decoration.mark({ class: "var-highlight" });
+
+      for (const { from, to } of view.visibleRanges) {
+        const slice = view.state.doc.sliceString(from, to);
+        re.lastIndex = 0;
+        let m: RegExpExecArray | null;
+        while ((m = re.exec(slice)) !== null) {
+          builder.add(from + m.index, from + m.index + m[0].length, mark);
+          if (m[0].length === 0) break;
+        }
+      }
+      return builder.finish();
+    }
+  },
+  {
+    decorations: (v) => v.decorations,
+  }
+);
+
+const hoverLinkField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(decos, tr) {
+    if (tr.docChanged) decos = Decoration.none;
+    for (const eff of tr.effects) {
+      if (eff.is(setHoverLinkEffect)) {
+        if (!eff.value) return Decoration.none;
+        const { from, to, title } = eff.value;
+        if (from < 0 || to <= from || to > tr.state.doc.length) return Decoration.none;
+        const builder = new RangeSetBuilder<Decoration>();
+        builder.add(
+          from,
+          to,
+          Decoration.mark({
+            class: "cm-cobol-link",
+            attributes: { title },
+          })
+        );
+        return builder.finish();
+      }
+    }
+    return decos;
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
+
+const cobolViewerTheme = EditorView.theme({
+  "&": {
+    height: "100%",
+    fontSize: "12.5px",
+    fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+    backgroundColor: "#ffffff",
+    color: "#1e293b",
+  },
+  ".cm-scroller": {
+    overflow: "auto",
+    fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+    lineHeight: "20px",
+  },
+  ".cm-content": {
+    padding: "6px 0",
+    caretColor: "#0056b3",
+  },
+  ".cm-gutters": {
+    backgroundColor: "#f8fafc",
+    color: "#94a3b8",
+    borderRight: "1px solid #e2e8f0",
+    userSelect: "none",
+  },
+  ".cm-lineNumbers .cm-gutterElement": {
+    padding: "0 8px 0 10px",
+    minWidth: "46px",
+    fontSize: "11px",
+  },
+  ".cm-foldGutter .cm-gutterElement": {
+    padding: "0 4px",
+    cursor: "pointer",
+    color: "#64748b",
+  },
+  ".cm-line": {
+    padding: "0 12px 0 8px",
+  },
+  ".cm-line.line-highlighted": {
+    backgroundColor: "#e8f2ff",
+  },
+  ".cm-line.line-highlight-start": {
+    boxShadow: "inset 3px 0 0 #0056b3",
+  },
+  ".var-highlight": {
+    backgroundColor: "#fde68a",
+    borderRadius: "2px",
+    outline: "1px solid #f59e0b",
+  },
+  ".cm-cobol-link": {
+    color: "#0056b3",
+    textDecoration: "underline",
+    cursor: "pointer",
+  },
+  ".cm-panels": {
+    backgroundColor: "#f8fafc",
+    color: "#1e293b",
+    borderBottom: "1px solid #cbd5e1",
+  },
+  ".cm-searchMatch": {
+    backgroundColor: "#fef08a",
+  },
+  ".cm-searchMatch.cm-searchMatch-selected": {
+    backgroundColor: "#fb923c",
+    color: "#ffffff",
+  },
+});
+
+function extractWordAtOffset(lineText: string, col: number): string {
+  if (!lineText) return "";
+  if (
+    (lineText.length >= 7 && (lineText[6] === "*" || lineText[6] === "/") && /^[\dA-Za-z ]{6}$/.test(lineText.slice(0, 6))) ||
+    /^\s*\*>/i.test(lineText)
+  ) {
+    return "";
+  }
+  const isWordChar = (c: string) => /[A-Za-z0-9_-]/.test(c);
+  let start = Math.max(0, Math.min(col, lineText.length - 1));
+  if (!isWordChar(lineText[start])) {
+    if (start > 0 && isWordChar(lineText[start - 1])) {
+      start -= 1;
+    } else {
+      return "";
+    }
+  }
+  let end = start + 1;
+  while (start > 0 && isWordChar(lineText[start - 1])) start--;
+  while (end < lineText.length && isWordChar(lineText[end])) end++;
+  const token = lineText.slice(start, end).toUpperCase();
+  return token.length >= 2 || /^[A-Z0-9]/.test(token) ? token : "";
 }
 
 export function createCodeViewer(cfg: CodeViewerConfig): CodeViewer {
-  const tbody = cfg.tbody;
-  const table = cfg.table || null;
+  const tbody = cfg.tbody || null;
+  const table = cfg.table || (tbody?.closest?.("table") as HTMLElement | null) || null;
   const emptyState = cfg.emptyState || null;
   const lineCountEl = cfg.lineCountEl || null;
   const badgeEl = cfg.badgeEl || null;
   const lineIdPrefix = cfg.lineIdPrefix || "code-line-";
-  const deferredThreshold = typeof cfg.deferredThreshold === "number" ? cfg.deferredThreshold : 80;
-  const virtualThreshold = typeof cfg.virtualThreshold === "number" ? cfg.virtualThreshold : 300;
-  const rowHeight = typeof cfg.rowHeight === "number" ? cfg.rowHeight : 20;
-  const overscan = typeof cfg.overscan === "number" ? cfg.overscan : 40;
   const enableLineClick = cfg.enableLineClick !== false;
-  const doc = cfg.document || (tbody && tbody.ownerDocument) || document;
-  const scrollContainer =
+  const doc = cfg.document || (cfg.container?.ownerDocument || tbody?.ownerDocument) || document;
+  const hostEl =
+    cfg.container ||
     cfg.scrollContainer ||
     (tbody && typeof tbody.closest === "function"
       ? (tbody.closest(".source-table-wrap, .code-body-wrap, .dict-code-body") as HTMLElement | null)
-      : null);
+      : null) ||
+    tbody?.parentElement ||
+    null;
 
-  let lines: string[] = [];
-  let formattedCache: Array<string | undefined> = [];
+  if (table) {
+    table.style.display = "none";
+  }
+
+  let cmMount: HTMLDivElement | null = null;
+  if (hostEl) {
+    cmMount = doc.createElement("div");
+    cmMount.className = "cm-viewer-mount";
+    cmMount.style.height = "100%";
+    cmMount.style.width = "100%";
+    hostEl.appendChild(cmMount);
+  }
+
+  const readOnlyCompartment = new Compartment();
+  let isEditable = Boolean(cfg.editable);
   let activeWord: string | null = null;
-  let highlightStart = 0;
-  let highlightEnd = 0;
-  let isVirtualized = false;
-  let lastStart = -1;
-  let lastEnd = -1;
-  let scrollRaf = 0;
+  let lastHoverRange: { from: number; to: number } | null = null;
+
+  function clearHoverLink(): void {
+    if (lastHoverRange && view) {
+      lastHoverRange = null;
+      view.dispatch({ effects: setHoverLinkEffect.of(null) });
+    }
+  }
+
+  function resolvePosAtEvent(ev: MouseEvent): number | null {
+    if (!view || (ev.clientX === 0 && ev.clientY === 0)) return null;
+    try {
+      return view.posAtCoords({ x: ev.clientX, y: ev.clientY });
+    } catch {
+      return null;
+    }
+  }
+
+  const domHandlers = EditorView.domEventHandlers({
+    mousemove(ev, viewInstance) {
+      if (!cfg.resolveLink || !(ev.ctrlKey || ev.metaKey)) {
+        if (lastHoverRange) clearHoverLink();
+        return false;
+      }
+      const pos = resolvePosAtEvent(ev);
+      if (pos === null) {
+        clearHoverLink();
+        return false;
+      }
+      const line = viewInstance.state.doc.lineAt(pos);
+      const link = cfg.resolveLink(line.text, pos - line.from, line.number);
+      if (!link) {
+        clearHoverLink();
+        return false;
+      }
+      const from = line.from + link.fromCol;
+      const to = line.from + link.toCol;
+      if (!lastHoverRange || lastHoverRange.from !== from || lastHoverRange.to !== to) {
+        lastHoverRange = { from, to };
+        viewInstance.dispatch({
+          effects: setHoverLinkEffect.of({ from, to, title: `Ctrl+Click: ${link.label}` }),
+        });
+      }
+      return false;
+    },
+    mouseleave() {
+      clearHoverLink();
+      return false;
+    },
+    click(ev, viewInstance) {
+      const pos = resolvePosAtEvent(ev);
+      if (pos === null) return false;
+      const line = viewInstance.state.doc.lineAt(pos);
+      const col = pos - line.from;
+
+      if ((ev.ctrlKey || ev.metaKey) && cfg.resolveLink) {
+        const link = cfg.resolveLink(line.text, col, line.number);
+        if (link) {
+          ev.preventDefault();
+          cfg.onFollowLink?.(link, ev);
+          return true;
+        }
+      }
+
+      if (!ev.ctrlKey && !ev.metaKey && viewInstance.state.selection.main.empty) {
+        const word = extractWordAtOffset(line.text, col);
+        if (word) {
+          const targetEl = (ev.target as HTMLElement | null) || viewInstance.contentDOM;
+          if (cfg.onWordClick) cfg.onWordClick(word, targetEl, ev);
+          else highlightWord(word);
+        }
+      }
+      return false;
+    },
+  });
+
+  const view: EditorView | null = cmMount
+    ? new EditorView({
+        parent: cmMount,
+        state: EditorState.create({
+          doc: "",
+          extensions: [
+            lineNumbers({
+              domEventHandlers: {
+                click(viewInstance, lineBlock, ev) {
+                  if (!enableLineClick) return false;
+                  const ln = viewInstance.state.doc.lineAt(lineBlock.from).number;
+                  const targetEl = (ev.target as HTMLElement | null) || cmMount!;
+                  const mouseEv = ev as MouseEvent;
+                  if (cfg.onLineClick) cfg.onLineClick(ln, targetEl, mouseEv);
+                  else focusLine(ln);
+                  return true;
+                },
+              },
+            }),
+            foldGutter(),
+            createCobolLanguageExtension(),
+            readOnlyCompartment.of([
+              EditorState.readOnly.of(!isEditable),
+              EditorView.editable.of(isEditable),
+            ]),
+            search({ top: true }),
+            keymap.of([...searchKeymap, ...defaultKeymap]),
+            highlightLinesField,
+            activeWordField,
+            wordHighlightPlugin,
+            hoverLinkField,
+            domHandlers,
+            cobolViewerTheme,
+            EditorView.updateListener.of((update) => {
+              if (update.docChanged && cfg.onChange) {
+                cfg.onChange(update.state.doc.toString());
+              }
+            }),
+          ],
+        }),
+      })
+    : null;
+
+  const onWindowKeyUp = (e: KeyboardEvent) => {
+    if (e.key === "Control" || e.key === "Meta") {
+      clearHoverLink();
+    }
+  };
+  if (typeof window !== "undefined") {
+    window.addEventListener("keyup", onWindowKeyUp);
+  }
 
   function clearWordHighlight(): void {
-    tbody?.querySelectorAll(".code-word.var-highlight").forEach((el) => {
-      el.classList.remove("var-highlight");
-    });
     activeWord = null;
+    view?.dispatch({ effects: setActiveWordEffect.of(null) });
   }
 
   function highlightWord(wordToHighlight: string, forceState?: boolean): void {
     const norm = String(wordToHighlight || "").toUpperCase().trim();
-    if (!tbody) return;
-    tbody.querySelectorAll(".code-word.var-highlight").forEach((el) => {
-      el.classList.remove("var-highlight");
-    });
+    if (!view) return;
     if (!norm) {
-      activeWord = null;
+      clearWordHighlight();
       return;
     }
     if (forceState === undefined && norm === activeWord) {
-      activeWord = null;
+      clearWordHighlight();
       return;
     }
     activeWord = norm;
-    tbody.querySelectorAll(`.code-word[data-word="${cssEscapeToken(norm)}"]`).forEach((el) => {
-      el.classList.add("var-highlight");
-    });
+    view.dispatch({ effects: setActiveWordEffect.of(norm) });
   }
 
   function clearLineHighlights(): void {
-    highlightStart = 0;
-    highlightEnd = 0;
-    tbody?.querySelectorAll(".line-highlighted, .line-highlight-start").forEach((el) => {
-      el.classList.remove("line-highlighted", "line-highlight-start");
-    });
-  }
-
-  function buildLineRow(i: number): HTMLTableRowElement {
-    const lineNum = i + 1;
-    const tr = doc.createElement("tr");
-    tr.id = `${lineIdPrefix}${lineNum}`;
-    tr.className =
-      !isVirtualized && lineNum > deferredThreshold
-        ? "code-line-row code-line-row-deferred"
-        : "code-line-row";
-
-    if (highlightStart > 0 && lineNum >= highlightStart && lineNum <= highlightEnd) {
-      tr.classList.add("line-highlighted");
-      if (lineNum === highlightStart) {
-        tr.classList.add("line-highlight-start");
-      }
-    }
-
-    const tdNum = doc.createElement("td");
-    tdNum.className = "code-line-num";
-    tdNum.textContent = String(lineNum);
-    tdNum.dataset.lineNum = String(lineNum);
-    if (enableLineClick) {
-      tdNum.title = `Line ${lineNum} (Click to select)`;
-    }
-
-    const tdText = doc.createElement("td");
-    tdText.className = "code-line-text";
-
-    const codeEl = doc.createElement("code");
-    if (formattedCache[i] === undefined) {
-      formattedCache[i] = formatCodeLineHtml(lines[i]);
-    }
-    codeEl.innerHTML = formattedCache[i] as string;
-    if (activeWord) {
-      codeEl.querySelectorAll(`.code-word[data-word="${cssEscapeToken(activeWord)}"]`).forEach((el) => {
-        el.classList.add("var-highlight");
-      });
-    }
-    tdText.appendChild(codeEl);
-    tr.appendChild(tdNum);
-    tr.appendChild(tdText);
-    return tr;
-  }
-
-  function buildSpacerRow(heightPx: number): HTMLTableRowElement {
-    const tr = doc.createElement("tr");
-    tr.className = "code-virtual-spacer";
-    tr.setAttribute("aria-hidden", "true");
-    const td = doc.createElement("td");
-    td.colSpan = 2;
-    td.style.height = `${Math.max(0, heightPx)}px`;
-    td.style.padding = "0";
-    td.style.border = "0";
-    tr.appendChild(td);
-    return tr;
-  }
-
-  function renderVirtualWindow(force: boolean): void {
-    if (!isVirtualized || !tbody || !scrollContainer) return;
-    const scrollTop = scrollContainer.scrollTop || 0;
-    const viewportH = scrollContainer.clientHeight || 600;
-    const visibleStart = Math.max(0, Math.floor(scrollTop / rowHeight) - overscan);
-    const visibleEnd = Math.min(
-      lines.length - 1,
-      Math.ceil((scrollTop + viewportH) / rowHeight) + overscan
-    );
-    if (!force && visibleStart === lastStart && visibleEnd === lastEnd) return;
-    lastStart = visibleStart;
-    lastEnd = visibleEnd;
-
-    const fragment = doc.createDocumentFragment();
-    if (visibleStart > 0) {
-      fragment.appendChild(buildSpacerRow(visibleStart * rowHeight));
-    }
-    for (let i = visibleStart; i <= visibleEnd; i++) {
-      fragment.appendChild(buildLineRow(i));
-    }
-    if (visibleEnd < lines.length - 1) {
-      fragment.appendChild(buildSpacerRow((lines.length - 1 - visibleEnd) * rowHeight));
-    }
-    tbody.replaceChildren(fragment);
-  }
-
-  if (scrollContainer) {
-    scrollContainer.addEventListener(
-      "scroll",
-      () => {
-        if (!isVirtualized || scrollRaf) return;
-        const raf =
-          typeof requestAnimationFrame === "function"
-            ? requestAnimationFrame
-            : (fn: () => void) => window.setTimeout(fn, 16);
-        scrollRaf = raf(() => {
-          scrollRaf = 0;
-          renderVirtualWindow(false);
-        });
-      },
-      { passive: true }
-    );
+    view?.dispatch({ effects: setHighlightLinesEffect.of(null) });
   }
 
   function highlightLines(
@@ -220,48 +472,29 @@ export function createCodeViewer(cfg: CodeViewerConfig): CodeViewer {
     endLine?: number,
     options?: { badgeText?: string; scroll?: boolean }
   ): void {
-    if (!tbody) return;
-    clearLineHighlights();
-
+    if (!view) return;
     const opts = options || {};
     if (badgeEl && opts.badgeText !== undefined) {
       badgeEl.textContent = opts.badgeText;
     }
-
-    const start = parseInt(String(startLine), 10) || 0;
-    const parsedEnd = endLine ? parseInt(String(endLine), 10) : start;
-    const effectiveEnd = parsedEnd >= start ? parsedEnd : start;
-    if (start <= 0) return;
-
-    highlightStart = start;
-    highlightEnd = effectiveEnd;
-
-    if (isVirtualized && scrollContainer) {
-      if (opts.scroll !== false) {
-        const viewportH = scrollContainer.clientHeight || 600;
-        scrollContainer.scrollTop = Math.max(
-          0,
-          (start - 1) * rowHeight - Math.floor(viewportH / 2)
-        );
-      }
-      renderVirtualWindow(true);
+    const maxLines = view.state.doc.lines;
+    const parsedStart = parseInt(String(startLine), 10) || 0;
+    if (parsedStart <= 0 || maxLines === 0) {
+      clearLineHighlights();
       return;
     }
+    const start = Math.max(1, Math.min(maxLines, parsedStart));
+    const parsedEnd = endLine ? parseInt(String(endLine), 10) : start;
+    const end = Math.max(start, Math.min(maxLines, parsedEnd >= start ? parsedEnd : start));
 
-    for (let l = start; l <= effectiveEnd; l++) {
-      const row = doc.getElementById(`${lineIdPrefix}${l}`);
-      if (row) {
-        row.classList.add("line-highlighted");
-        if (l === start) row.classList.add("line-highlight-start");
-      }
-    }
-
+    const effects: StateEffect<unknown>[] = [
+      setHighlightLinesEffect.of({ start, end, lineIdPrefix }),
+    ];
     if (opts.scroll !== false) {
-      const firstRow = doc.getElementById(`${lineIdPrefix}${start}`);
-      if (firstRow && typeof firstRow.scrollIntoView === "function") {
-        firstRow.scrollIntoView({ behavior: "smooth", block: "center" });
-      }
+      const targetPos = view.state.doc.line(start).from;
+      effects.push(EditorView.scrollIntoView(targetPos, { y: "center" }));
     }
+    view.dispatch({ effects });
   }
 
   function focusLine(lineNum: number, badgeText?: string): void {
@@ -272,21 +505,24 @@ export function createCodeViewer(cfg: CodeViewerConfig): CodeViewer {
   }
 
   function findText(query: string): number {
+    if (!view) return 0;
     const q = String(query || "").toUpperCase();
-    if (!q || !lines.length) return 0;
-    for (let i = 0; i < lines.length; i++) {
-      if (lines[i].toUpperCase().includes(q)) return i + 1;
+    if (!q) return 0;
+    const docObj = view.state.doc;
+    for (let i = 1; i <= docObj.lines; i++) {
+      if (docObj.line(i).text.toUpperCase().includes(q)) return i;
     }
     return 0;
   }
 
   function jumpOrSearch(rawQuery: string, options?: { highlightMatch?: boolean }): number {
+    if (!view) return 0;
     const val = String(rawQuery || "").trim();
     if (!val) return 0;
     const opts = options || {};
     if (/^\d+$/.test(val)) {
       const lineNum = parseInt(val, 10);
-      if (lineNum >= 1 && lineNum <= lines.length) {
+      if (lineNum >= 1 && lineNum <= view.state.doc.lines) {
         focusLine(lineNum);
         return lineNum;
       }
@@ -301,72 +537,66 @@ export function createCodeViewer(cfg: CodeViewerConfig): CodeViewer {
   }
 
   function setSource(sourceText: string): void {
-    lines = sourceText ? String(sourceText).split(/\r?\n/) : [];
-    formattedCache = new Array(lines.length);
+    const text = sourceText ? String(sourceText) : "";
     activeWord = null;
-    highlightStart = 0;
-    highlightEnd = 0;
-    lastStart = -1;
-    lastEnd = -1;
-    isVirtualized = Boolean(scrollContainer && lines.length > virtualThreshold);
-    if (!tbody) return;
+    lastHoverRange = null;
+    const lineCount = text ? text.split(/\r?\n/).length : 0;
 
-    if (lines.length === 0) {
-      if (emptyState) emptyState.style.display = "block";
-      if (table) table.style.display = "none";
-      if (lineCountEl) lineCountEl.textContent = "0 lines";
-      tbody.replaceChildren();
-      return;
+    if (emptyState) {
+      emptyState.style.display = text.length === 0 ? "block" : "none";
+    }
+    if (cmMount) {
+      cmMount.style.display = text.length === 0 && emptyState ? "none" : "block";
+    }
+    if (lineCountEl) {
+      lineCountEl.textContent = `${lineCount} lines`;
     }
 
-    if (emptyState) emptyState.style.display = "none";
-    if (table) table.style.display = "table";
-    if (lineCountEl) lineCountEl.textContent = `${lines.length} lines`;
-
-    if (isVirtualized && scrollContainer) {
-      scrollContainer.scrollTop = 0;
-      renderVirtualWindow(true);
-      return;
-    }
-
-    const fragment = doc.createDocumentFragment();
-    for (let i = 0; i < lines.length; i++) {
-      fragment.appendChild(buildLineRow(i));
-    }
-    tbody.replaceChildren(fragment);
+    if (!view) return;
+    view.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: text },
+      effects: [
+        setHighlightLinesEffect.of(null),
+        setActiveWordEffect.of(null),
+        setHoverLinkEffect.of(null),
+      ],
+    });
   }
 
-  if (tbody) {
-    tbody.addEventListener("click", (e) => {
-      const target = e.target as HTMLElement | null;
-      const wordEl = target?.closest?.(".code-word") as HTMLElement | null;
-      if (wordEl?.dataset.word) {
-        const w = wordEl.dataset.word;
-        if (w.length >= 2 || /^[A-Z0-9]/.test(w)) {
-          if (cfg.onWordClick) cfg.onWordClick(w, wordEl, e);
-          else highlightWord(w);
-          return;
-        }
-      }
-      const tdNum = target?.closest?.(".code-line-num") as HTMLElement | null;
-      if (tdNum && enableLineClick) {
-        const ln = parseInt(tdNum.dataset.lineNum || "0", 10);
-        if (ln > 0) {
-          if (cfg.onLineClick) cfg.onLineClick(ln, tdNum, e);
-          else focusLine(ln);
-        }
-      }
+  function setEditable(editable: boolean): void {
+    isEditable = Boolean(editable);
+    view?.dispatch({
+      effects: readOnlyCompartment.reconfigure([
+        EditorState.readOnly.of(!isEditable),
+        EditorView.editable.of(isEditable),
+      ]),
     });
   }
 
   return {
     setSource,
+    getSource: () => (view ? view.state.doc.toString() : ""),
+    setEditable,
+    openSearch: () => {
+      if (view) openSearchPanel(view);
+    },
     highlightLines,
     focusLine,
     clearLineHighlights,
     highlightWord,
     clearWordHighlight,
     jumpOrSearch,
-    getLineCount: () => lines.length,
+    getLineCount: () => {
+      if (!view) return 0;
+      const text = view.state.doc.toString();
+      return text.length === 0 ? 0 : view.state.doc.lines;
+    },
+    destroy: () => {
+      if (typeof window !== "undefined") {
+        window.removeEventListener("keyup", onWindowKeyUp);
+      }
+      view?.destroy();
+      cmMount?.remove();
+    },
   };
 }

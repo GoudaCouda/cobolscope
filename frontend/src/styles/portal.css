@@ -1307,13 +1307,6 @@ tr:hover .tree-guide-col.line::before {
 .ndict-code-tab-close:hover {
   color: #dc2626;
 }
-.ndict-jump-copy-btn {
-  padding: 2px 8px;
-  font-size: 11px;
-}
-.ndict-jump-copy-btn[hidden] {
-  display: none;
-}
 .ndict-badge.badge-redef {
   background: #eef2ff;
   color: #3730a3;
@@ -1367,4 +1360,21 @@ tr:hover .tree-guide-col.line::before {
 }
 .ndict-export-item[hidden] {
   display: none;
+}
+.ndict-code-tabs[hidden] {
+  display: none;
+}
+.source-table-wrap:has(.cm-viewer-mount) {
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.cm-viewer-mount {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+}
+.cm-viewer-mount .cm-editor {
+  height: 100%;
 }

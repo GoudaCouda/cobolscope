@@ -96,20 +96,15 @@ describe("DataDictionaryView", () => {
     refBtn.dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }));
     expect(onJumpToRoutine).toHaveBeenCalledWith("1000-INIT", "MAIN-SEC");
 
-    // Clicking a copybook row opens the CUSTCPY.cpy tab inside the code pane at line 3,
-    // and clicking Jump to COPY switches back to PGMA.cbl at line 5
+    // Clicking a copybook row opens the CUSTCPY.cpy tab inside the code pane at line 3
     const cpyRow = document.querySelectorAll("#ndict-tbody tr")[2] as HTMLTableRowElement;
     cpyRow.click();
     expect((document.getElementById("ndict-code-pane") as HTMLElement).style.display).toBe("flex");
     expect(document.getElementById("ndict-code-badge")?.textContent).toBe("[COPYBOOK] CUSTCPY.cpy:3");
     expect(document.getElementById("ndict-code-tabs")?.textContent).toContain("CUSTCPY.cpy");
     expect(document.getElementById("ndict-line-3")?.classList.contains("line-highlighted")).toBe(true);
-
-    const jumpCopyBtn = document.getElementById("ndict-jump-copy") as HTMLButtonElement;
-    expect(jumpCopyBtn.hidden).toBe(false);
-    jumpCopyBtn.click();
-    expect(document.getElementById("ndict-code-badge")?.textContent).toBe("[COPY] L5");
-    expect(document.getElementById("ndict-line-5")?.classList.contains("line-highlighted")).toBe(true);
+    expect(document.getElementById("ndict-peek-pane")).toBeNull();
+    expect(document.getElementById("ndict-jump-copy")).toBeNull();
   });
 });
 

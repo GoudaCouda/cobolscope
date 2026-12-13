@@ -16,6 +16,7 @@ import { createCodeViewer, formatCodeLineHtml } from "./views/CodeViewer";
 import { createConnectionsBar } from "./views/ConnectionsBar";
 import { createDataDictionaryView } from "./views/DataDictionaryView";
 import { createJclPipelineView } from "./views/JclPipelineView";
+import { createTabbedCodeHost } from "./views/TabbedCodeHost";
 import { mountSidebar } from "./views/Sidebar";
 
 const MAX_CACHED_FRAMES = 6;
@@ -62,12 +63,20 @@ export function bootstrapPortal(): void {
   const framePool = new Map<string, HTMLIFrameElement>();
   let activeFrame: HTMLIFrameElement | null = contentFrame;
 
-  const portalCodeViewer = createCodeViewer({
-    tbody: portalSourceTbody,
-    lineIdPrefix: "portal-line-",
-  });
-
   const getProgramIds = () => new Set(store.getState().programs.map((p) => p.program_id));
+
+  const portalCodeHost = createTabbedCodeHost({
+    tbody: portalSourceTbody,
+    tabsEl: document.getElementById("portal-source-tabs"),
+    hideTabsWhenSingle: true,
+    lineIdPrefix: "portal-line-",
+    getProgramIds,
+    onSelectProgram: (pid) => {
+      store.selectProgram(pid);
+      sidebar.collapse();
+    },
+  });
+  const portalCodeViewer = portalCodeHost.viewer;
 
   const connectionsBar = createConnectionsBar(connectionsBarEl, {
     onSelectProgram: (pid) => {
@@ -90,6 +99,11 @@ export function bootstrapPortal(): void {
 
   const dataDictView = createDataDictionaryView({
     onJumpToRoutine: (routine, section) => handleJumpToRoutine(routine, section),
+    getProgramIds,
+    onSelectProgram: (pid) => {
+      store.selectProgram(pid);
+      sidebar.collapse();
+    },
   });
 
   const jclView = createJclPipelineView({
@@ -168,7 +182,16 @@ export function bootstrapPortal(): void {
     }
   }
 
-  function fetchSourceFallback(url: string): void {
+  function applySourcePayload(label: string, payload: UnitPayload): void {
+    portalCodeHost.setSources({
+      mainLabel: label,
+      mainSource: payload.source || "",
+      copybooks: payload.copybook_sources || {},
+      paragraphLocations: payload.data_dictionary?.paragraph_locations,
+    });
+  }
+
+  function fetchSourceFallback(url: string, label: string): void {
     fetch(url)
       .then((res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -176,50 +199,52 @@ export function bootstrapPortal(): void {
       })
       .then((text) => {
         unitLoader.setCachedSource(url, text);
-        portalCodeViewer.setSource(text);
+        portalCodeHost.setSources({ mainLabel: label, mainSource: text });
       })
       .catch(() => {
         showCachedFrame(url);
       });
   }
 
-  function renderPortalSource(url: string, unitKey?: string, unitDataUrl?: string): void {
+  function renderPortalSource(
+    url: string,
+    unitKey?: string,
+    unitDataUrl?: string,
+    label = "PROGRAM.cbl"
+  ): void {
     hideAllViews();
     if (sourceContainer) sourceContainer.style.display = "flex";
+
+    const cachedPayload = unitKey ? unitLoader.getCachedUnit(unitKey) : undefined;
+    if (cachedPayload && typeof cachedPayload.source === "string") {
+      applySourcePayload(label, cachedPayload);
+      return;
+    }
 
     const cached =
       (unitKey ? unitLoader.getCachedSource(unitKey) : undefined) ??
       unitLoader.getCachedSource(url);
     if (cached !== undefined) {
-      portalCodeViewer.setSource(cached);
+      portalCodeHost.setSources({ mainLabel: label, mainSource: cached });
       return;
     }
 
-    if (portalSourceTbody) {
-      const tr = document.createElement("tr");
-      const td = document.createElement("td");
-      td.colSpan = 2;
-      td.style.cssText = "padding:24px; text-align:center; color:var(--text-muted);";
-      td.textContent = "Loading source file...";
-      tr.appendChild(td);
-      portalSourceTbody.replaceChildren(tr);
-    }
-
     if (unitKey && unitDataUrl) {
+      portalCodeHost.setSources({ mainLabel: label, mainSource: "" });
       const isStillActive = store.captureSelectionGuard();
       unitLoader.loadUnit(unitKey, unitDataUrl).then((payload) => {
         if (!isStillActive()) return;
         if (payload && typeof payload.source === "string") {
           unitLoader.setCachedSource(unitKey, payload.source);
-          portalCodeViewer.setSource(payload.source);
+          applySourcePayload(label, payload);
         } else {
-          fetchSourceFallback(url);
+          fetchSourceFallback(url, label);
         }
       });
       return;
     }
 
-    fetchSourceFallback(url);
+    fetchSourceFallback(url, label);
   }
 
   function mountNativeArtifact(
@@ -273,7 +298,7 @@ export function bootstrapPortal(): void {
     }
 
     if (art === "source") {
-      renderPortalSource(targetUrl, `job:${job.job_name}`, artifacts.unit_data);
+      renderPortalSource(targetUrl, `job:${job.job_name}`, artifacts.unit_data, `${job.job_name}.jcl`);
       return;
     }
 
@@ -355,7 +380,7 @@ export function bootstrapPortal(): void {
     }
 
     if (art === "source") {
-      renderPortalSource(targetUrl, `program:${prog.program_id}`, artifacts.unit_data);
+      renderPortalSource(targetUrl, `program:${prog.program_id}`, artifacts.unit_data, `${prog.program_id}.cbl`);
       return;
     }
 
@@ -367,7 +392,12 @@ export function bootstrapPortal(): void {
           if (!payload.call_graph || !nativeGraphEl) return false;
           hideAllViews();
           nativeGraphEl.style.display = "flex";
-          return callGraphView.mount(nativeGraphEl, payload.call_graph, payload.source || "");
+          return callGraphView.mount(
+            nativeGraphEl,
+            payload.call_graph,
+            payload.source || "",
+            payload.copybook_sources || {}
+          );
         },
         targetUrl
       );

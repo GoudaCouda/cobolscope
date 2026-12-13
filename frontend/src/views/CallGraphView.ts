@@ -1,6 +1,6 @@
-import type { CallGraphPayload } from "../types/portal";
+import type { CallGraphPayload, ParagraphLocation } from "../types/portal";
 import { escapeHtml } from "../utils/html";
-import { createCodeViewer, type CodeViewer } from "./CodeViewer";
+import { createTabbedCodeHost, type TabbedCodeHost } from "./TabbedCodeHost";
 
 interface CyNodeData {
   id?: string;
@@ -53,14 +53,19 @@ export interface CallGraphViewOptions {
 
 export interface CallGraphView {
   isAvailable: () => boolean;
-  mount: (container: HTMLElement, payload: CallGraphPayload, sourceText: string) => boolean;
+  mount: (
+    container: HTMLElement,
+    payload: CallGraphPayload,
+    sourceText: string,
+    copybookSources?: Record<string, string>
+  ) => boolean;
   selectRoutine: (routineName: string) => boolean;
   toggleCodePane: () => void;
 }
 
 export function createCallGraphView(options: CallGraphViewOptions): CallGraphView {
   let cy: CyInstance | null = null;
-  let graphCodeViewer: CodeViewer | null = null;
+  let graphCodeHost: TabbedCodeHost | null = null;
   let currentEngine = "dagre";
 
   function buildShell(container: HTMLElement): void {
@@ -85,11 +90,12 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
           <div id="ngraph-inspector" class="ngraph-inspector" style="display:none;"></div>
         </div>
         <div class="ngraph-code-pane" id="ngraph-code-pane" style="display:none;">
+          <div class="ndict-code-tabs" id="ngraph-code-tabs" hidden></div>
           <div class="ndict-code-header">
             <span class="ndict-code-badge" id="ngraph-code-badge">SOURCE</span>
             <button type="button" id="ngraph-code-close" class="btn-secondary" style="padding:2px 8px;font-size:11px;">Close</button>
           </div>
-          <div class="source-table-wrap" style="flex:1;overflow:auto;">
+          <div class="source-table-wrap" style="flex:1;min-height:0;overflow:auto;">
             <table class="cobol-code-table"><tbody id="ngraph-code-tbody"></tbody></table>
           </div>
         </div>
@@ -110,10 +116,14 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
       cy?.resize();
     });
 
-    graphCodeViewer = createCodeViewer({
+    graphCodeHost = createTabbedCodeHost({
       tbody: document.getElementById("ngraph-code-tbody"),
+      tabsEl: document.getElementById("ngraph-code-tabs"),
+      hideTabsWhenSingle: true,
       badgeEl: document.getElementById("ngraph-code-badge"),
       lineIdPrefix: "ngraph-line-",
+      getProgramIds: options.getProgramIds,
+      onSelectProgram: options.onSelectProgram,
     });
   }
 
@@ -276,8 +286,10 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
         const pane = document.getElementById("ngraph-code-pane");
         if (pane) pane.style.display = "flex";
         cy?.resize();
-        if (graphCodeViewer && d.start_line) {
-          graphCodeViewer.highlightLines(d.start_line, d.end_line || d.start_line, {
+        if (graphCodeHost && d.start_line) {
+          graphCodeHost.switchTab("__MAIN__", {
+            startLine: d.start_line,
+            endLine: d.end_line || d.start_line,
             badgeText: `[ROUTINE] ${d.label || d.id || ""}`,
           });
         }
@@ -285,8 +297,10 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
     }
 
     const pane = document.getElementById("ngraph-code-pane");
-    if (pane && pane.style.display !== "none" && graphCodeViewer && d.start_line) {
-      graphCodeViewer.highlightLines(d.start_line, d.end_line || d.start_line, {
+    if (pane && pane.style.display !== "none" && graphCodeHost && d.start_line) {
+      graphCodeHost.switchTab("__MAIN__", {
+        startLine: d.start_line,
+        endLine: d.end_line || d.start_line,
         badgeText: `[ROUTINE] ${d.label || d.id || ""}`,
       });
     }
@@ -322,10 +336,30 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
   return {
     isAvailable: () => typeof window.cytoscape === "function",
     toggleCodePane,
-    mount(container, payload, sourceText) {
+    mount(container, payload, sourceText, copybookSources = {}) {
       if (!container || !payload || typeof window.cytoscape !== "function") return false;
       buildShell(container);
-      graphCodeViewer?.setSource(sourceText || "");
+      const paraLocs: Record<string, ParagraphLocation> = {};
+      (payload.graph?.nodes || []).forEach((rawNode) => {
+        const n = rawNode as CyNodeData;
+        const name = String(n.label || n.id || "").toUpperCase();
+        if (name && typeof n.start_line === "number" && n.start_line > 0) {
+          paraLocs[name] = { start_line: n.start_line, end_line: n.end_line || n.start_line };
+        }
+      });
+      (payload.cytoElements || []).forEach((el) => {
+        const d = (el.data || {}) as CyNodeData;
+        const name = String(d.label || d.id || "").toUpperCase();
+        if (name && typeof d.start_line === "number" && d.start_line > 0 && !paraLocs[name]) {
+          paraLocs[name] = { start_line: d.start_line, end_line: d.end_line || d.start_line };
+        }
+      });
+      graphCodeHost?.setSources({
+        mainLabel: `${payload.graph?.program_id || "PROGRAM"}.cbl`,
+        mainSource: sourceText || "",
+        copybooks: copybookSources,
+        paragraphLocations: paraLocs,
+      });
 
       const g = payload.graph || {};
       const statsEl = document.getElementById("ngraph-stats");
