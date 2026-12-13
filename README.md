@@ -9,7 +9,7 @@
 
 **CobolScope** is a tool that turns COBOL programs into interactive call graphs, memory layout data dictionaries, and searchable static HTML documentation.
 
-Built on the native Rust [`cobol-rs`](https://github.com/GoudaCouda/cobol-rs) parser with a Python semantic engine, it runs completely locally with no JVM, database, or server requirements.
+Built on the native Rust [`cobol-rs`](https://github.com/GoudaCouda/cobol-rs) parser with a Python semantic engine, it runs completely locally with no database or server requirements.
 
 > **Live Demo**: [https://goudacouda.github.io/cobolscope/](https://goudacouda.github.io/cobolscope/)
 
@@ -19,73 +19,20 @@ Built on the native Rust [`cobol-rs`](https://github.com/GoudaCouda/cobol-rs) pa
 
 ---
 
-## What Does It Do?
+## Features
 
 
 - **Procedure Call Graphs**: Interactive hierarchy of routines, control flow, and branch targets.
 - **Memory Layout Dictionaries**: Exact byte offsets, field sizes, and `REDEFINES` overlays without doing the math by hand.
 - **JCL Job Pipelines & Dataset Lineage**: Parse batch JCL streams (`.jcl`, `.job`, `.cntl`), visual job step graphs, and cross-reference dataset producer/consumer chains.
 - **Portfolio Cross-Referencing**: Correlate JCL `EXEC PGM` steps to COBOL `PROGRAM-ID` routines, and `DD` statements to `SELECT ... ASSIGN` clauses.
-- **Split Code View (`Alt+C`)**: Jump straight from graph nodes or data dictionary rows to the source line, with identifier occurrence highlighting.
+- **Split Code View (`Alt+C`)**: Jump straight from graph nodes or data dictionary rows to the source line, with syntax highlighting, folding, `Ctrl+Click` navigation, and identifier highlighting.
 - **Dead Code Detection**: Pushdown reachability analyzer that flags uncalled paragraphs and stranded logic.
 - **Static Documentation Portal**: Point it at a directory of COBOL programs, copybooks, and JCL streams to generate a self-contained `index.html` website you can open directly in any browser.
 
 ---
 
-## The Default Way to Use it
-
-CobolScope is designed to be used with with **`--graph` and `--dict`** on a folder of programs or a single file to produce an interactive **HTML portal**:
-
-```bash
-# Recommended default: Generate Call Graphs, Data Dictionaries, and the Web Portal
-cobolscope path/to/cobol_folder/ -I path/to/copybooks/ --graph --dict -o docs_portal/
-```
-
-### What This Generates:
-1. **`docs_portal/index.html`**: A standalone documentation portal you can open in any browser (`open docs_portal/index.html` or double-click).
-2. **Interactive Call Graphs** for each program with functional clustering, zoom/pan controls, and split code inspection.
-3. **Binary Data Dictionaries** with live search, column sorting, type filtering, Where-Used cross-references, and sliding code drawers.
-4. **JCL Pipeline Graphs** showing job steps, input/output datasets (`DISP=SHR`, `DISP=MOD`, `DISP=NEW`), and COBOL execution links.
-5. **Portfolio Cross-References** mapping dataset flows across jobs and programs.
-6. **Syntax-Highlighted Source Code** with highlighting for selected words.
-7. **`docs_portal/manifest.json`**: Machine-readable metadata and program inventory.
-
-> 💡 **See the output**: Test the fully generated portal deployed on GitHub Pages based on IBM-Bank-Of-Z Open Source Code: **[https://goudacouda.github.io/cobolscope/](https://goudacouda.github.io/cobolscope/)**.
-
----
-
-## Feature Showcase
-
-### 1. Multi-Program Documentation Portal
-Browse all programs in a directory from a sidebar with routine counters, status badges, search filtering, and linkable URLs (e.g. `#program=INQCUST&tab=call_graph`).
-
-[![CobolScope Portal Overview](docs/images/portal_overview.png)](https://goudacouda.github.io/cobolscope/)
-
----
-
-### 2. Level-2 Procedure Call Graphs with Wide Split-Screen Code (`Alt+C`)
-Understand routine hierarchies. Graph nodes display complexity, statement counts, and directed control transfers. Press **`Alt+C`** or click **View Routine Code** to open the wide-aspect source code viewer centered on the selected procedure.
-
-![Call Graph Split Code](docs/gifs/call_graph_split_code.gif)
-
----
-
-### 3. Level-3 Intra-Procedural CFG Flowcharts
-Drill down into complex routines with branching logic (`IF`, `EVALUATE`, `PERFORM UNTIL`). By default it generates fine-grained statement-level flowcharts modeling decision diamonds, execution paths, loop iterations, and terminal exits.
-
-![Level 3 CFG Flowchart](docs/gifs/level3_cfg_flowchart.gif)
-
----
-
-### 4. Binary Data Dictionaries with Sliding Code Drawer
-Inspect field structures across `WORKING-STORAGE`, `LINKAGE`, and `FILE SECTION` with byte offsets, `REDEFINES` overlays, and Where-Used cross references. Click any variable row to slide open the code drawer with automatic line and variable occurrence highlighting.
-
-![Data Dictionary Split View](docs/gifs/data_dictionary_walkthrough.gif)
-
----
-
-
-## Quick Start
+## Installation
 
 Each CobolScope wheel bundles the native `cobol-rs` binary inside `cobolscope/bin/`, so there are no separate parser binaries or `PATH` entries to manage.
 
@@ -129,18 +76,29 @@ pip install -e .
 
 ---
 
-## How to Use CobolScope
+## Usage
 
 ### 1. Repository-Level Batch Processing (Recommended)
 
-Process an entire directory of COBOL programs in a single run:
+Run CobolScope with `--graph` and `--dict` on a folder of COBOL programs, copybooks, and JCL streams to generate a standalone interactive **HTML documentation portal**:
 
 ```bash
 # Full build with interactive call graphs, data dictionaries, and web portal
-cobolscope ./src/cobol -I ./src/copybooks --graph --dict -o ./dist/portal/
+cobolscope path/to/cobol_folder/ -I path/to/copybooks/ --graph --dict -o docs_portal/
 ```
 
-Open `./dist/portal/index.html` directly in your browser. No web server is required.
+Open `docs_portal/index.html` directly in any browser — no web server is required.
+
+#### What This Generates:
+1. **`docs_portal/index.html`**: A standalone documentation portal you can open in any browser (`open docs_portal/index.html` or double-click).
+2. **Interactive Call Graphs** for each program with functional clustering, zoom/pan controls, and split code inspection.
+3. **Binary Data Dictionaries** with live search, column sorting, type filtering, Where-Used cross-references, and tabbed copybook inspection.
+4. **JCL Pipeline Graphs** showing job steps, input/output datasets (`DISP=SHR`, `DISP=MOD`, `DISP=NEW`), and COBOL execution links.
+5. **Portfolio Cross-References** mapping dataset flows across jobs and programs.
+6. **Syntax-Highlighted Source Code** with `Ctrl+Click` navigation (`COPY`, `CALL`, `PERFORM`) and identifier highlighting.
+7. **`docs_portal/manifest.json`**: Machine-readable metadata and program inventory.
+
+> 💡 **See the output**: Test the fully generated portal deployed on GitHub Pages based on IBM-Bank-Of-Z Open Source Code: **[https://goudacouda.github.io/cobolscope/](https://goudacouda.github.io/cobolscope/)**.
 
 ---
 
@@ -200,6 +158,36 @@ cobolscope ./src/cobol --graph --dict -r cobolscope-rules.yaml -o ./dist/portal/
 
 ---
 
+## Feature Showcase
+
+### 1. Multi-Program Documentation Portal
+Browse all programs in a directory from a sidebar with routine counters, status badges, search filtering, and linkable URLs (e.g. `#program=INQCUST&tab=call_graph`).
+
+[![CobolScope Portal Overview](docs/images/portal_overview.png)](https://goudacouda.github.io/cobolscope/)
+
+---
+
+### 2. Level-2 Procedure Call Graphs with Wide Split-Screen Code (`Alt+C`)
+Understand routine hierarchies. Graph nodes display complexity, statement counts, and directed control transfers. Press **`Alt+C`** or click **View Routine Code** to open the wide-aspect source code viewer centered on the selected procedure.
+
+![Call Graph Split Code](docs/gifs/call_graph_split_code.gif)
+
+---
+
+### 3. Level-3 Intra-Procedural CFG Flowcharts
+Drill down into complex routines with branching logic (`IF`, `EVALUATE`, `PERFORM UNTIL`). By default it generates fine-grained statement-level flowcharts modeling decision diamonds, execution paths, loop iterations, and terminal exits.
+
+![Level 3 CFG Flowchart](docs/gifs/level3_cfg_flowchart.gif)
+
+---
+
+### 4. Binary Data Dictionaries with Sliding Code Drawer
+Inspect field structures across `WORKING-STORAGE`, `LINKAGE`, and `FILE SECTION` with byte offsets, `REDEFINES` overlays, and Where-Used cross references. Click any variable row to open the code viewer focused on its definition and usage.
+
+![Data Dictionary Split View](docs/gifs/data_dictionary_walkthrough.gif)
+
+---
+
 ## Architecture Overview
 
 CobolScope pairs a native Rust COBOL parser (`cobol-rs`) with a Python modeling and rendering pipeline:
@@ -232,7 +220,7 @@ flowchart LR
 - **Memory Layout Module (`cobolscope/dictionary.py`)**: Calculates exact starting byte offsets, group bounds, and memory overlays.
 - **Graph & CFG Module (`cobolscope/graph/`)**: Builds Level-2 procedure call graphs with functional clustering, Level-3 intra-procedural flowcharts, and JCL batch execution pipelines (`cobolscope/graph/jcl_graph.py`) using Cytoscape.js.
 - **Portfolio Linker Module (`cobolscope/portfolio/linker.py`)**: Correlates JCL job steps and dataset allocations with COBOL program execution and file definitions.
-- **Portal & HTML Generator Module (`cobolscope/portal.py`)**: Assembles static HTML, CSS, and vanilla JS into self-contained, documentation portals with zero external runtime dependencies.
+- **Portal & HTML Generator Module (`cobolscope/portal.py`)**: Assembles static HTML, CSS, and compiled TypeScript portal assets into self-contained documentation portals with zero external runtime dependencies.
 
 ---
 
