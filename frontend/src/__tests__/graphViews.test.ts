@@ -1,0 +1,107 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createCallGraphView } from "../views/CallGraphView";
+import { createJclPipelineView } from "../views/JclPipelineView";
+import type { CallGraphPayload, UnitPayload } from "../types/portal";
+
+function createMockCytoscapeFactory() {
+  const removeFn = vi.fn();
+  const addFn = vi.fn();
+  const resizeFn = vi.fn();
+  const fitFn = vi.fn();
+  const runFn = vi.fn();
+  const layoutFn = vi.fn(() => ({ run: runFn }));
+  const elementsFn = vi.fn(() => ({ remove: removeFn, length: 1, removeClass: vi.fn(), addClass: vi.fn() }));
+
+  const instance = {
+    on: vi.fn(),
+    batch: vi.fn((cb: () => void) => cb()),
+    elements: elementsFn,
+    add: addFn,
+    resize: resizeFn,
+    fit: fitFn,
+    layout: layoutFn,
+    nodes: vi.fn(() => ({ filter: () => ({ first: () => ({ length: 0 }) }) })),
+    center: vi.fn(),
+  };
+
+  const factory = vi.fn(() => instance);
+  return { factory, instance, removeFn, addFn, runFn };
+}
+
+describe("CallGraphView & JclPipelineView", () => {
+  beforeEach(() => {
+    document.body.innerHTML = `
+      <div id="native-graph-view"></div>
+      <div id="native-jcl-view"></div>
+    `;
+    delete window.cytoscape;
+  });
+
+  it("reports isAvailable() === false cleanly when cytoscape is missing", () => {
+    const cg = createCallGraphView({
+      getProgramIds: () => new Set(["PGMA"]),
+      onSelectProgram: vi.fn(),
+    });
+    expect(cg.isAvailable()).toBe(false);
+  });
+
+  it("reuses one persistent Cytoscape instance across consecutive program mounts", () => {
+    const mock = createMockCytoscapeFactory();
+    window.cytoscape = mock.factory;
+
+    const cg = createCallGraphView({
+      getProgramIds: () => new Set(["PGMA", "PGMB"]),
+      onSelectProgram: vi.fn(),
+    });
+    const container = document.getElementById("native-graph-view") as HTMLElement;
+
+    const payloadA: CallGraphPayload = {
+      graph: { program_id: "PGMA", nodes: [{ id: "A" }], edges: [] },
+      cytoElements: [{ data: { id: "A", label: "0000-MAIN" } }],
+      initialEnginePreference: "dagre",
+    };
+    const payloadB: CallGraphPayload = {
+      graph: { program_id: "PGMB", nodes: [{ id: "B1" }, { id: "B2" }], edges: [{ id: "e1" }] },
+      cytoElements: [{ data: { id: "B1", label: "1000-START" } }],
+      initialEnginePreference: "breadthfirst",
+    };
+
+    expect(cg.mount(container, payloadA, "000000 0000-MAIN.")).toBe(true);
+    expect(cg.mount(container, payloadB, "000000 1000-START.")).toBe(true);
+
+    // Cytoscape constructor called only once; elements swapped in-place
+    expect(mock.factory).toHaveBeenCalledTimes(1);
+    expect(mock.removeFn).toHaveBeenCalledTimes(2);
+    expect(mock.addFn).toHaveBeenCalledTimes(2);
+    expect(document.getElementById("ngraph-stats")?.textContent).toContain("2 routines");
+  });
+
+  it("renders JCL steps table and triggers onSelectProgram for known COBOL programs", () => {
+    const onSelectProgram = vi.fn();
+    const jclView = createJclPipelineView({
+      getProgramIds: () => new Set(["PGMA"]),
+      onSelectProgram,
+    });
+    const container = document.getElementById("native-jcl-view") as HTMLElement;
+    const payload: UnitPayload = {
+      unit_type: "job",
+      job_name: "NIGHTLY",
+      jcl_model: {
+        job_name: "NIGHTLY",
+        steps: [
+          {
+            step_name: "STEP01",
+            target: "PGMA",
+            dd_statements: [{ ddname: "INFILE", dsn: "PROD.CUST", disp: ["SHR"] }],
+          },
+        ],
+      },
+    };
+
+    expect(jclView.mount(container, payload, "jcl_steps")).toBe(true);
+    const btn = document.querySelector("#njcl-steps-tbody .conn-pill") as HTMLButtonElement;
+    expect(btn?.textContent).toBe("PGMA");
+    btn.click();
+    expect(onSelectProgram).toHaveBeenCalledWith("PGMA");
+  });
+});
