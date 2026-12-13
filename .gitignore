@@ -28,3 +28,4 @@ new_site/
 .scratch/
 *.db
 cobolscope/bin/
+node_modules/

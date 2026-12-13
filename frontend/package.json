@@ -1,9 +1,15 @@
 {
   "name": "cobolscope-frontend",
   "version": "0.1.0",
-  "description": "Frontend visualization runtime for CobolScope COBOL call graphs, CFGs, and data dictionaries.",
+  "private": true,
+  "type": "module",
+  "description": "TypeScript + Vite frontend runtime for CobolScope documentation portal.",
   "scripts": {
-    "build": "node build.js"
+    "dev": "vite build --watch",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "legacy-bundle": "node build.js"
   },
   "keywords": [
     "cobol",
@@ -13,5 +19,11 @@
     "dagre"
   ],
   "author": "CobolScope",
-  "license": "Apache-2.0"
+  "license": "Apache-2.0",
+  "devDependencies": {
+    "jsdom": "^26.1.0",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.0",
+    "vitest": "^3.0.8"
+  }
 }

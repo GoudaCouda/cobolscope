@@ -1,0 +1,30 @@
+import { resolve } from "node:path";
+import { defineConfig } from "vitest/config";
+
+export default defineConfig({
+  build: {
+    outDir: resolve(__dirname, "../cobolscope/templates/assets"),
+    emptyOutDir: false,
+    cssCodeSplit: false,
+    lib: {
+      entry: resolve(__dirname, "src/main.ts"),
+      name: "CobolScopePortal",
+      formats: ["iife"],
+      fileName: () => "portal.bundle.js",
+    },
+    rollupOptions: {
+      output: {
+        assetFileNames: (assetInfo) => {
+          if (assetInfo.name && assetInfo.name.endsWith(".css")) {
+            return "portal.css";
+          }
+          return "[name][extname]";
+        },
+      },
+    },
+  },
+  test: {
+    environment: "jsdom",
+    include: ["src/__tests__/**/*.test.ts"],
+  },
+});
