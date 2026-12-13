@@ -490,11 +490,18 @@ export function adaptIrToUnitPayload(
 
   const totalParagraphs = (ir.paragraphs || []).length;
 
+  const encodedId = encodeURIComponent(programId);
   const programEntry: ProgramEntry = {
     program_id: programId,
     status: "SUCCESS",
     total_paragraphs: totalParagraphs,
     total_statements: totalStatements,
+    artifacts: {
+      unit_data: `data/${programId}.js`,
+      call_graph: `#program=${encodedId}&tab=call_graph`,
+      source: `#program=${encodedId}&tab=source`,
+      data_dictionary: `#program=${encodedId}&tab=data_dictionary`,
+    },
   };
 
   const unitPayload: UnitPayload = {

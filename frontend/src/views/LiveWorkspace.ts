@@ -354,6 +354,7 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
   }
 
   function scheduleEditorReparse(sourceText: string): void {
+    if (!sandboxActive) return;
     if (debounceTimer) clearTimeout(debounceTimer);
     debounceTimer = setTimeout(() => {
       void parseSingleEditorSource(sourceText, activeEditorSourceName);
@@ -468,7 +469,7 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
     formatSelect.value = editorFormat;
     formatSelect.onchange = () => {
       editorFormat = formatSelect.value === "free" ? "free" : "fixed";
-      if (editorViewer) {
+      if (sandboxActive && editorViewer) {
         void parseSingleEditorSource(editorViewer.getSource(), activeEditorSourceName);
       }
     };
@@ -642,6 +643,10 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
   function exitSandbox(): void {
     if (!sandboxActive) return;
     sandboxActive = false;
+    if (debounceTimer) {
+      clearTimeout(debounceTimer);
+      debounceTimer = null;
+    }
     updateToggleState();
     drawerHostEl.style.display = "none";
 

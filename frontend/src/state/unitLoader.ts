@@ -13,6 +13,15 @@ export interface UnitLoader {
   setCachedSource: (key: string, source: string) => void;
 }
 
+const pendingCopybooks: Array<Record<string, string>> = [];
+if (typeof window !== "undefined" && !window.__COBOLSCOPE_LOAD_COPYBOOKS__) {
+  window.__COBOLSCOPE_LOAD_COPYBOOKS__ = (copybooks: Record<string, string>) => {
+    if (copybooks && typeof copybooks === "object") {
+      pendingCopybooks.push(copybooks);
+    }
+  };
+}
+
 export function createUnitLoader(doc: Document = document): UnitLoader {
   const unitCache = new Map<string, UnitPayload>();
   const unitPending = new Map<string, Array<(payload: UnitPayload | null) => void>>();
@@ -74,6 +83,12 @@ export function createUnitLoader(doc: Document = document): UnitLoader {
   if (typeof window !== "undefined") {
     window.__COBOLSCOPE_LOAD_UNIT__ = registerUnit;
     window.__COBOLSCOPE_LOAD_COPYBOOKS__ = registerCopybooks;
+    while (pendingCopybooks.length > 0) {
+      const batch = pendingCopybooks.shift();
+      if (batch) {
+        registerCopybooks(batch);
+      }
+    }
   }
 
   function loadUnit(unitKey: string, unitDataUrl?: string): Promise<UnitPayload | null> {
