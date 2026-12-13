@@ -1,0 +1,4 @@
+      * The source map should start on the declaration below.
+           EXEC SQL DECLARE INVENTORY TABLE
+              ( ID INTEGER NOT NULL )
+           END-EXEC.

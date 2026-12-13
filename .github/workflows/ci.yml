@@ -16,10 +16,10 @@ jobs:
         with:
           python-version: "3.11"
 
-      - uses: actions/setup-java@v4
-        with:
-          distribution: "temurin"
-          java-version: "17"
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Stage native cobol-rs parser binary
+        run: python scripts/build_native.py
 
       - name: Install dependencies
         run: |
@@ -31,4 +31,4 @@ jobs:
 
       - name: Architecture & Unit Tests
         run: |
-          pytest tests/test_architecture_lints.py tests/test_candidate1_dataflow_and_aliases.py tests/test_candidate2_portfolio_lineage.py tests/test_candidate3_subsystems_db2_adabas.py tests/test_candidate4_blast_radius_and_store.py tests/test_candidate5_pic_and_code_viewer.py tests/test_candidate6_portal_views.py tests/test_dialect_and_error_diagnostics.py tests/test_portal_ui_and_cli_fixes.py -q
+          pytest tests/test_architecture_lints.py tests/test_native_parser.py tests/test_parser_runner_native.py tests/test_parser_sll_fallback.py tests/test_candidate1_dataflow_and_aliases.py tests/test_candidate2_portfolio_lineage.py tests/test_candidate3_subsystems_db2_adabas.py tests/test_candidate4_blast_radius_and_store.py tests/test_candidate5_pic_and_code_viewer.py tests/test_candidate6_portal_views.py tests/test_dialect_and_error_diagnostics.py tests/test_portal_ui_and_cli_fixes.py -q

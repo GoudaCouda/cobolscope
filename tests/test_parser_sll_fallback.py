@@ -28,7 +28,6 @@ class TestParserSllFallback(unittest.TestCase):
             file_path,
             copybook_dirs=[self.copy_dir],
             format="FIXED",
-            extra_java_args=["-Dcobolscope.profile=true"],
         )
         self.assertEqual(res["programId"], "DELACC")
         self.assertTrue(len(res["dataDictionary"]["workingStorageSection"]) > 0)
@@ -43,7 +42,6 @@ class TestParserSllFallback(unittest.TestCase):
             file_path,
             copybook_dirs=[self.copy_dir],
             format="FIXED",
-            extra_java_args=["-Dcobolscope.profile=true"],
         )
         self.assertEqual(res["programId"], "XFRFUN")
         self.assertTrue(len(res["dataDictionary"]["workingStorageSection"]) > 0)

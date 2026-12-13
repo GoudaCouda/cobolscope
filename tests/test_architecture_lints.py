@@ -8,7 +8,7 @@ Enforces:
   `gnucobol_runner.py`, `invariants.py`) reside strictly under `tests/harness/`.
 - Synthetic test fixtures (`TEST-*.cbl`, `*.listing.txt`) reside under `tests/fixtures/`.
 - `cobolscope/models` is a package (no stale `cobolscope/models.py`) and Java
-  ProLeap extractors + ASG auditor remain present.
+  artifacts (`java/`, `cobolscope/lib/*.jar`) are removed in favor of `cobol-rs`.
 """
 
 from __future__ import annotations
@@ -16,7 +16,6 @@ from __future__ import annotations
 import ast
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -112,19 +111,14 @@ def test_fixtures_reside_in_tests_fixtures() -> None:
         assert not bad_examples, f"Synthetic TEST-* fixtures found in examples/: {bad_examples}"
 
 
-def test_models_package_and_proleap_extractors_present() -> None:
+def test_models_package_and_native_parser_configured() -> None:
+    from cobolscope.parser import find_native_parser
+
     assert (PROD_DIR / "models").is_dir(), "cobolscope/models/ package must exist"
     assert not (PROD_DIR / "models.py").exists(), "Stale cobolscope/models.py must not exist"
-
-    required_java = [
-        REPO_ROOT / "java" / "IrModel.java",
-        REPO_ROOT / "java" / "DataDivisionExtractor.java",
-        REPO_ROOT / "java" / "ProcedureDivisionExtractor.java",
-        REPO_ROOT / "java" / "StatementMapper.java",
-        REPO_ROOT / "java" / "AsgSemanticAuditor.java",
-    ]
-    missing_java = [p.relative_to(REPO_ROOT).as_posix() for p in required_java if not p.is_file()]
-    assert not missing_java, f"Missing Java ProLeap extractor files: {missing_java}"
+    assert not (REPO_ROOT / "java").exists(), "Legacy java/ directory must remain removed"
+    assert not (PROD_DIR / "lib").exists(), "Legacy cobolscope/lib/ JAR directory must remain removed"
+    assert find_native_parser().is_file(), "Staged native cobol-rs binary must be discoverable"
 
 
 def test_ruff_f821_undefined_names_clean() -> None:

@@ -13,14 +13,7 @@ import time
 from pathlib import Path
 from typing import List, Optional, Sequence
 
-from cobolscope.parser import (
-    VALID_FORMATS,
-    check_java_available,
-    find_jar,
-    find_runner_classpath,
-    parse,
-    parse_batch,
-)
+from cobolscope.parser import VALID_FORMATS, parse
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
@@ -329,62 +322,17 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help=argparse.SUPPRESS,
     )
     parser.add_argument(
-        "--jar",
-        help=argparse.SUPPRESS,
-    )
-    parser.add_argument(
-        "--runner-cp",
-        help=argparse.SUPPRESS,
-    )
-    parser.add_argument(
-        "--java-exe",
-        default="java",
-        help=argparse.SUPPRESS,
-    )
-    parser.add_argument(
-        "--java-opt",
-        action="append",
-        dest="java_opts",
-        default=[],
-        metavar="OPT",
-        help="Custom JVM argument passed to Java subprocess (e.g. -Xmx4g). Repeatable.",
-    )
-    parser.add_argument(
-        "--profile-jfr",
-        dest="profile_jfr",
+        "--native-parser",
         metavar="PATH",
-        help="Record Java Flight Recorder (JFR) profile during ProLeap parsing to specified file.",
-    )
-    parser.add_argument(
-        "--java-arg",
-        action="append",
-        dest="java_args",
-        metavar="ARG",
-        help=argparse.SUPPRESS,
+        help="Path to a custom cobol-rs native parser executable (defaults to bundled binary).",
     )
 
     return parser
 
 
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
-    """Parses command line arguments, normalizing JVM option flags with dashed values."""
-    if argv is None:
-        raw_args = list(sys.argv[1:])
-    else:
-        raw_args = list(argv)
-
-    normalized: List[str] = []
-    i = 0
-    while i < len(raw_args):
-        arg = raw_args[i]
-        if arg in ("--java-opt", "--java-arg") and i + 1 < len(raw_args) and not raw_args[i + 1].startswith("--"):
-            normalized.append(f"{arg}={raw_args[i + 1]}")
-            i += 2
-        else:
-            normalized.append(arg)
-            i += 1
-
-    return build_arg_parser().parse_args(normalized)
+    """Parses command line arguments."""
+    return build_arg_parser().parse_args(list(argv) if argv is not None else None)
 
 
 def _write_output(content: str | bytes, output_path: Optional[str]) -> None:
@@ -446,10 +394,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                         copybook_dirs=args.copybook_dirs,
                         copybook_exts=args.copybook_exts,
                         ignore_syntax_errors=args.ignore_syntax_errors,
-                        jar_path=args.jar,
-                        runner_cp=args.runner_cp,
-                        java_exe=args.java_exe,
-                        extra_java_args=args.java_args,
+                        native_parser=args.native_parser,
                     )
                     scan_models.append(ProgramModel.from_dict(raw_dict))
                 except Exception as e:

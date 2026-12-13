@@ -1,0 +1,16 @@
+       PROCESS CICS,NODYNAM,NSYMBOL(NATIONAL),TRUNC(STD)
+       CBL SQL
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. COPY-FORMS.
+       DATA DIVISION.
+       LOCAL-STORAGE SECTION.
+       01 LocalRecord.
+           COPY FORMS-ROW REPLACING "ACCOUNT" BY "ACCOUNT2".
+       01 TailField PIC X.
+       LINKAGE SECTION.
+       01 LinkRecord.
+           COPY FORMS-ROW REPLACING OldName BY LinkName.
+       PROCEDURE DIVISION USING LinkRecord.
+       MAIN-PARA.
+           DISPLAY LinkName.
+           GOBACK.

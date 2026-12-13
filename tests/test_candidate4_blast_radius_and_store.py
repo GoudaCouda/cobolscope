@@ -303,10 +303,6 @@ class Candidate4BlastRadiusAndStoreTests(unittest.TestCase):
                 copybook_dirs=[str(cpy_dir)],
                 copybook_exts=None,
                 ignore_syntax_errors=False,
-                jar=None,
-                runner_cp=None,
-                java_exe=None,
-                java_args=None,
             )
             exit_code = run_batch_directory(src_dir, args)
             self.assertEqual(exit_code, 0)

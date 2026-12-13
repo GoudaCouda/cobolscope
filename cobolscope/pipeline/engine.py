@@ -218,6 +218,7 @@ class AnalysisPipeline:
                 cache_dir = out_dir / ".cache"
             else:
                 cache_dir = Path(".cache").resolve()
+        native_parser = self.config.native_parser
         cache_manager = CacheManager(cache_dir=cache_dir, enabled=not self.config.no_cache)
         if self.config.clear_cache:
             cache_manager.clear_cache()
@@ -225,6 +226,11 @@ class AnalysisPipeline:
 
         # 4. Parsing COBOL sources
         parser_config = {
+            "parser": (
+                f"native:{Path(native_parser).resolve()}"
+                if native_parser is not None
+                else "native:bundled"
+            ),
             "format": self.config.format,
             "copybook_dirs": [str(Path(d).resolve()) for d in self.config.copybook_dirs],
             "copybook_exts": list(self.config.copybook_exts),
@@ -248,7 +254,7 @@ class AnalysisPipeline:
             program_results[prog_id] = prog_res
             hydrated_programs.append(model)
         elif is_batch:
-            # Batch parsing with JVM batch bridge and CAS cache
+            # Batch parsing with native parallel manifest runner and CAS cache
             batch_ir_paths: Dict[str, Path] = {}
             if cobol_files:
                 dirty_files, batch_ir_paths = cache_manager.filter_dirty_files(
@@ -271,7 +277,7 @@ class AnalysisPipeline:
                     else:
                         emit(
                             ProgressEventType.PARSE_STARTED,
-                            "Parsing COBOL sources via single-JVM ProLeap bridge (streaming)...",
+                            "Parsing COBOL sources via cobol-rs native parser...",
                         )
 
                     parse_start = time.perf_counter()
@@ -284,7 +290,7 @@ class AnalysisPipeline:
                         elif line.startswith("WARNING: "):
                             emit(ProgressEventType.LOG_MESSAGE, f"[WARN] {line[len('WARNING: '):]}", level="WARNING")
                         else:
-                            emit(ProgressEventType.LOG_MESSAGE, f"[Java {channel}] {line}", level="VERBOSE")
+                            emit(ProgressEventType.LOG_MESSAGE, f"[Parser {channel}] {line}", level="VERBOSE")
 
                     freshly_parsed = parse_batch(
                         input_files=dirty_files,
@@ -293,17 +299,14 @@ class AnalysisPipeline:
                         copybook_dirs=self.config.copybook_dirs if self.config.copybook_dirs else None,
                         copybook_exts=self.config.copybook_exts if self.config.copybook_exts else None,
                         ignore_syntax_errors=self.config.ignore_syntax_errors,
-                        jar_path=self.config.jar_path,
-                        runner_cp=self.config.runner_cp,
-                        java_exe=self.config.java_exe,
-                        extra_java_args=self.config.java_args,
                         on_progress=on_parser_bridge_progress,
-                        profile_jfr=self.config.profile_jfr,
+                        native_parser=native_parser,
                     )
                     parse_dur = (time.perf_counter() - parse_start) * 1000
                     emit(
                         ProgressEventType.LOG_MESSAGE,
-                        f"Java batch parsing completed in {parse_dur:.2f} ms ({len(freshly_parsed)}/{len(dirty_files)} parsed)",
+                        f"Native batch parsing completed in {parse_dur:.2f} ms "
+                        f"({len(freshly_parsed)}/{len(dirty_files)} parsed)",
                     )
                     for src_k, json_p in freshly_parsed.items():
                         cache_manager.store_cached_ir(src_k, json_p, parser_config)
@@ -311,7 +314,7 @@ class AnalysisPipeline:
                 else:
                     emit(
                         ProgressEventType.CACHE_EVALUATED,
-                        f"All {len(cobol_files)} COBOL sources up-to-date in cache. Bypassing Java ProLeap parse.",
+                        f"All {len(cobol_files)} COBOL sources up-to-date in cache. Bypassing parse.",
                         payload={"cached": len(cobol_files), "dirty": 0},
                     )
 
@@ -324,7 +327,7 @@ class AnalysisPipeline:
                         program_id=c_file.stem,
                         source_path=c_file,
                         status="FAILED",
-                        error="Failed during Java AST extraction or missing copybook",
+                        error="Failed during COBOL AST extraction or missing copybook",
                     )
                     program_results[c_file.stem] = p_res
                     continue
@@ -364,12 +367,8 @@ class AnalysisPipeline:
                     copybook_dirs=self.config.copybook_dirs if self.config.copybook_dirs else None,
                     copybook_exts=self.config.copybook_exts if self.config.copybook_exts else None,
                     ignore_syntax_errors=self.config.ignore_syntax_errors,
-                    jar_path=self.config.jar_path,
-                    runner_cp=self.config.runner_cp,
-                    java_exe=self.config.java_exe,
-                    extra_java_args=self.config.java_args,
                     cache_manager=cache_manager,
-                    profile_jfr=self.config.profile_jfr,
+                    native_parser=native_parser,
                 )
                 m = ProgramModel.from_dict(raw_dict)
                 pid = m.program_id or c_file.stem

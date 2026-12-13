@@ -24,7 +24,6 @@ classifiers = [
 
 [project.scripts]
 cobolscope = "cobolscope.cli:main"
-proleap = "cobolscope.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["."]
@@ -35,7 +34,7 @@ cobolscope = [
     "templates/*.j2",
     "templates/**/*.j2",
     "templates/assets/*",
-    "lib/*.jar",
+    "bin/*",
 ]
 
 [tool.ruff]

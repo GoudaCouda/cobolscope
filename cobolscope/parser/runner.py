@@ -1,9 +1,14 @@
 """
-cobolscope.parser.runner - Java subprocess runner and classpath resolver for ProLeap parser.
+cobolscope.parser.runner - Native Rust parser subprocess runner and manifest batching.
 """
 
+from __future__ import annotations
+
+import functools
+import hashlib
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -11,114 +16,83 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Union
 
 VALID_FORMATS = ("FIXED", "TANDEM", "VARIABLE")
-JAVA_MAIN_CLASS = "ProLeapCliRunner"
+_NATIVE_EXE_NAMES = (
+    ("cobol-rs.exe", "cobolscope-parser.exe")
+    if os.name == "nt"
+    else ("cobol-rs", "cobolscope-parser")
+)
 
-# Tuned JVM defaults to prevent heap re-allocation and GC stalls during heavy AST construction
-DEFAULT_JAVA_ARGS = ["-Xms2g", "-Xmx4g", "-XX:+UseG1GC"]
 
+def find_native_parser(explicit_parser: Optional[Union[str, Path]] = None) -> Path:
+    """Locate the cobol-rs native parser executable.
 
-def resolve_java_args(extra_java_args: Optional[List[str]] = None) -> List[str]:
+    Resolution order:
+    1. Explicit path argument (`--native-parser`)
+    2. `COBOLSCOPE_NATIVE_PARSER` environment variable
+    3. Bundled binary in `cobolscope/bin/`
+    4. Executable on `PATH`
     """
-    Resolves the complete list of JVM arguments for ProLeap subprocess execution.
-    Merges DEFAULT_JAVA_ARGS with COBOLSCOPE_JAVA_ARGS (environment variable)
-    and any caller-specified extra_java_args.
-    """
-    resolved: List[str] = list(DEFAULT_JAVA_ARGS)
-    env_args = os.environ.get("COBOLSCOPE_JAVA_ARGS", "").strip()
-    if env_args:
-        resolved.extend(env_args.split())
-    if extra_java_args:
-        resolved.extend(extra_java_args)
-    return resolved
+    if explicit_parser is not None:
+        return Path(explicit_parser).resolve(strict=True)
 
-
-def build_jfr_args(profile_jfr: Optional[Union[str, Path]] = None) -> List[str]:
-    """Constructs Java Flight Recorder (JFR) JVM startup arguments if profile_jfr is specified."""
-    if not profile_jfr:
-        return []
-    p = Path(profile_jfr).resolve()
-    p.parent.mkdir(parents=True, exist_ok=True)
-    return [f"-XX:StartFlightRecording=filename={p},settings=profile"]
-
-
-
-def find_jar(explicit_jar: Optional[Union[str, Path]] = None) -> Path:
-    """Locate the proleap-cobol-parser jar."""
-    if explicit_jar:
-        jar_path = Path(explicit_jar)
-        if not jar_path.exists():
-            raise FileNotFoundError(f"Specified jar not found: {jar_path}")
-        return jar_path
-
-    env_jar = os.environ.get("PROLEAP_JAR")
-    if env_jar and Path(env_jar).exists():
-        return Path(env_jar)
+    env_parser = os.environ.get("COBOLSCOPE_NATIVE_PARSER", "").strip()
+    if env_parser:
+        return Path(env_parser).resolve(strict=True)
 
     pkg_dir = Path(__file__).resolve().parent.parent
-    candidates = [
-        pkg_dir / "lib" / "proleap-cobol-parser.jar",
-        pkg_dir / "proleap-cobol-parser.jar",
-        pkg_dir.parent / "lib" / "proleap-cobol-parser.jar",
-        pkg_dir.parent / "lib" / "proleap-fat.jar",
-    ]
-    for cand in candidates:
-        if cand.exists():
-            return cand
+    for exe_name in _NATIVE_EXE_NAMES:
+        for cand in (pkg_dir / "bin" / exe_name, pkg_dir.parent / "cobol-rs" / "target" / "release" / exe_name):
+            if cand.is_file():
+                return cand.resolve()
+
+    for exe_name in _NATIVE_EXE_NAMES:
+        on_path = shutil.which(exe_name)
+        if on_path:
+            return Path(on_path).resolve()
 
     raise FileNotFoundError(
-        "Could not locate proleap-cobol-parser.jar. "
-        "Provide it via --jar, the PROLEAP_JAR environment variable, "
-        "or place it in the ./lib or cobolscope/lib directory."
+        "Could not locate cobol-rs native parser executable. "
+        "Run scripts/build_native.py, set COBOLSCOPE_NATIVE_PARSER, "
+        "or pass --native-parser."
     )
 
 
-def find_runner_classpath(explicit_cp: Optional[Union[str, Path]] = None) -> Optional[Path]:
-    """Locate the directory containing ProLeapCliRunner.class if not bundled in jar."""
-    if explicit_cp:
-        cp_path = Path(explicit_cp)
-        if not cp_path.exists():
-            raise FileNotFoundError(f"Specified runner classpath not found: {cp_path}")
-        return cp_path
-
-    env_cp = os.environ.get("PROLEAP_RUNNER_CP")
-    if env_cp and Path(env_cp).exists():
-        return Path(env_cp)
-
-    pkg_dir = Path(__file__).resolve().parent.parent
-    candidates = [
-        pkg_dir / "lib",
-        pkg_dir.parent / "lib",
-    ]
-    for cand in candidates:
-        if cand.exists() and (cand / "ProLeapCliRunner.class").exists():
-            return cand
-
-    return None
+@functools.lru_cache(maxsize=8)
+def _binary_fingerprint(resolved_path: Path, size: int, mtime_ns: int) -> str:
+    hasher = hashlib.sha256()
+    with open(resolved_path, "rb") as f:
+        while chunk := f.read(65536):
+            hasher.update(chunk)
+    return hasher.hexdigest()
 
 
-def check_java_available(java_exe: str = "java") -> None:
-    """Verify that a Java runtime is on the PATH."""
-    try:
-        subprocess.run(
-            [java_exe, "-version"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=True,
+def _parser_identity(executable: Path) -> str:
+    stat = executable.stat()
+    digest = _binary_fingerprint(executable, stat.st_size, stat.st_mtime_ns)
+    return f"cobol-rs:{executable.name}:{digest[:16]}"
+
+
+def _parse_native(
+    executable: Path,
+    source: Path,
+    format: str,
+    copybook_dirs: Optional[List[Union[str, Path]]],
+    copybook_exts: Optional[List[str]],
+    ignore_syntax_errors: bool,
+) -> Dict[str, Any]:
+    cmd = [str(executable), str(source), "--format", format]
+    for directory in copybook_dirs or []:
+        cmd.extend(["-I", str(Path(directory).resolve())])
+    if copybook_exts:
+        cmd.extend(["--copybook-ext", ",".join(copybook_exts)])
+    if ignore_syntax_errors:
+        cmd.append("--ignore-syntax-errors")
+    result = subprocess.run(cmd, capture_output=True, encoding="utf-8")
+    if result.returncode != 0 or not result.stdout.strip():
+        raise RuntimeError(
+            f"Native COBOL parser failed: {result.stderr.strip() or result.returncode}"
         )
-    except (subprocess.CalledProcessError, FileNotFoundError):
-        raise EnvironmentError(
-            "Java runtime not found. Please install Java (JRE/JDK 17+) "
-            "and ensure 'java' is on your PATH."
-        )
-
-
-def build_classpath(runner_dir: Optional[Path], jar_path: Path) -> str:
-    """Construct classpath with runner class directory before or with the jar."""
-    if runner_dir and runner_dir.exists():
-        sep = ";" if os.name == "nt" else ":"
-        return f"{runner_dir}{sep}{jar_path}"
-    return str(jar_path)
-
+    return json.loads(result.stdout)
 
 
 def parse(
@@ -127,31 +101,10 @@ def parse(
     copybook_dirs: Optional[List[Union[str, Path]]] = None,
     copybook_exts: Optional[List[str]] = None,
     ignore_syntax_errors: bool = False,
-    jar_path: Optional[Union[str, Path]] = None,
-    runner_cp: Optional[Union[str, Path]] = None,
-    java_exe: str = "java",
-    extra_java_args: Optional[List[str]] = None,
     cache_manager: Optional[Any] = None,
-    profile_jfr: Optional[Union[str, Path]] = None,
+    native_parser: Optional[Union[str, Path]] = None,
 ) -> Dict[str, Any]:
-    """
-    Parse a COBOL source file and return the Canonical IR representation as a Python dict.
-
-    Args:
-        input_file: Path to COBOL file.
-        format: COBOL source format ("FIXED", "TANDEM", or "VARIABLE").
-        copybook_dirs: Optional list of directories containing copybooks.
-        copybook_exts: Optional list of file extensions for copybooks.
-        ignore_syntax_errors: Whether to ignore minor syntax errors during parsing.
-        jar_path: Optional path to proleap jar.
-        runner_cp: Optional path to compiled ProLeapCliRunner directory.
-        java_exe: Java executable name/path.
-        extra_java_args: Optional list of JVM options (e.g. ['-Xmx2g']).
-        cache_manager: Optional CacheManager instance to check/store cached IR.
-
-    Returns:
-        Dict containing programId, dataDictionary, sections, and paragraphs.
-    """
+    """Parse a COBOL source file and return Canonical IR v3 as a Python dict."""
     file_path = Path(input_file).resolve()
     if not file_path.exists():
         raise FileNotFoundError(f"Input file not found: {file_path}")
@@ -160,7 +113,9 @@ def parse(
     if fmt not in VALID_FORMATS:
         raise ValueError(f"Invalid format '{format}'. Must be one of {VALID_FORMATS}")
 
+    executable = find_native_parser(native_parser)
     config = {
+        "parser": _parser_identity(executable),
         "format": fmt,
         "copybook_dirs": [str(Path(d).resolve()) for d in copybook_dirs] if copybook_dirs else [],
         "copybook_exts": list(copybook_exts) if copybook_exts else [],
@@ -176,56 +131,22 @@ def parse(
             except Exception:
                 pass
 
-    check_java_available(java_exe)
-    resolved_jar = find_jar(jar_path)
-    resolved_cp = find_runner_classpath(runner_cp)
-    classpath = build_classpath(resolved_cp, resolved_jar)
+    data = _parse_native(
+        executable, file_path, fmt, copybook_dirs, copybook_exts, ignore_syntax_errors
+    )
 
-    # Use a temp file for JSON output to avoid pipe buffer issues with large ASTs
-    with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as tmp_file:
-        tmp_output_path = Path(tmp_file.name)
-
-    try:
-        final_java_args = resolve_java_args(extra_java_args)
-        final_java_args.extend(build_jfr_args(profile_jfr))
-
-        cmd = [java_exe]
-        cmd.extend(final_java_args)
-        cmd.extend(["-cp", classpath, JAVA_MAIN_CLASS, str(file_path), fmt, str(tmp_output_path)])
-
-        if copybook_dirs:
-            for cp_dir in copybook_dirs:
-                cmd.extend(["-I", str(Path(cp_dir).resolve())])
-        if copybook_exts:
-            cmd.extend(["--copybook-ext", ",".join(copybook_exts)])
-        if ignore_syntax_errors:
-            cmd.append("--ignore-syntax-errors")
-
-        result = subprocess.run(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-
-        if result.returncode != 0:
-            err_msg = result.stderr.strip() or result.stdout.strip()
-            raise RuntimeError(f"ProLeap parser failed (exit code {result.returncode}):\n{err_msg}")
-
-        with open(tmp_output_path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-
-        if cache_manager and getattr(cache_manager, "enabled", False):
+    if cache_manager and getattr(cache_manager, "enabled", False):
+        with tempfile.NamedTemporaryFile(
+            mode="w", suffix=".json", encoding="utf-8", delete=False
+        ) as tmp_file:
+            tmp_output_path = Path(tmp_file.name)
+            json.dump(data, tmp_file)
+        try:
             cache_manager.store_cached_ir(file_path, tmp_output_path, config)
+        finally:
+            tmp_output_path.unlink(missing_ok=True)
 
-        return data
-
-    finally:
-        if tmp_output_path.exists():
-            try:
-                os.remove(tmp_output_path)
-            except OSError:
-                pass
+    return data
 
 
 def parse_batch(
@@ -235,32 +156,10 @@ def parse_batch(
     copybook_dirs: Optional[List[Union[str, Path]]] = None,
     copybook_exts: Optional[List[str]] = None,
     ignore_syntax_errors: bool = False,
-    jar_path: Optional[Union[str, Path]] = None,
-    runner_cp: Optional[Union[str, Path]] = None,
-    java_exe: str = "java",
-    extra_java_args: Optional[List[str]] = None,
     on_progress: Optional[Callable[[str, str], None]] = None,
-    profile_jfr: Optional[Union[str, Path]] = None,
+    native_parser: Optional[Union[str, Path]] = None,
 ) -> Dict[str, Path]:
-    """
-    Parse multiple COBOL source files in a single JVM run and write Canonical IR JSON files.
-
-    Args:
-        input_files: List of file paths to parse.
-        output_dir: Destination folder to write parsed JSON files.
-        format: COBOL source format ("FIXED", "TANDEM", or "VARIABLE").
-        copybook_dirs: Optional list of directories containing copybooks.
-        copybook_exts: Optional list of file extensions for copybooks.
-        ignore_syntax_errors: Whether to ignore minor syntax errors.
-        jar_path: Optional path to proleap jar.
-        runner_cp: Optional path to compiled ProLeapCliRunner directory.
-        java_exe: Java executable name/path.
-        extra_java_args: Optional list of JVM options.
-        on_progress: Optional callback invoked with (channel, line) as progress updates arrive in real-time.
-
-    Returns:
-        Dict mapping source file path string to generated output JSON Path.
-    """
+    """Parse multiple COBOL source files in parallel via cobol-rs --manifest mode."""
     if not input_files:
         return {}
 
@@ -268,37 +167,33 @@ def parse_batch(
     if fmt not in VALID_FORMATS:
         raise ValueError(f"Invalid format '{format}'. Must be one of {VALID_FORMATS}")
 
-    check_java_available(java_exe)
-    resolved_jar = find_jar(jar_path)
-    resolved_cp = find_runner_classpath(runner_cp)
-    classpath = build_classpath(resolved_cp, resolved_jar)
-
+    executable = find_native_parser(native_parser)
     out_path = Path(output_dir).resolve()
     out_path.mkdir(parents=True, exist_ok=True)
 
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".txt", delete=False, encoding="utf-8") as manifest_file:
-        for f in input_files:
-            p = Path(f).resolve()
-            if p.exists():
-                manifest_file.write(str(p) + "\n")
+    unique_sources = list(dict.fromkeys(Path(f).resolve() for f in input_files if Path(f).resolve().exists()))
+    if not unique_sources:
+        return {}
+
+    with tempfile.NamedTemporaryFile(
+        mode="w", suffix=".txt", delete=False, encoding="utf-8"
+    ) as manifest_file:
+        for source in unique_sources:
+            manifest_file.write(f"{source}\n")
         manifest_path = Path(manifest_file.name)
 
+    staging_dir = Path(tempfile.mkdtemp(prefix=".cobolrs_batch_", dir=out_path))
     try:
-        final_java_args = resolve_java_args(extra_java_args)
-        final_java_args.extend(build_jfr_args(profile_jfr))
-
-        cmd = [java_exe]
-        cmd.extend(final_java_args)
-        cmd.extend([
-            "-cp", classpath, JAVA_MAIN_CLASS,
-            "--manifest", str(manifest_path),
+        cmd = [
+            str(executable),
+            "--manifest",
+            str(manifest_path),
             fmt,
-            "--output-dir", str(out_path)
-        ])
-
-        if copybook_dirs:
-            for cp_dir in copybook_dirs:
-                cmd.extend(["-I", str(Path(cp_dir).resolve())])
+            "--output-dir",
+            str(staging_dir),
+        ]
+        for cp_dir in copybook_dirs or []:
+            cmd.extend(["-I", str(Path(cp_dir).resolve())])
         if copybook_exts:
             cmd.extend(["--copybook-ext", ",".join(copybook_exts)])
         if ignore_syntax_errors:
@@ -309,12 +204,13 @@ def parse_batch(
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            encoding="utf-8",
             bufsize=1,
         )
 
         stderr_lines: List[str] = []
 
-        def stream_stderr():
+        def stream_stderr() -> None:
             if proc.stderr:
                 try:
                     for line in proc.stderr:
@@ -343,21 +239,30 @@ def parse_batch(
 
         if proc.returncode != 0:
             err_msg = "\n".join(stderr_lines).strip()
-            raise RuntimeError(f"ProLeap batch parser failed (exit code {proc.returncode}):\n{err_msg}")
+            raise RuntimeError(
+                f"Native batch parser failed (exit code {proc.returncode}):\n{err_msg}"
+            )
+
+        stem_counts: Dict[str, int] = {}
+        for source in unique_sources:
+            stem = source.stem or "program"
+            stem_counts[stem] = stem_counts.get(stem, 0) + 1
 
         results: Dict[str, Path] = {}
-        for f in input_files:
-            p = Path(f).resolve()
-            json_file = out_path / f"{p.stem}.json"
-            if json_file.exists():
-                results[str(p)] = json_file
+        for idx, source in enumerate(unique_sources):
+            stem = source.stem or "program"
+            staged = staging_dir / f"{idx:04}_{stem}.json"
+            if staged.is_file():
+                if stem_counts[stem] > 1:
+                    digest = hashlib.sha256(os.fsencode(source)).hexdigest()
+                    out_name = f"{stem}_{digest[:8]}.json"
+                else:
+                    out_name = f"{stem}.json"
+                destination = out_path / out_name
+                staged.replace(destination)
+                results[str(source)] = destination
 
         return results
-
     finally:
-        if manifest_path.exists():
-            try:
-                os.remove(manifest_path)
-            except OSError:
-                pass
-
+        manifest_path.unlink(missing_ok=True)
+        shutil.rmtree(staging_dir, ignore_errors=True)

@@ -341,10 +341,6 @@ console.log(JSON.stringify({{
                 copybook_dirs=None,
                 copybook_exts=None,
                 ignore_syntax_errors=False,
-                jar=None,
-                runner_cp=None,
-                java_exe=None,
-                java_args=None,
             )
             exit_code = run_batch_directory(src_dir, args)
             self.assertEqual(exit_code, 0)
@@ -670,10 +666,6 @@ console.log(JSON.stringify({{
                 copybook_dirs=None,
                 copybook_exts=None,
                 ignore_syntax_errors=False,
-                jar=None,
-                runner_cp=None,
-                java_exe=None,
-                java_args=None,
             )
             exit_code = run_batch_directory(src_dir, args)
             self.assertEqual(exit_code, 0)

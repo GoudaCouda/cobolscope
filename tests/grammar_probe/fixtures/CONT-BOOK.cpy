@@ -1,0 +1,2 @@
+       01 WS-TEMPLATE PIC X(20) VALUE 'HELLO WORLD
+      -    ' CONTINUED'.

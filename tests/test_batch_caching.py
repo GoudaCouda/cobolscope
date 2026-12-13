@@ -34,10 +34,6 @@ class MockArgs:
         self.save_transitions = kwargs.get("save_transitions", None)
         self.cfg_target = kwargs.get("cfg_target", None)
         self.asset_mode = kwargs.get("asset_mode", "inline")
-        self.jar = kwargs.get("jar", None)
-        self.runner_cp = kwargs.get("runner_cp", None)
-        self.java_exe = kwargs.get("java_exe", "java")
-        self.java_args = kwargs.get("java_args", None)
 
 
 class TestBatchCaching(unittest.TestCase):
@@ -77,7 +73,7 @@ class TestBatchCaching(unittest.TestCase):
         self.assertEqual(ret1, 0)
         self.assertTrue((self.out_dir / "ir" / "INQCUST.json").exists())
         self.assertTrue((self.out_dir / "ir" / "UPDACC.json").exists())
-        self.assertTrue(any("Java batch parsing completed" in line for line in logs))
+        self.assertTrue(any("Native batch parsing completed" in line for line in logs))
 
         # Check cache directory got populated
         self.assertTrue((self.cache_dir / "cache_index.json").exists())
@@ -93,7 +89,7 @@ class TestBatchCaching(unittest.TestCase):
         self.assertEqual(ret2, 0)
         # Verify warm run bypassed Java parse
         self.assertTrue(any("All 2 COBOL sources up-to-date in cache" in line for line in logs))
-        self.assertFalse(any("Java batch parsing completed" in line for line in logs))
+        self.assertFalse(any("Native batch parsing completed" in line for line in logs))
 
     def test_incremental_dirty_file_parsing(self):
         """Verify modifying only 1 file results in parsing only that 1 file."""
