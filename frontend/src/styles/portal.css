@@ -763,8 +763,8 @@
       font-size: 11px;
       padding: 1px 7px;
       border-radius: 999px;
-      background: #ebf3fc;
-      color: #0056b3;
+      background: #eff6ff;
+      color: #1d4ed8;
     }
     .ndict-badge {
       font-size: 10px;
@@ -1243,20 +1243,76 @@ tr:hover .tree-guide-col.line::before {
   font-family: monospace;
 }
 .ndict-type-pill.pill-packed {
-  background: #f3e8ff;
-  color: #6b21a8;
+  background: #f5f3ff;
+  color: #6d28d9;
 }
 .ndict-type-pill.pill-binary {
-  background: #ecfeff;
-  color: #155e75;
+  background: #eef2ff;
+  color: #3730a3;
 }
 .ndict-type-pill.pill-numeric {
-  background: #f1f5f9;
-  color: #334155;
+  background: #f0fdfa;
+  color: #0f766e;
 }
 .ndict-type-pill.pill-cond88 {
-  background: #dcfce7;
-  color: #166534;
+  background: #f0fdf4;
+  color: #15803d;
+}
+.ndict-code-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 8px 0 8px;
+  background: #f1f5f9;
+  border-bottom: 1px solid var(--border-color, #cbd5e1);
+  overflow-x: auto;
+}
+.ndict-code-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  font-size: 11px;
+  font-family: monospace;
+  color: var(--text-secondary, #475569);
+  background: transparent;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 5px 5px 0 0;
+  cursor: pointer;
+}
+.ndict-code-tab.active {
+  background: #ffffff;
+  color: var(--text-primary, #0f172a);
+  font-weight: 600;
+  border-color: var(--border-color, #cbd5e1);
+}
+.ndict-code-tab-lbl {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.ndict-code-tab-close {
+  background: transparent;
+  border: 0;
+  padding: 0 2px;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--text-muted, #64748b);
+  cursor: pointer;
+}
+.ndict-code-tab-close:hover {
+  color: #dc2626;
+}
+.ndict-jump-copy-btn {
+  padding: 2px 8px;
+  font-size: 11px;
+}
+.ndict-jump-copy-btn[hidden] {
+  display: none;
 }
 .ndict-badge.badge-redef {
   background: #eef2ff;

@@ -174,6 +174,7 @@ export interface UnitPayload {
   program_id?: string;
   job_name?: string;
   source?: string;
+  copybook_sources?: Record<string, string>;
   programs_executed?: string[];
   data_dictionary?: DataDictionaryPayload;
   call_graph?: CallGraphPayload;

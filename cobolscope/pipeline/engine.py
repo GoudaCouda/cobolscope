@@ -518,12 +518,19 @@ class AnalysisPipeline:
                         try:
                             from cobolscope.dictionary import DataDictionaryGenerator
 
-                            unit_payload["data_dictionary"] = DataDictionaryGenerator(
+                            dict_payload = DataDictionaryGenerator(
                                 m,
                                 hide_fillers=self.config.hide_fillers,
                                 source_code=m.source_code,
                                 file_mappings=prog_file_mappings,
                             ).to_portal_dict()
+                            unit_payload["data_dictionary"] = dict_payload
+                            cpy_sources = self._collect_copybook_sources(
+                                p_res.source_path,
+                                dict_payload.get("dictionary_rows", []),
+                            )
+                            if cpy_sources:
+                                unit_payload["copybook_sources"] = cpy_sources
                         except Exception:
                             pass
                     if gen_graph:
@@ -692,6 +699,54 @@ class AnalysisPipeline:
             if p.is_file() and p.suffix.lower() in JCL_EXTENSIONS
         ])
         return cobol_files, jcl_files, False
+
+    def _collect_copybook_sources(
+        self,
+        prog_path: Path,
+        dict_rows: List[Dict[str, Any]],
+    ) -> Dict[str, str]:
+        """Resolve source text for copybook files referenced by Data Dictionary rows."""
+        needed = {
+            str(r.get("source_file") or "")
+            for r in dict_rows
+            if r.get("is_from_copybook") and r.get("source_file")
+        }
+        if not needed:
+            return {}
+
+        search_dirs: List[Path] = []
+        if prog_path and prog_path.parent.is_dir():
+            search_dirs.append(prog_path.parent)
+        for d in self.config.copybook_dirs:
+            dp = Path(d)
+            if dp.is_dir() and dp not in search_dirs:
+                search_dirs.append(dp)
+
+        exts = list(self.config.copybook_exts) or [".cpy", ".cbl", ".copy", ""]
+        found: Dict[str, str] = {}
+        for name in sorted(needed):
+            direct = Path(name)
+            if direct.is_file():
+                found[direct.name] = direct.read_text(encoding="utf-8", errors="replace")
+                continue
+            stem = direct.stem
+            resolved: Optional[Path] = None
+            for base_dir in search_dirs:
+                cand = base_dir / name
+                if cand.is_file():
+                    resolved = cand
+                    break
+                for ext in exts:
+                    ext_norm = ext if (not ext or ext.startswith(".")) else f".{ext}"
+                    cand_ext = base_dir / f"{stem}{ext_norm}"
+                    if cand_ext.is_file():
+                        resolved = cand_ext
+                        break
+                if resolved is not None:
+                    break
+            if resolved is not None:
+                found[name] = resolved.read_text(encoding="utf-8", errors="replace")
+        return found
 
     def _generate_artifacts(
         self,

@@ -382,7 +382,12 @@ export function bootstrapPortal(): void {
           if (!payload.data_dictionary || !nativeDictEl) return false;
           hideAllViews();
           nativeDictEl.style.display = "flex";
-          dataDictView.mount(nativeDictEl, payload.data_dictionary, payload.source || "");
+          dataDictView.mount(
+            nativeDictEl,
+            payload.data_dictionary,
+            payload.source || "",
+            payload.copybook_sources || {}
+          );
           return true;
         },
         targetUrl

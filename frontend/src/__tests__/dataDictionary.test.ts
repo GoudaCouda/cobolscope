@@ -18,16 +18,16 @@ describe("DataDictionaryView", () => {
       name: i === 0 ? "WS-ROOT" : `WS-FIELD-${i}`,
       qualified_name: i === 0 ? "WS-ROOT" : `WS-ROOT.WS-FIELD-${i}`,
       section: i % 2 === 0 ? "WORKING-STORAGE" : "LINKAGE",
-      logical_type: i === 0 ? "Group" : "Alphanumeric (50 chars)",
-      pic: "X(50)",
-      usage: "DISPLAY",
+      logical_type: i === 0 ? "Group" : i === 2 ? "Signed Integer (32-bit Binary)" : "Alphanumeric (50 chars)",
+      pic: i === 2 ? "S9(9)" : "X(50)",
+      usage: i === 2 ? "COMP" : "DISPLAY",
       start_pos: 1,
       end_pos: 50,
-      byte_length: 50,
+      byte_length: i === 2 ? 4 : 50,
       depth: i === 0 ? 0 : 1,
       has_children: i === 0,
-      start_line: i === 2 ? 999 : i + 1,
-      end_line: i === 2 ? 999 : i + 1,
+      start_line: i === 2 ? 3 : i + 1,
+      end_line: i === 2 ? 3 : i + 1,
       is_from_copybook: i === 2,
       source_file: i === 2 ? "CUSTCPY.cpy" : "PGMA.cbl",
       copy_line: i === 2 ? 5 : 0,
@@ -41,7 +41,7 @@ describe("DataDictionaryView", () => {
       summary: { total_fields: 300, ws_bytes: 1500, total_redefines: 1, total_88s: 2 },
       dictionary_rows: rows,
       available_sections: ["WORKING-STORAGE", "LINKAGE"],
-      available_types: ["Alphanumeric (50 chars)"],
+      available_types: ["Alphanumeric (50 chars)", "Signed Integer (32-bit Binary)"],
       paragraph_locations: { "1000-INIT": { start_line: 20, end_line: 25 } },
       xlsx_base64: "UEsDBAo=",
       root_copybooks: { "WS-ROOT": "       01 WS-ROOT.\n          05 WS-FIELD-1 PIC X(50)." },
@@ -50,15 +50,25 @@ describe("DataDictionaryView", () => {
     const srcLines = Array.from({ length: 30 }, (_, i) => `000${i + 1}0     MOVE A TO B.`);
     srcLines[4] = "000050     COPY CUSTCPY.";
     srcLines[22] = "000230     MOVE WS-FIELD-1 TO OUT-REC.";
-    view.mount(container, payload, srcLines.join("\n"));
+    const copybookSources = {
+      "CUSTCPY.cpy": [
+        "000100 01  CUST-REC.",
+        "000200     05  CUST-NAME PIC X(20).",
+        "000300     05  WS-FIELD-2 PIC S9(9) COMP.",
+      ].join("\n"),
+    };
+    view.mount(container, payload, srcLines.join("\n"), copybookSources);
 
     expect(document.getElementById("ndict-stats")?.textContent).toContain("300 fields");
     expect(document.querySelectorAll(".tree-guide-col.elbow").length).toBeGreaterThan(0);
     expect(document.querySelector(".ndict-cond88-block")?.textContent).toContain("88 VALID-FIELD");
     expect(document.querySelectorAll(".ndict-zone-gap").length).toBeGreaterThan(0);
-    // Group row shows dash instead of GROUP, and Alphanumeric (50 chars) is shortened
+    // Group row shows dash instead of GROUP, and parentheticals are stripped from Type pills
     expect(document.querySelector(".ndict-grp-lbl")).toBeNull();
-    expect(document.querySelector(".ndict-type-pill")?.textContent).toBe("Alphanumeric");
+    const pills = Array.from(document.querySelectorAll(".ndict-type-pill"));
+    expect(pills[0]?.textContent).toBe("Alphanumeric");
+    expect(pills[1]?.textContent).toBe("Signed Integer");
+    expect(pills[1]?.getAttribute("title")).toBe("Signed Integer (32-bit Binary)");
     expect((document.getElementById("ndict-export-xlsx") as HTMLButtonElement).hidden).toBe(false);
     expect((document.getElementById("ndict-export-cpy") as HTMLButtonElement).hidden).toBe(false);
     expect((document.getElementById("ndict-export-csv") as HTMLButtonElement).hidden).toBe(false);
@@ -86,11 +96,19 @@ describe("DataDictionaryView", () => {
     refBtn.dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }));
     expect(onJumpToRoutine).toHaveBeenCalledWith("1000-INIT", "MAIN-SEC");
 
-    // Clicking a copybook row jumps to COPY statement line (line 5) instead of copybook line 999
+    // Clicking a copybook row opens the CUSTCPY.cpy tab inside the code pane at line 3,
+    // and clicking Jump to COPY switches back to PGMA.cbl at line 5
     const cpyRow = document.querySelectorAll("#ndict-tbody tr")[2] as HTMLTableRowElement;
     cpyRow.click();
     expect((document.getElementById("ndict-code-pane") as HTMLElement).style.display).toBe("flex");
-    expect(document.getElementById("ndict-code-badge")?.textContent).toBe("[COPYBOOK] CUSTCPY.cpy:999");
+    expect(document.getElementById("ndict-code-badge")?.textContent).toBe("[COPYBOOK] CUSTCPY.cpy:3");
+    expect(document.getElementById("ndict-code-tabs")?.textContent).toContain("CUSTCPY.cpy");
+    expect(document.getElementById("ndict-line-3")?.classList.contains("line-highlighted")).toBe(true);
+
+    const jumpCopyBtn = document.getElementById("ndict-jump-copy") as HTMLButtonElement;
+    expect(jumpCopyBtn.hidden).toBe(false);
+    jumpCopyBtn.click();
+    expect(document.getElementById("ndict-code-badge")?.textContent).toBe("[COPY] L5");
     expect(document.getElementById("ndict-line-5")?.classList.contains("line-highlighted")).toBe(true);
   });
 });
