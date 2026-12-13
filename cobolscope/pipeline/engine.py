@@ -509,11 +509,55 @@ class AnalysisPipeline:
                     total_stmts = sum(len(p.statements) for p in m.paragraphs)
                     unit_key = f"program:{p_res.program_id}"
                     unit_filename = f"{p_res.program_id}.js"
-                    unit_payload = {
+                    unit_payload: Dict[str, Any] = {
                         "unit_type": "program",
                         "program_id": p_res.program_id,
                         "source": m.source_code or "",
                     }
+                    if gen_dict:
+                        try:
+                            from cobolscope.dictionary import DataDictionaryGenerator
+
+                            unit_payload["data_dictionary"] = DataDictionaryGenerator(
+                                m,
+                                hide_fillers=self.config.hide_fillers,
+                                source_code=m.source_code,
+                                file_mappings=prog_file_mappings,
+                            ).to_portal_dict()
+                        except Exception:
+                            pass
+                    if gen_graph:
+                        try:
+                            from cobolscope.graph.builder import CallGraphBuilder
+                            from cobolscope.graph.models import GraphConfig
+                            from cobolscope.graph.renderers import build_call_graph_portal_payload
+
+                            g_cfg = GraphConfig(
+                                hide_fallthrough=not self.config.show_fallthrough,
+                                collapse_exits=self.config.collapse_exits,
+                                enable_clustering=self.config.enable_clustering,
+                                cluster_mode=self.config.cluster_mode,
+                                compact_nodes=not self.config.detailed_nodes,
+                                concentrate=self.config.concentrate,
+                                splines=self.config.splines,
+                                initial_engine=self.config.graph_engine,
+                                hide_error_traps=not self.config.show_error_traps,
+                                enable_cloning=self.config.enable_cloning,
+                                clone_mode=self.config.clone_mode,
+                                clone_threshold=self.config.clone_threshold,
+                                ranker=self.config.ranker,
+                                nodesep=self.config.nodesep,
+                                ranksep=self.config.ranksep,
+                                dynamic_heuristics=self.config.dynamic_heuristics,
+                            )
+                            cg_model = CallGraphBuilder(
+                                m, config=g_cfg, rules=self.config.rules
+                            ).build()
+                            unit_payload["call_graph"] = build_call_graph_portal_payload(
+                                cg_model, config=g_cfg
+                            )
+                        except Exception:
+                            pass
                     safe_unit_json = json.dumps(unit_payload, separators=(",", ":")).replace("</", "<\\/")
                     (data_dir / unit_filename).write_text(
                         f"window.__COBOLSCOPE_LOAD_UNIT__({json.dumps(unit_key)}, {safe_unit_json});\n",
@@ -542,12 +586,19 @@ class AnalysisPipeline:
                         src_path = out_dir / j_res.artifacts["source"]
                         if src_path.is_file():
                             job_src = src_path.read_text(encoding="utf-8", errors="replace")
-                    unit_payload = {
+                    unit_payload: Dict[str, Any] = {
                         "unit_type": "job",
                         "job_name": j_res.job_name,
                         "source": job_src,
                         "programs_executed": progs_run,
                     }
+                    if out_dir and j_res.artifacts.get("graph"):
+                        jg_path = out_dir / j_res.artifacts["graph"]
+                        if jg_path.is_file():
+                            try:
+                                unit_payload["jcl_graph"] = json.loads(jg_path.read_text(encoding="utf-8"))
+                            except Exception:
+                                pass
                     safe_unit_json = json.dumps(unit_payload, separators=(",", ":")).replace("</", "<\\/")
                     (data_dir / unit_filename).write_text(
                         f"window.__COBOLSCOPE_LOAD_UNIT__({json.dumps(unit_key)}, {safe_unit_json});\n",

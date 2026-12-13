@@ -560,6 +560,42 @@ _DEFAULT_CALL_GRAPH_HTML_TEMPLATE = """<!DOCTYPE html>
 """
 
 
+def build_call_graph_portal_payload(
+    graph: CallGraph,
+    config: Optional[GraphConfig] = None,
+) -> Dict[str, Any]:
+    """Build a JSON-serializable Call Graph payload for native Portal mounting."""
+    from .heuristics import compute_graph_metrics, calculate_layout_heuristics
+
+    cfg = config.model_copy() if config else GraphConfig()
+    metrics = compute_graph_metrics(graph)
+    heuristics = calculate_layout_heuristics(
+        metrics,
+        compact_nodes=cfg.compact_nodes,
+        requested_splines=cfg.splines if cfg.splines != "spline" else None,
+        requested_ranker=cfg.ranker,
+    )
+    if cfg.nodesep is not None:
+        heuristics.nodesep_in = cfg.nodesep
+    if cfg.ranksep is not None:
+        heuristics.ranksep_in = cfg.ranksep
+    if cfg.ranker is not None:
+        heuristics.ranker = cfg.ranker
+
+    cyto_elements = render_cytoscape_elements(graph, enable_clustering=cfg.enable_clustering)
+    graph_dump = graph.model_dump()
+    graph_dump.pop("source_code", None)
+    return {
+        "graph": graph_dump,
+        "cytoElements": cyto_elements,
+        "canonicalElements": cyto_elements,
+        "clonedElements": [],
+        "initialEnableCloning": cfg.enable_cloning,
+        "layoutHeuristics": heuristics.to_dict() if heuristics else {},
+        "initialEnginePreference": cfg.initial_engine,
+    }
+
+
 def render_call_graph(
     graph: CallGraph,
     format: str = "html",

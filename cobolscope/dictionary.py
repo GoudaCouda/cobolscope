@@ -563,6 +563,24 @@ class DataDictionaryGenerator:
             "available_types": available_types,
         }
 
+    def to_portal_dict(self) -> Dict[str, Any]:
+        """Returns a JSON-serializable payload for native Portal Data Dictionary mounting."""
+        ctx = self._build_context(include_xlsx=False)
+        return {
+            "program_id": self.program.program_id,
+            "paragraph_locations": ctx["paragraph_locations"],
+            "summary": ctx["summary"],
+            "dictionary_rows": ctx["dictionary_rows"],
+            "record_layouts": ctx["record_layouts"],
+            "record_io_diffs": ctx["record_io_diffs"],
+            "root_copybooks": ctx["root_copybooks"],
+            "fd_directions": ctx["fd_directions"],
+            "record_filter_groups": ctx["record_filter_groups"],
+            "memory_sections": ctx["memory_sections"],
+            "available_sections": ctx["available_sections"],
+            "available_types": ctx["available_types"],
+        }
+
     def to_markdown(self) -> str:
         """Renders GitHub Flavored Markdown documentation via Jinja2."""
         env = get_jinja_env()

@@ -29,11 +29,15 @@
   <script src="{{ manifest.batch_summary.portfolio_graph_js }}"></script>
   {% endif %}
 
+  <!-- Shared Graph Vendor Bundle (Cytoscape, Dagre, ELK) loaded once for native shell -->
+  <script src="assets/vendor.bundle.js"></script>
   <!-- Zero-Dependency Portal Controller Logic -->
   <script>
     {% include "portal/js/state.js.j2" %}
     {% include "portal/js/portfolio_store.js.j2" %}
     {% include "shared/code_viewer.js.j2" %}
+    {% include "portal/js/native_graph_viewer.js.j2" %}
+    {% include "portal/js/native_dict_viewer.js.j2" %}
     {% if show_portfolio_explorers %}
     {% include "portal/js/lineage_viewer.js.j2" %}
     {% include "portal/js/blast_radius_viewer.js.j2" %}

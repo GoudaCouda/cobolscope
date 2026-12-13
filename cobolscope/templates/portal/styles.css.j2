@@ -665,3 +665,214 @@
       font-size: 11px;
       color: var(--text-muted, #64748b);
     }
+
+    /* Native In-Shell Data Dictionary View */
+    .native-dict-view {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      height: 100%;
+      background: var(--bg-surface, #fff);
+      overflow: hidden;
+    }
+    .ndict-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 14px;
+      border-bottom: 1px solid var(--border-color, #cbd5e1);
+      background: var(--bg-primary, #f8fafc);
+    }
+    .ndict-stats {
+      display: flex;
+      gap: 14px;
+      font-size: 12px;
+      color: var(--text-secondary, #475569);
+    }
+    .ndict-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .ndict-input, .ndict-select {
+      padding: 4px 8px;
+      font-size: 12px;
+      border: 1px solid var(--border-color, #cbd5e1);
+      border-radius: 5px;
+      background: #fff;
+    }
+    .ndict-input { width: 220px; }
+    .ndict-workspace {
+      display: flex;
+      flex: 1;
+      min-height: 0;
+      overflow: hidden;
+    }
+    .ndict-table-wrap {
+      flex: 1;
+      overflow: auto;
+      min-width: 0;
+    }
+    .ndict-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+    .ndict-table thead th {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      background: #f1f5f9;
+      border-bottom: 1px solid var(--border-color, #cbd5e1);
+      padding: 7px 8px;
+      text-align: left;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-secondary, #475569);
+    }
+    .ndict-table tbody td {
+      padding: 5px 8px;
+      border-bottom: 1px solid var(--border-subtle, #e2e8f0);
+      vertical-align: middle;
+    }
+    .ndict-table tbody tr { cursor: pointer; }
+    .ndict-table tbody tr:hover { background: #f8fafc; }
+    .ndict-row-root { background: #f8fafc; font-weight: 600; }
+    .ndict-row-group { font-weight: 500; }
+    .ndict-lvl {
+      display: inline-block;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: #e2e8f0;
+      font-family: monospace;
+      font-size: 11px;
+    }
+    .ndict-fname { font-family: monospace; }
+    .ndict-grp-lbl {
+      font-size: 10px;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: #e2e8f0;
+      color: #475569;
+    }
+    .ndict-type-pill {
+      font-size: 11px;
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: #ebf3fc;
+      color: #0056b3;
+    }
+    .ndict-badge {
+      font-size: 10px;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: #fef3c7;
+      color: #92400e;
+      font-family: monospace;
+    }
+    .ndict-refs { display: flex; flex-wrap: wrap; gap: 4px; }
+    .ndict-ref-btn {
+      appearance: none;
+      border: 1px solid #cbd5e1;
+      background: #f8fafc;
+      color: #0056b3;
+      border-radius: 4px;
+      padding: 1px 6px;
+      font-size: 11px;
+      font-family: monospace;
+      cursor: pointer;
+    }
+    .ndict-ref-btn:hover { background: #ebf3fc; border-color: #0056b3; }
+    .ndict-code-pane {
+      width: 44%;
+      min-width: 300px;
+      border-left: 1px solid var(--border-color, #cbd5e1);
+      display: flex;
+      flex-direction: column;
+      background: #fff;
+    }
+    .ndict-code-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 10px;
+      border-bottom: 1px solid var(--border-subtle, #e2e8f0);
+      background: #f8fafc;
+    }
+    .ndict-code-badge {
+      font-family: monospace;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--primary, #0056b3);
+    }
+
+    /* Native In-Shell Call Graph View */
+    .native-graph-view {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      height: 100%;
+      background: var(--bg-surface, #fff);
+      overflow: hidden;
+    }
+    .ngraph-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 14px;
+      border-bottom: 1px solid var(--border-color, #cbd5e1);
+      background: var(--bg-primary, #f8fafc);
+    }
+    .ngraph-stats {
+      display: flex;
+      gap: 14px;
+      font-size: 12px;
+      color: var(--text-secondary, #475569);
+    }
+    .ngraph-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .ngraph-workspace {
+      display: flex;
+      flex: 1;
+      min-height: 0;
+      overflow: hidden;
+    }
+    .ngraph-canvas-wrap {
+      flex: 1;
+      position: relative;
+      min-width: 0;
+      height: 100%;
+      background: #fafbfc;
+    }
+    .ngraph-cy {
+      width: 100%;
+      height: 100%;
+    }
+    .ngraph-inspector {
+      position: absolute;
+      left: 14px;
+      bottom: 14px;
+      max-width: 380px;
+      background: rgba(255, 255, 255, 0.96);
+      border: 1px solid var(--border-color, #cbd5e1);
+      border-radius: 8px;
+      padding: 10px 12px;
+      box-shadow: 0 6px 20px rgba(15, 23, 42, 0.1);
+      z-index: 10;
+    }
+    .ngraph-code-pane {
+      width: 44%;
+      min-width: 300px;
+      border-left: 1px solid var(--border-color, #cbd5e1);
+      display: flex;
+      flex-direction: column;
+      background: #fff;
+    }
