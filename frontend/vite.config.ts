@@ -2,6 +2,9 @@ import { resolve } from "node:path";
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
+  worker: {
+    format: "es",
+  },
   build: {
     outDir: resolve(__dirname, "../cobolscope/templates/assets"),
     emptyOutDir: false,
