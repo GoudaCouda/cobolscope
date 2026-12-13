@@ -1,0 +1,89 @@
+name: Deploy GitHub Pages Demo
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "cobolscope/**"
+      - "frontend/**"
+      - "tests/fixtures/bank_of_z/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+
+      - name: Cache wasm-bindgen-cli
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: ${{ runner.os }}-wasm-bindgen-${{ hashFiles('scripts/build_wasm.py') }}
+
+      - name: Build frontend assets
+        run: |
+          npm --prefix frontend ci
+          npm --prefix frontend run build
+
+      - name: Stage native cobol-rs parser binary
+        run: python scripts/build_native.py
+
+      - name: Build cobol-rs WASM bundle
+        run: python scripts/build_wasm.py
+
+      - name: Install cobolscope
+        run: |
+          python -m pip install --upgrade pip
+          pip install .
+
+      - name: Build Bank of Z demo portal
+        run: cobolscope tests/fixtures/bank_of_z/cobol -I tests/fixtures/bank_of_z/copy --graph --dict --demo --yes -o _site/
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
