@@ -172,7 +172,7 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
   let sandboxActive = false;
   let initialized = false;
   let editorFormat: "fixed" | "variable" | "tandem" = "fixed";
-  let ignoreSyntaxErrors = true;
+  let ignoreSyntaxErrors = false;
   let activeEditorSourceName = STARTER_COBOL_NAME;
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
   let parseGeneration = 0;
