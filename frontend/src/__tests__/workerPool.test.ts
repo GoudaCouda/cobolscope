@@ -1,4 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  createCobolWasmRuntime,
+  formatWasmError,
+  normalizeWasmBaseUrl,
+  type CobolRsWasmModule,
+} from "../wasm/cobolWasmRuntime";
 import { createWasmWorkerPool, type ParseTaskInput } from "../wasm/workerPool";
 
 interface WorkerMessageIn {
@@ -308,5 +314,266 @@ describe("createWasmWorkerPool", () => {
     });
     pool.terminate();
     await expect(pending).rejects.toThrow("Worker pool terminated");
+  });
+
+  it("replaces a crashed worker on worker.onerror and continues draining queued tasks", async () => {
+    let spawnCount = 0;
+    const workers: FakeWorker[] = [];
+
+    const pool = createWasmWorkerPool({
+      maxWorkers: 1,
+      workerFactory: () => {
+        spawnCount += 1;
+        const workerIndex = spawnCount;
+        const w = new FakeWorker({
+          delayMs: 5,
+          onPost: (msg) => {
+            if (workerIndex === 1 && msg.type === "parse") {
+              setTimeout(() => {
+                w.onerror?.({ message: "Worker crashed" } as ErrorEvent);
+              }, 1);
+            }
+          },
+          parseHandler: (payload) => ({
+            ok: true,
+            irJson: JSON.stringify({ programId: payload.sourceName }),
+          }),
+        });
+        workers.push(w);
+        return w as unknown as Worker;
+      },
+    });
+
+    const first = pool.parseProgram({
+      source: "       PROGRAM-ID. FIRST.",
+      sourceName: "FIRST.cbl",
+      copybooksJson: "{}",
+      format: "FIXED",
+      ignoreSyntaxErrors: false,
+    });
+    const second = pool.parseProgram({
+      source: "       PROGRAM-ID. SECOND.",
+      sourceName: "SECOND.cbl",
+      copybooksJson: "{}",
+      format: "FIXED",
+      ignoreSyntaxErrors: false,
+    });
+
+    await expect(first).rejects.toThrow("Worker crashed");
+    await expect(second).resolves.toContain("SECOND.cbl");
+    expect(spawnCount).toBe(2);
+    expect(workers[0].terminated).toBe(true);
+    expect(workers[1].terminated).toBe(false);
+
+    pool.terminate();
+  });
+
+  it("cleans up failed init slots and retries cleanly on subsequent ensureReady", async () => {
+    let attempt = 0;
+    const workers: Array<{ terminated: boolean }> = [];
+
+    const pool = createWasmWorkerPool({
+      workerFactory: () => {
+        attempt += 1;
+        const currentAttempt = attempt;
+        const w: {
+          onmessage: ((event: MessageEvent) => void) | null;
+          onerror: ((event: ErrorEvent) => void) | null;
+          terminated: boolean;
+          postMessage: (msg: WorkerMessageIn) => void;
+          terminate: () => void;
+        } = {
+          onmessage: null,
+          onerror: null,
+          terminated: false,
+          postMessage(msg: WorkerMessageIn) {
+            queueMicrotask(() => {
+              if (msg.type === "init" && currentAttempt === 1) {
+                w.onmessage?.({
+                  data: { id: msg.id, type: "init", ok: false, error: "WASM fetch failed" },
+                } as MessageEvent);
+                return;
+              }
+              if (msg.type === "init") {
+                w.onmessage?.({ data: { id: msg.id, type: "init", ok: true } } as MessageEvent);
+                return;
+              }
+              w.onmessage?.({
+                data: {
+                  id: msg.id,
+                  type: "parse",
+                  ok: true,
+                  irJson: JSON.stringify({ programId: msg.payload?.sourceName }),
+                },
+              } as MessageEvent);
+            });
+          },
+          terminate() {
+            w.terminated = true;
+          },
+        };
+        workers.push(w);
+        return w as unknown as Worker;
+      },
+    });
+
+    await expect(pool.ensureReady()).rejects.toThrow("WASM fetch failed");
+    expect(workers[0].terminated).toBe(true);
+
+    await expect(pool.ensureReady()).resolves.toBeUndefined();
+    expect(attempt).toBe(2);
+    expect(workers[1].terminated).toBe(false);
+
+    const irJson = await pool.parseProgram({
+      source: "       PROGRAM-ID. RECOVERED.",
+      sourceName: "RECOVERED.cbl",
+      copybooksJson: "{}",
+      format: "FIXED",
+      ignoreSyntaxErrors: false,
+    });
+    expect(JSON.parse(irJson)).toMatchObject({ programId: "RECOVERED.cbl" });
+
+    pool.terminate();
+  });
+
+  it("falls back to 2 workers when hardwareConcurrency is 0 or undefined and ignores non-finite maxWorkers", async () => {
+    for (const hwValue of [0, undefined]) {
+      Object.defineProperty(navigator, "hardwareConcurrency", {
+        value: hwValue,
+        configurable: true,
+      });
+
+      let spawns = 0;
+      const pool = createWasmWorkerPool({
+        maxWorkers: Number.NaN,
+        workerFactory: () => {
+          spawns += 1;
+          return new FakeWorker({ delayMs: 10 }) as unknown as Worker;
+        },
+      });
+
+      await Promise.all(
+        Array.from({ length: 5 }, (_, idx) =>
+          pool.parseProgram({
+            source: `       PROGRAM-ID. FB${idx}.`,
+            sourceName: `FB${idx}.cbl`,
+            copybooksJson: "{}",
+            format: "FIXED",
+            ignoreSyntaxErrors: false,
+          }),
+        ),
+      );
+      expect(spawns).toBe(2);
+      pool.terminate();
+    }
+  });
+
+  it("shared cobolWasmRuntime handles init caching, failure retry, parse dispatch, and error formatting", async () => {
+    expect(normalizeWasmBaseUrl(undefined)).toBe("assets/wasm/");
+    expect(normalizeWasmBaseUrl(" /custom/wasm ")).toBe("/custom/wasm/");
+    expect(formatWasmError(new Error("boom"))).toBe("boom");
+    expect(formatWasmError("rust JsValue error")).toBe("rust JsValue error");
+    expect(formatWasmError({ code: 42 })).toBe('{"code":42}');
+
+    let importCalls = 0;
+    let initCalls = 0;
+    let shouldFailInit = true;
+    const loadedUrls: string[] = [];
+    const initArgs: unknown[] = [];
+
+    const runtime = createCobolWasmRuntime({
+      importModule: async (jsUrl): Promise<CobolRsWasmModule> => {
+        importCalls += 1;
+        loadedUrls.push(jsUrl);
+        return {
+          default: async (arg) => {
+            initCalls += 1;
+            initArgs.push(arg);
+            if (shouldFailInit) {
+              throw new Error("Network error loading wasm");
+            }
+          },
+          parse_cobol: (source, sourceName) => {
+            if (source.includes("SYNTAX_ERR")) {
+              throw "Unexpected token at line 2";
+            }
+            return JSON.stringify({ sourceName, ok: true });
+          },
+        };
+      },
+    });
+
+    const failedInit = await runtime.handleMessage({
+      id: 1,
+      type: "init",
+      wasmBaseUrl: "/portal/assets/wasm",
+    });
+    expect(failedInit).toEqual({
+      id: 1,
+      type: "init",
+      ok: false,
+      error: "Network error loading wasm",
+    });
+
+    shouldFailInit = false;
+    const okInit = await runtime.handleMessage({
+      id: 2,
+      type: "init",
+      wasmBaseUrl: "/portal/assets/wasm",
+    });
+    expect(okInit).toEqual({ id: 2, type: "init", ok: true });
+    expect(importCalls).toBe(2);
+    expect(loadedUrls).toEqual([
+      "/portal/assets/wasm/cobol_rs.js",
+      "/portal/assets/wasm/cobol_rs.js",
+    ]);
+    expect(initArgs[1]).toEqual({ module_or_path: "/portal/assets/wasm/cobol_rs_bg.wasm" });
+
+    const okParse = await runtime.handleMessage({
+      id: 3,
+      type: "parse",
+      payload: {
+        source: "       PROGRAM-ID. TEST1.",
+        sourceName: "TEST1.cbl",
+        copybooksJson: "{}",
+        format: "FIXED",
+        ignoreSyntaxErrors: false,
+      },
+    });
+    expect(okParse).toEqual({
+      id: 3,
+      type: "parse",
+      ok: true,
+      irJson: '{"sourceName":"TEST1.cbl","ok":true}',
+    });
+    // Cached WASM module should be reused without re-importing or re-initializing
+    expect(importCalls).toBe(2);
+    expect(initCalls).toBe(2);
+
+    const errParse = await runtime.handleMessage({
+      id: 4,
+      type: "parse",
+      payload: {
+        source: "SYNTAX_ERR",
+        sourceName: "BAD.cbl",
+        copybooksJson: "{}",
+        format: "FIXED",
+        ignoreSyntaxErrors: false,
+      },
+    });
+    expect(errParse).toEqual({
+      id: 4,
+      type: "parse",
+      ok: false,
+      error: "Unexpected token at line 2",
+    });
+  });
+
+  it("falls back to main-thread runtime cleanly when global Worker is unavailable", async () => {
+    const pool = createWasmWorkerPool({ wasmBaseUrl: "/missing/wasm/" });
+    // In jsdom, Worker is undefined, so ensureReady exercises createMainThreadFallbackWorker
+    // and surfaces a clean rejection when cobol_rs.js cannot be loaded without crashing.
+    await expect(pool.ensureReady()).rejects.toThrow();
+    pool.terminate();
   });
 });

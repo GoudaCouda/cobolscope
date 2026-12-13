@@ -1,9 +1,11 @@
 import CobolWorker from "./cobolWorker.ts?worker&inline";
-import type {
-  CobolParsePayload,
-  CobolWorkerRequest,
-  CobolWorkerResponse,
-} from "./cobolWorker";
+import {
+  createCobolWasmRuntime,
+  normalizeWasmBaseUrl,
+  type CobolParsePayload,
+  type CobolWorkerRequest,
+  type CobolWorkerResponse,
+} from "./cobolWasmRuntime";
 
 export type ParseTaskInput = CobolParsePayload;
 
@@ -71,7 +73,7 @@ function stripCopybookExtension(baseName: string): string {
 }
 
 function resolveWasmBaseUrl(rawUrl?: string): string {
-  const base = (rawUrl && rawUrl.trim() ? rawUrl.trim() : "assets/wasm/").replace(/\/?$/, "/");
+  const base = normalizeWasmBaseUrl(rawUrl);
   if (
     typeof window !== "undefined" &&
     window.location?.href &&
@@ -87,21 +89,16 @@ function resolveWasmBaseUrl(rawUrl?: string): string {
 }
 
 function resolvePoolLimit(explicitMax?: number): number {
-  if (explicitMax !== undefined) {
+  if (explicitMax !== undefined && Number.isFinite(explicitMax)) {
     return Math.max(1, Math.floor(explicitMax));
   }
-  const hw =
-    typeof navigator !== "undefined" && typeof navigator.hardwareConcurrency === "number"
-      ? navigator.hardwareConcurrency
-      : 2;
-  return Math.min(4, Math.max(1, hw || 2));
+  const rawHw = typeof navigator !== "undefined" ? navigator.hardwareConcurrency : 2;
+  const hw = typeof rawHw === "number" && Number.isFinite(rawHw) && rawHw > 0 ? rawHw : 2;
+  return Math.min(4, Math.max(1, Math.floor(hw)));
 }
 
 function createMainThreadFallbackWorker(): Worker {
-  let modPromise: Promise<{
-    default: (arg: { module_or_path: string }) => Promise<unknown>;
-    parse_cobol: (s: string, n: string, c: string, f: string, i: boolean) => string;
-  }> | null = null;
+  const runtime = createCobolWasmRuntime();
   let terminated = false;
 
   const fallback: {
@@ -114,48 +111,10 @@ function createMainThreadFallbackWorker(): Worker {
     onerror: null,
     postMessage(msg: CobolWorkerRequest) {
       if (terminated) return;
-      void (async () => {
-        try {
-          const base = (
-            "wasmBaseUrl" in msg && msg.wasmBaseUrl ? msg.wasmBaseUrl : "assets/wasm/"
-          ).replace(/\/?$/, "/");
-          if (!modPromise) {
-            modPromise = (async () => {
-              const mod = await import(/* @vite-ignore */ `${base}cobol_rs.js`);
-              await mod.default({ module_or_path: `${base}cobol_rs_bg.wasm` });
-              return mod;
-            })().catch((err) => {
-              modPromise = null;
-              throw err;
-            });
-          }
-          const mod = await modPromise;
-          if (terminated) return;
-          if (msg.type === "init") {
-            fallback.onmessage?.({
-              data: { id: msg.id, type: "init", ok: true } satisfies CobolWorkerResponse,
-            } as MessageEvent);
-          } else {
-            const p = msg.payload;
-            const irJson = mod.parse_cobol(
-              p.source,
-              p.sourceName,
-              p.copybooksJson,
-              p.format,
-              p.ignoreSyntaxErrors,
-            );
-            fallback.onmessage?.({
-              data: { id: msg.id, type: "parse", ok: true, irJson } satisfies CobolWorkerResponse,
-            } as MessageEvent);
-          }
-        } catch (err) {
-          if (terminated) return;
-          const error = err instanceof Error ? err.message : typeof err === "string" ? err : String(err);
-          fallback.onmessage?.({
-            data: { id: msg.id, type: msg.type, ok: false, error } satisfies CobolWorkerResponse,
-          } as MessageEvent);
-        }
-      })();
+      void runtime.handleMessage(msg).then((response) => {
+        if (terminated) return;
+        fallback.onmessage?.({ data: response } as MessageEvent);
+      });
     },
     terminate() {
       terminated = true;
