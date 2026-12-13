@@ -101,6 +101,33 @@ async function loadCoreAssets(): Promise<Record<string, Uint8Array>> {
   return assets;
 }
 
+function formatWasmInitError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  const isFileProtocol =
+    typeof window !== "undefined" && window.location?.protocol === "file:";
+  if (isFileProtocol) {
+    return `WASM unavailable over file:// (${raw}). Serve over HTTP / local server.`;
+  }
+  return `WASM init failed: ${raw}`;
+}
+
+function mergeCopybooks(
+  bundled: Record<string, string>,
+  sandbox: Record<string, string>,
+): Record<string, string> {
+  const merged: Record<string, string> = {};
+  const sandboxLower = new Set(Object.keys(sandbox).map((k) => k.toLowerCase()));
+  for (const [k, v] of Object.entries(bundled)) {
+    if (!sandboxLower.has(k.toLowerCase())) {
+      merged[k] = v;
+    }
+  }
+  for (const [k, v] of Object.entries(sandbox)) {
+    merged[k] = v;
+  }
+  return merged;
+}
+
 function deriveProgramStem(fileName: string): string {
   const normalized = fileName.replace(/\\/g, "/");
   const base = normalized.slice(normalized.lastIndexOf("/") + 1);
@@ -144,10 +171,11 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
 
   let sandboxActive = false;
   let initialized = false;
-  let editorFormat: "fixed" | "free" = "fixed";
+  let editorFormat: "fixed" | "variable" | "tandem" = "fixed";
   let activeEditorSourceName = STARTER_COBOL_NAME;
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
   let parseGeneration = 0;
+  let suppressEditorChange = false;
 
   let sandboxPrograms: ProgramEntry[] = [];
   let sandboxCallBindings: CallBinding[] = [];
@@ -300,11 +328,12 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
   async function parseSingleEditorSource(source: string, sourceName: string): Promise<void> {
     const gen = ++parseGeneration;
     setStatus(`Parsing ${sourceName}...`);
+    const effectiveCopybooks = mergeCopybooks(unitLoader.getCopybooks(), sandboxCopybooks);
     try {
       const irJson = await workerPool.parseProgram({
         source,
         sourceName,
-        copybooksJson: JSON.stringify(sandboxCopybooks),
+        copybooksJson: JSON.stringify(effectiveCopybooks),
         format: editorFormat,
         ignoreSyntaxErrors: false,
       });
@@ -312,8 +341,8 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
 
       const ir = JSON.parse(irJson) as CobolRsIr;
       const adapted = adaptIrToUnitPayload(ir, source, sourceName);
-      if (Object.keys(sandboxCopybooks).length > 0) {
-        adapted.unitPayload.copybook_sources = { ...sandboxCopybooks };
+      if (Object.keys(effectiveCopybooks).length > 0) {
+        adapted.unitPayload.copybook_sources = effectiveCopybooks;
       }
       upsertSandboxProgram(adapted.programEntry, adapted.unitPayload, adapted.callBindings);
       updateDownloadZipState();
@@ -363,7 +392,17 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
 
   async function handleUploadedFiles(fileList: File[]): Promise<void> {
     if (fileList.length === 0) return;
-    await workerPool.ensureReady();
+    try {
+      await workerPool.ensureReady();
+    } catch (err) {
+      const msg = formatWasmInitError(err);
+      setStatus(msg, true);
+      if (jclNoticeEl) {
+        jclNoticeEl.style.display = "block";
+        jclNoticeEl.textContent = msg;
+      }
+      return;
+    }
 
     const fileMap = new Map<string, string>();
     await Promise.all(
@@ -382,6 +421,7 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
       jclNoticeEl.textContent = "";
     }
 
+    const mergedExistingCopybooks = mergeCopybooks(unitLoader.getCopybooks(), sandboxCopybooks);
     const batchResult = await workerPool.parseBatch(
       fileMap,
       editorFormat,
@@ -390,10 +430,26 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
           progressEl.textContent = `${done} / ${total} programs parsed (${currentFile})`;
         }
       },
-      sandboxCopybooks,
+      mergedExistingCopybooks,
     );
 
-    Object.assign(sandboxCopybooks, batchResult.copybooks);
+    for (const [key, val] of Object.entries(batchResult.copybooks)) {
+      if (!(key in unitLoader.getCopybooks()) || key in sandboxCopybooks || !fileMap.has(key)) {
+        sandboxCopybooks[key] = val;
+      }
+    }
+    // Ensure any newly uploaded copybook from fileMap is tracked in sandboxCopybooks
+    for (const [name, content] of fileMap.entries()) {
+      const base = name.replace(/\\/g, "/").split("/").pop() || name;
+      if (/\.(cpy|copy)$/i.test(base)) {
+        for (const existingKey of Object.keys(sandboxCopybooks)) {
+          if (existingKey.toLowerCase() === base.toLowerCase() && existingKey !== base) {
+            delete sandboxCopybooks[existingKey];
+          }
+        }
+        sandboxCopybooks[base] = content;
+      }
+    }
     updateCopybookControls();
 
     if (batchResult.skippedJclFiles.length > 0 && jclNoticeEl) {
@@ -401,19 +457,29 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
       jclNoticeEl.textContent = `Skipped ${batchResult.skippedJclFiles.length} JCL file(s) (${batchResult.skippedJclFiles.join(", ")}) — browser WASM parses COBOL & copybooks only.`;
     }
 
+    const effectiveCopybooks = mergeCopybooks(unitLoader.getCopybooks(), sandboxCopybooks);
     let firstParsedProgramId: string | undefined;
     for (const [fileName, irJson] of batchResult.results.entries()) {
       const ir = JSON.parse(irJson) as CobolRsIr;
       const src = fileMap.get(fileName) || "";
       const adapted = adaptIrToUnitPayload(ir, src, fileName);
-      if (Object.keys(sandboxCopybooks).length > 0) {
-        adapted.unitPayload.copybook_sources = { ...sandboxCopybooks };
+      if (Object.keys(effectiveCopybooks).length > 0) {
+        adapted.unitPayload.copybook_sources = { ...effectiveCopybooks };
       }
       upsertSandboxProgram(adapted.programEntry, adapted.unitPayload, adapted.callBindings);
       if (!firstParsedProgramId) {
         firstParsedProgramId = adapted.programEntry.program_id;
         activeEditorSourceName = fileName;
-        editorViewer?.setSource(src);
+        if (debounceTimer) {
+          clearTimeout(debounceTimer);
+          debounceTimer = null;
+        }
+        suppressEditorChange = true;
+        try {
+          editorViewer?.setSource(src);
+        } finally {
+          suppressEditorChange = false;
+        }
       }
     }
 
@@ -465,10 +531,14 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
     const formatSelect = document.createElement("select");
     formatSelect.className = "live-select";
     formatSelect.ariaLabel = "COBOL Source Format";
-    formatSelect.innerHTML = `<option value="fixed">Fixed Format</option><option value="free">Free Format</option>`;
+    formatSelect.innerHTML =
+      `<option value="fixed">Fixed Format</option>` +
+      `<option value="variable">Variable / Free Format</option>` +
+      `<option value="tandem">Tandem Format</option>`;
     formatSelect.value = editorFormat;
     formatSelect.onchange = () => {
-      editorFormat = formatSelect.value === "free" ? "free" : "fixed";
+      const val = formatSelect.value;
+      editorFormat = val === "variable" || val === "tandem" ? val : "fixed";
       if (sandboxActive && editorViewer) {
         void parseSingleEditorSource(editorViewer.getSource(), activeEditorSourceName);
       }
@@ -536,9 +606,16 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
     editorViewer = createCodeViewer({
       container: editorHost,
       editable: true,
-      onChange: (text) => scheduleEditorReparse(text),
+      onChange: (text) => {
+        if (!suppressEditorChange) scheduleEditorReparse(text);
+      },
     });
-    editorViewer.setSource(STARTER_COBOL_SOURCE);
+    suppressEditorChange = true;
+    try {
+      editorViewer.setSource(STARTER_COBOL_SOURCE);
+    } finally {
+      suppressEditorChange = false;
+    }
 
     const uploadPane = document.createElement("div");
     uploadPane.className = "live-upload-pane";
@@ -618,8 +695,26 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
     sandboxActive = true;
     updateToggleState();
     drawerHostEl.style.display = "flex";
+    setStatus("Loading WASM...");
 
-    await workerPool.ensureReady();
+    try {
+      await workerPool.ensureReady();
+    } catch (err) {
+      if (!sandboxActive) return;
+      const msg = formatWasmInitError(err);
+      setStatus(msg, true);
+      if (jclNoticeEl) {
+        jclNoticeEl.style.display = "block";
+        jclNoticeEl.textContent = msg;
+      }
+      return;
+    }
+
+    if (!sandboxActive) return;
+    if (jclNoticeEl && jclNoticeEl.textContent?.startsWith("WASM ")) {
+      jclNoticeEl.style.display = "none";
+      jclNoticeEl.textContent = "";
+    }
 
     if (!initialized) {
       initialized = true;
@@ -631,6 +726,7 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
       return;
     }
 
+    setStatus(lastSandboxProgramId ? `Ready (${lastSandboxProgramId})` : "Ready");
     applySandboxUnitsToLoader();
     applyWorkspaceDataset({
       programs: [...sandboxPrograms],

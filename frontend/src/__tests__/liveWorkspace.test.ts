@@ -314,4 +314,121 @@ describe("LiveWorkspace Sandbox & UnitLoader hooks", () => {
       expect(last.programs.some((p) => p.program_id === "PAYROLL")).toBe(true);
     });
   });
+
+  it("merges bundled unitLoader.getCopybooks() into parseProgram and parseBatch with case-insensitive sandbox shadowing", async () => {
+    const unitLoader = createUnitLoader(document);
+    window.__COBOLSCOPE_LOAD_COPYBOOKS__?.({
+      "BUNDLED.cpy": "       01  BUNDLED-REC PIC X(5).",
+      "CUSTREC.CPY": "       01  BUNDLED-SHADOWED PIC X(1).",
+    });
+    const mockPool = makeMockWorkerPool();
+    const datasets: WorkspaceDataset[] = [];
+
+    const controller = createLiveWorkspace({
+      toggleHostEl,
+      drawerHostEl,
+      unitLoader,
+      workerPool: mockPool.pool,
+      getBaseManifest: () => createBaseManifest({ demo_mode: true, wasm_enabled: true }),
+      applyWorkspaceDataset: (ds) => datasets.push(ds),
+    });
+
+    await controller.enterSandbox();
+
+    expect(mockPool.parseProgram).toHaveBeenCalledTimes(1);
+    const parseCall = mockPool.parseProgram.mock.calls[0][0] as { copybooksJson: string };
+    const passedCopybooks = JSON.parse(parseCall.copybooksJson) as Record<string, string>;
+    expect(passedCopybooks["BUNDLED.cpy"]).toBe("       01  BUNDLED-REC PIC X(5).");
+    expect(passedCopybooks["CUSTREC.cpy"]).toContain("CUST-RECORD");
+    expect(passedCopybooks["CUSTREC.CPY"]).toBeUndefined();
+
+    const fileInput = drawerHostEl.querySelector<HTMLInputElement>('input[type="file"]:not([webkitdirectory])')!;
+    const cblFile = {
+      name: "USESBUNDLED.cbl",
+      text: async () => "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. USESBUNDLED.",
+    } as unknown as File;
+    const overrideCpy = {
+      name: "bundled.cpy",
+      text: async () => "       01  OVERRIDE-REC PIC X(9).",
+    } as unknown as File;
+
+    Object.defineProperty(fileInput, "files", {
+      value: [cblFile, overrideCpy],
+      configurable: true,
+    });
+    fileInput.dispatchEvent(new Event("change"));
+
+    await vi.waitFor(() => {
+      expect(mockPool.parseBatch).toHaveBeenCalledTimes(1);
+    });
+    const existingCopybooksArg = mockPool.parseBatch.mock.calls[0][3] as Record<string, string>;
+    expect(existingCopybooksArg["BUNDLED.cpy"]).toBe("       01  BUNDLED-REC PIC X(5).");
+    expect(existingCopybooksArg["CUSTREC.cpy"]).toContain("CUST-RECORD");
+  });
+
+  it("handles ensureReady() rejection and early exitSandbox() cancellation cleanly", async () => {
+    const unitLoader = createUnitLoader(document);
+    const mockPool = makeMockWorkerPool();
+    mockPool.ensureReady.mockRejectedValueOnce(new Error("WebAssembly.instantiate failed"));
+    const applyWorkspaceDataset = vi.fn();
+
+    const controller = createLiveWorkspace({
+      toggleHostEl,
+      drawerHostEl,
+      unitLoader,
+      workerPool: mockPool.pool,
+      getBaseManifest: () => createBaseManifest({ demo_mode: true, wasm_enabled: true }),
+      applyWorkspaceDataset,
+    });
+
+    await controller.enterSandbox();
+
+    const statusPill = drawerHostEl.querySelector(".live-status-pill");
+    expect(statusPill?.classList.contains("is-error")).toBe(true);
+    expect(statusPill?.textContent).toContain("WebAssembly.instantiate failed");
+    const noticeEl = drawerHostEl.querySelector<HTMLElement>("[data-live-jcl-notice]");
+    expect(noticeEl?.style.display).toBe("block");
+    expect(noticeEl?.textContent).toContain("WebAssembly.instantiate failed");
+    expect(mockPool.parseProgram).not.toHaveBeenCalled();
+    expect(applyWorkspaceDataset).not.toHaveBeenCalled();
+
+    // Now test early cancellation before ensureReady() resolves
+    let resolveReady!: () => void;
+    mockPool.ensureReady.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveReady = resolve;
+        }),
+    );
+
+    const enterPromise = controller.enterSandbox();
+    expect(controller.isSandboxMode()).toBe(true);
+    controller.exitSandbox();
+    expect(controller.isSandboxMode()).toBe(false);
+
+    resolveReady();
+    await enterPromise;
+    expect(mockPool.parseProgram).not.toHaveBeenCalled();
+    expect(controller.isSandboxMode()).toBe(false);
+  });
+
+  it("offers fixed, variable, and tandem format options in the format dropdown", () => {
+    const unitLoader = createUnitLoader(document);
+    const mockPool = makeMockWorkerPool();
+
+    createLiveWorkspace({
+      toggleHostEl,
+      drawerHostEl,
+      unitLoader,
+      workerPool: mockPool.pool,
+      getBaseManifest: () => createBaseManifest({ demo_mode: true, wasm_enabled: true }),
+      applyWorkspaceDataset: vi.fn(),
+    });
+
+    const formatSelect = drawerHostEl.querySelector<HTMLSelectElement>('select[aria-label="COBOL Source Format"]');
+    expect(formatSelect).not.toBeNull();
+    const values = Array.from(formatSelect!.options).map((opt) => opt.value);
+    expect(values).toEqual(["fixed", "variable", "tandem"]);
+    expect(formatSelect!.value).toBe("fixed");
+  });
 });

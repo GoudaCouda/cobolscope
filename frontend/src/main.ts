@@ -617,7 +617,13 @@ export function bootstrapPortal(): void {
         lastRenderedKey = "";
         activeCallBindingsOverride = dataset.isSandbox ? dataset.callBindings : null;
         const nextJobs = dataset.isSandbox ? [] : (manifestData.jobs || []);
-        store.setDataset(dataset.programs, nextJobs, dataset.activeProgramId);
+        const curArt = store.getState().activeArtifactType;
+        const preferredArt =
+          dataset.isSandbox &&
+          (curArt === "call_graph" || curArt === "source" || curArt === "data_dictionary")
+            ? curArt
+            : null;
+        store.setDataset(dataset.programs, nextJobs, dataset.activeProgramId, preferredArt);
         sidebar.render();
       },
     });

@@ -120,7 +120,13 @@ function isBranchingStatement(stmt: CobolRsStatement): boolean {
 
 function isTerminalStatement(stmt: CobolRsStatement): boolean {
   const t = (stmt.type || "").toUpperCase();
-  return t === "STOP_RUN" || t === "GOBACK" || t === "EXIT_PROGRAM";
+  return (
+    t === "STOP_RUN" ||
+    t === "STOP" ||
+    t === "GOBACK" ||
+    t === "EXIT_PROGRAM" ||
+    t === "EXIT"
+  );
 }
 
 function buildCallGraphAndBindings(
@@ -338,6 +344,33 @@ function buildCallGraphAndBindings(
   };
 }
 
+function renderDataItemLines(item: CobolRsDataItem, indent: number): string[] {
+  const pad = "       " + "  ".repeat(indent);
+  const lvl = String(item.level ?? 1).padStart(2, "0");
+  const name = item.name || (item.isFiller ? "FILLER" : "UNNAMED");
+  const parts = [`${pad}${lvl}  ${name}`];
+  if (item.redefines) parts.push(`REDEFINES ${item.redefines}`);
+  if (item.pic) parts.push(`PIC ${item.pic}`);
+  if (item.usage && item.usage.toUpperCase() !== "DISPLAY") parts.push(item.usage);
+  if (item.occursMax !== undefined) {
+    const occ =
+      item.occursMin !== undefined && item.occursMin !== item.occursMax
+        ? `${item.occursMin} TO ${item.occursMax}`
+        : String(item.occursMax);
+    parts.push(`OCCURS ${occ} TIMES`);
+  }
+  if (item.value !== undefined && item.value !== "") parts.push(`VALUE ${item.value}`);
+  const lines = [`${parts.join(" ")}.`];
+  for (const cond of item.conditions88 || []) {
+    const vals = (cond.values || []).join(" ");
+    lines.push(`${pad}    88  ${cond.name || "COND"} VALUE ${vals}.`);
+  }
+  for (const child of item.children || []) {
+    lines.push(...renderDataItemLines(child, indent + 1));
+  }
+  return lines;
+}
+
 function buildDataDictionary(
   ir: CobolRsIr,
   programId: string,
@@ -348,6 +381,7 @@ function buildDataDictionary(
   const rows: DictionaryRow[] = [];
   const sectionsSeen: string[] = [];
   const typesSeen = new Set<string>();
+  const rootCopybooks: Record<string, string> = {};
   let totalRedefines = 0;
   let total88s = 0;
 
@@ -359,7 +393,8 @@ function buildDataDictionary(
     items: CobolRsDataItem[],
     sectionName: string,
     depth: number,
-    inRedefines: boolean
+    inRedefines: boolean,
+    rootByteOffset: number | null
   ) => {
     trackSection(sectionName);
     for (const item of items) {
@@ -377,14 +412,19 @@ function buildDataDictionary(
 
       const byteOffset = item.byteOffset ?? 0;
       const byteLength = item.byteLength ?? 0;
-      const relOffset = item.relativeOffset ?? byteOffset;
-      const startPos = relOffset + 1;
-      const endPos = byteLength > 0 ? relOffset + byteLength : startPos;
+      const effectiveRootOffset =
+        depth === 0 || rootByteOffset === null ? byteOffset : rootByteOffset;
+      const startPos = byteOffset - effectiveRootOffset + 1;
+      const endPos = byteLength > 0 ? startPos + byteLength - 1 : startPos;
 
       const locFile = item.location?.sourceFile;
       const fromCopybook = isCopybookSource(locFile, sourceName);
       const refKey = item.id || item.qualifiedName || item.name || "";
       const refs = fieldReferences.get(refKey) || [];
+
+      if (depth === 0 && (item.level ?? 1) === 1 && fromCopybook && refKey) {
+        rootCopybooks[refKey] = renderDataItemLines(item, 0).join("\n");
+      }
 
       if (!hasChildren && item.logicalType) {
         typesSeen.add(item.logicalType);
@@ -422,7 +462,7 @@ function buildDataDictionary(
       });
 
       if (hasChildren) {
-        walkItems(children, sectionName, depth + 1, memberInRedefines);
+        walkItems(children, sectionName, depth + 1, memberInRedefines, effectiveRootOffset);
       }
     }
   };
@@ -432,18 +472,18 @@ function buildDataDictionary(
     for (const fd of dd.fileSection) {
       if (fd.records && fd.records.length > 0) {
         const secLabel = fd.name ? `FILE (${fd.name})` : "FILE SECTION";
-        walkItems(fd.records, secLabel, 0, false);
+        walkItems(fd.records, secLabel, 0, false, null);
       }
     }
   }
   if (dd?.workingStorageSection?.length) {
-    walkItems(dd.workingStorageSection, "WORKING-STORAGE", 0, false);
+    walkItems(dd.workingStorageSection, "WORKING-STORAGE", 0, false, null);
   }
   if (dd?.localStorageSection?.length) {
-    walkItems(dd.localStorageSection, "LOCAL-STORAGE", 0, false);
+    walkItems(dd.localStorageSection, "LOCAL-STORAGE", 0, false, null);
   }
   if (dd?.linkageSection?.length) {
-    walkItems(dd.linkageSection, "LINKAGE", 0, false);
+    walkItems(dd.linkageSection, "LINKAGE", 0, false, null);
   }
 
   return {
@@ -458,6 +498,7 @@ function buildDataDictionary(
     available_sections: sectionsSeen,
     available_types: Array.from(typesSeen).sort(),
     paragraph_locations: paragraphLocations,
+    root_copybooks: rootCopybooks,
   };
 }
 

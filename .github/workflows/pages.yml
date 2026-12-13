@@ -6,6 +6,8 @@ on:
     paths:
       - "cobolscope/**"
       - "frontend/**"
+      - "scripts/build_wasm.py"
+      - "scripts/build_native.py"
       - "tests/fixtures/bank_of_z/**"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
@@ -67,7 +69,7 @@ jobs:
           pip install .
 
       - name: Build Bank of Z demo portal
-        run: cobolscope tests/fixtures/bank_of_z/cobol -I tests/fixtures/bank_of_z/copy --graph --dict --demo --yes -o _site/
+        run: cobolscope tests/fixtures/bank_of_z/cobol -I tests/fixtures/bank_of_z/copy --graph --dict --demo --wasm-dir cobolscope/templates/assets/wasm --yes -o _site/
 
       - name: Setup Pages
         uses: actions/configure-pages@v5

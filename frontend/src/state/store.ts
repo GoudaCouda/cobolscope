@@ -39,7 +39,12 @@ export interface PortalStore {
   setSearchQuery: (q: string) => void;
   setStatusFilter: (filter: "all" | "success" | "failed") => void;
   showBlankState: () => void;
-  setDataset: (programs: ProgramEntry[], jobs: JobEntry[], activeProgramId?: string) => void;
+  setDataset: (
+    programs: ProgramEntry[],
+    jobs: JobEntry[],
+    activeProgramId?: string,
+    preferredArtifact?: ProgramArtifactType | null
+  ) => void;
   canNavBack: () => boolean;
   canNavForward: () => boolean;
   navBack: () => void;
@@ -227,7 +232,7 @@ export function createPortalStore(manifest: ManifestData): PortalStore {
       state.selectedJobName = null;
       notify();
     },
-    setDataset: (programs, jobs, activeProgramId) => {
+    setDataset: (programs, jobs, activeProgramId, preferredArtifact = null) => {
       state.programs = programs;
       state.jobs = jobs;
       state.currentScope = "programs";
@@ -235,11 +240,11 @@ export function createPortalStore(manifest: ManifestData): PortalStore {
       state.selectedProgramId = null;
 
       if (activeProgramId && programs.some((p) => p.program_id === activeProgramId)) {
-        selectProgram(activeProgramId);
+        selectProgram(activeProgramId, preferredArtifact);
         return;
       }
       if (programs.length === 1 && jobs.length === 0) {
-        selectProgram(programs[0].program_id);
+        selectProgram(programs[0].program_id, preferredArtifact);
         return;
       }
       notify();

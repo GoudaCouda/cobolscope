@@ -266,4 +266,112 @@ describe("adaptIrToUnitPayload", () => {
       { caller_program: "PAYCALC", callee_program: "AUDITLOG" },
     ]);
   });
+
+  it("computes depth >= 2 start_pos/end_pos relative to 01 root, populates root_copybooks, and detects STOP/EXIT terminals", () => {
+    const nestedIr: CobolRsIr = {
+      irSchemaVersion: 3,
+      format: "fixed",
+      programId: "NESTED",
+      dataDictionary: {
+        workingStorageBytes: 40,
+        workingStorageSection: [
+          {
+            id: "WS-HDR",
+            qualifiedName: "WS-HDR",
+            level: 1,
+            name: "WS-HDR",
+            pic: "X(10)",
+            byteOffset: 0,
+            relativeOffset: 0,
+            byteLength: 10,
+            location: { startLine: 1, endLine: 1, sourceFile: "NESTED.cbl" },
+          },
+          {
+            id: "WS-OUTER",
+            qualifiedName: "WS-OUTER",
+            level: 1,
+            name: "WS-OUTER",
+            logicalType: "Group",
+            byteOffset: 10,
+            relativeOffset: 10,
+            byteLength: 30,
+            location: { startLine: 1, endLine: 4, sourceFile: "copy/OUTER.cpy" },
+            children: [
+              {
+                id: "WS-OUTER.WS-MID",
+                qualifiedName: "WS-OUTER.WS-MID",
+                level: 5,
+                name: "WS-MID",
+                logicalType: "Group",
+                byteOffset: 15,
+                relativeOffset: 5,
+                byteLength: 20,
+                location: { startLine: 2, endLine: 4, sourceFile: "copy/OUTER.cpy" },
+                children: [
+                  {
+                    id: "WS-OUTER.WS-MID.WS-LEAF",
+                    qualifiedName: "WS-OUTER.WS-MID.WS-LEAF",
+                    level: 10,
+                    name: "WS-LEAF",
+                    pic: "X(8)",
+                    logicalType: "Alphanumeric (8 chars)",
+                    byteOffset: 19,
+                    relativeOffset: 4,
+                    byteLength: 8,
+                    location: { startLine: 3, endLine: 3, sourceFile: "copy/OUTER.cpy" },
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      sections: [],
+      paragraphs: [
+        {
+          name: "STOP-PARA",
+          location: { startLine: 10, endLine: 11, sourceFile: "NESTED.cbl" },
+          statements: [{ type: "STOP", location: { startLine: 11, endLine: 11, sourceFile: "NESTED.cbl" } }],
+        },
+        {
+          name: "EXIT-PARA",
+          location: { startLine: 12, endLine: 13, sourceFile: "NESTED.cbl" },
+          statements: [{ type: "EXIT", location: { startLine: 13, endLine: 13, sourceFile: "NESTED.cbl" } }],
+        },
+      ],
+    };
+
+    const result = adaptIrToUnitPayload(nestedIr, "", "NESTED.cbl");
+    const dd = result.unitPayload.data_dictionary!;
+    const rows = dd.dictionary_rows!;
+
+    const outer = rows.find((r) => r.name === "WS-OUTER")!;
+    const mid = rows.find((r) => r.name === "WS-MID")!;
+    const leaf = rows.find((r) => r.name === "WS-LEAF")!;
+
+    expect(outer.depth).toBe(0);
+    expect(outer.start_pos).toBe(1);
+    expect(outer.end_pos).toBe(30);
+
+    expect(mid.depth).toBe(1);
+    expect(mid.start_pos).toBe(6);
+    expect(mid.end_pos).toBe(25);
+
+    expect(leaf.depth).toBe(2);
+    expect(leaf.start_pos).toBe(10); // 19 - 10 + 1 = 10 (NOT relativeOffset + 1 = 5)
+    expect(leaf.end_pos).toBe(17);
+
+    expect(dd.root_copybooks).toBeDefined();
+    expect(Object.keys(dd.root_copybooks!)).toEqual(["WS-OUTER"]);
+    expect(dd.root_copybooks!["WS-OUTER"]).toContain("01  WS-OUTER.");
+    expect(dd.root_copybooks!["WS-OUTER"]).toContain("10  WS-LEAF PIC X(8).");
+
+    const elements = result.unitPayload.call_graph?.cytoElements || [];
+    const stopNode = elements.find((el) => (el.data as Record<string, unknown>)?.label === "STOP-PARA")?.data as Record<string, unknown>;
+    const exitNode = elements.find((el) => (el.data as Record<string, unknown>)?.label === "EXIT-PARA")?.data as Record<string, unknown>;
+    expect(stopNode.is_terminal).toBe(true);
+    expect(stopNode.is_exit).toBe(true);
+    expect(exitNode.is_terminal).toBe(true);
+    expect(exitNode.is_exit).toBe(true);
+  });
 });

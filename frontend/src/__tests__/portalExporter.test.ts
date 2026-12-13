@@ -110,6 +110,85 @@ describe("portalExporter", () => {
     expect(parsed.batch_summary?.wasm_enabled).toBe(false);
   });
 
+  it("sanitizeExportHtml resets post-mount live DOM state for clean offline hydration", () => {
+    const dirtyHtml = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <link rel="stylesheet" href="assets/portal.css" />
+</head>
+<body>
+  <aside>
+    <div id="program-list"><div class="program-item">DEMOPLAY</div></div>
+    <div id="job-list"><div class="job-item">BANKJOB1</div></div>
+  </aside>
+  <div id="portal-demo-controls" style="display: inline-flex;"><button>Try Your Own Code</button></div>
+  <div id="live-workspace-drawer" class="live-workspace-drawer" style="display: flex;"><div>Editor</div></div>
+  <div id="program-connections-bar" style="display: flex;"><span>Calls TAXCALC</span></div>
+  <div id="blank-state-container" style="display: none;"><div>Select a unit</div></div>
+  <div id="native-graph-view" data-initialized="1" style="display: block;"><div class="cy-canvas">mounted</div></div>
+  <div id="native-dict-view" data-initialized="1" style="display: none;"><table><tbody><tr><td>ROW</td></tr></tbody></table></div>
+  <div id="source-container" style="display: flex;">
+    <div id="portal-source-tabs"><button>CUSTREC.cpy</button></div>
+    <div class="source-table-wrap">
+      <div class="cm-viewer-mount"><div class="cm-editor">stale editor</div></div>
+      <table id="portal-source-table"><tbody id="portal-source-tbody"><tr><td>1</td></tr></tbody></table>
+    </div>
+  </div>
+  <script id="cobolscope-manifest" type="application/json">{"batch_summary":{"demo_mode":true,"wasm_enabled":true}}</script>
+  <script src="data/copybooks.js"></script>
+  <script src="assets/wasm/cobol_rs.js"></script>
+  <script src="assets/vendor.bundle.js"></script>
+  <script src="assets/portal.bundle.js"></script>
+</body>
+</html>`;
+
+    const sanitized = sanitizeExportHtml(dirtyHtml, {
+      batch_summary: { demo_mode: true, wasm_enabled: true },
+      programs: [{ program_id: "DEMOPLAY", status: "SUCCESS" }],
+      jobs: [],
+    });
+
+    const doc = new DOMParser().parseFromString(sanitized, "text/html");
+    const graphView = doc.getElementById("native-graph-view")!;
+    const dictView = doc.getElementById("native-dict-view")!;
+    const sourceContainer = doc.getElementById("source-container")!;
+    const programList = doc.getElementById("program-list")!;
+    const jobList = doc.getElementById("job-list")!;
+    const connectionsBar = doc.getElementById("program-connections-bar")!;
+    const demoControls = doc.getElementById("portal-demo-controls")!;
+    const liveDrawer = doc.getElementById("live-workspace-drawer")!;
+    const blankState = doc.getElementById("blank-state-container")!;
+
+    expect(graphView.hasAttribute("data-initialized")).toBe(false);
+    expect(graphView.children.length).toBe(0);
+    expect(graphView.style.display).toBe("none");
+
+    expect(dictView.hasAttribute("data-initialized")).toBe(false);
+    expect(dictView.children.length).toBe(0);
+    expect(dictView.style.display).toBe("none");
+
+    expect(sourceContainer.querySelector(".cm-viewer-mount")).toBeNull();
+    expect(doc.getElementById("portal-source-tbody")!.children.length).toBe(0);
+    expect(doc.getElementById("portal-source-tabs")!.hasAttribute("hidden")).toBe(true);
+    expect(sourceContainer.style.display).toBe("none");
+
+    expect(programList.children.length).toBe(0);
+    expect(jobList.children.length).toBe(0);
+    expect(connectionsBar.children.length).toBe(0);
+    expect(connectionsBar.style.display).toBe("none");
+    expect(demoControls.children.length).toBe(0);
+    expect(demoControls.style.display).toBe("none");
+    expect(liveDrawer.children.length).toBe(0);
+    expect(liveDrawer.style.display).toBe("none");
+    expect(blankState.style.display).not.toBe("none");
+
+    expect(sanitized).not.toContain("data/copybooks.js");
+    expect(sanitized).not.toContain("assets/wasm/");
+    const parsed = JSON.parse(doc.getElementById("cobolscope-manifest")!.textContent!.trim()) as ManifestData;
+    expect(parsed.batch_summary?.demo_mode).toBe(false);
+    expect(parsed.batch_summary?.wasm_enabled).toBe(false);
+  });
+
   it("buildPortalZipBytes packages a 2-program offline portal zip excluding WASM and copybooks.js", () => {
     const baseManifest: ManifestData = {
       batch_summary: {

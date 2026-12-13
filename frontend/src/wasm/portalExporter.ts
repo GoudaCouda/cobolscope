@@ -169,17 +169,75 @@ export function buildStaticManifest(
   };
 }
 
+function resetDirtyPortalDom(html: string): string {
+  if (typeof DOMParser === "undefined") {
+    return html;
+  }
+  const doc = new DOMParser().parseFromString(html, "text/html");
+
+  doc.querySelectorAll("[data-initialized]").forEach((el) => {
+    el.removeAttribute("data-initialized");
+  });
+
+  for (const id of ["native-graph-view", "native-dict-view", "native-jcl-view"]) {
+    const el = doc.getElementById(id);
+    if (el) {
+      el.replaceChildren();
+      el.style.display = "none";
+    }
+  }
+
+  const sourceContainer = doc.getElementById("source-container");
+  if (sourceContainer) {
+    sourceContainer.querySelectorAll(".cm-viewer-mount").forEach((mount) => mount.remove());
+    const tbody = doc.getElementById("portal-source-tbody");
+    if (tbody) tbody.replaceChildren();
+    const tabs = doc.getElementById("portal-source-tabs");
+    if (tabs) {
+      tabs.replaceChildren();
+      tabs.setAttribute("hidden", "");
+    }
+    sourceContainer.style.display = "none";
+  }
+
+  for (const id of ["program-list", "job-list"]) {
+    const el = doc.getElementById(id);
+    if (el) el.replaceChildren();
+  }
+
+  for (const id of ["program-connections-bar", "portal-demo-controls", "live-workspace-drawer"]) {
+    const el = doc.getElementById(id);
+    if (el) {
+      el.replaceChildren();
+      el.style.display = "none";
+    }
+  }
+
+  const liveDrawer = doc.getElementById("live-workspace-drawer");
+  if (liveDrawer) {
+    liveDrawer.classList.remove("live-workspace-drawer");
+  }
+
+  const blankState = doc.getElementById("blank-state-container");
+  if (blankState) {
+    blankState.style.removeProperty("display");
+  }
+
+  return doc.documentElement.outerHTML;
+}
+
 /**
- * Sanitizes an HTML portal shell for offline export: rewrites `#cobolscope-manifest`
- * with `</` escaped, strips `data/*.js` / `assets/wasm/` / `portfolio_graph.js` scripts,
- * and ensures relative `assets/portal.css`, `assets/vendor.bundle.js`, and `assets/portal.bundle.js`.
+ * Sanitizes an HTML portal shell for offline export: resets any live/mounted DOM state,
+ * rewrites `#cobolscope-manifest` with `</` escaped, strips `data/*.js` / `assets/wasm/` /
+ * `portfolio_graph.js` scripts, and ensures relative `assets/portal.css`,
+ * `assets/vendor.bundle.js`, and `assets/portal.bundle.js`.
  */
 export function sanitizeExportHtml(docHtml: string, manifest: ManifestData): string {
   const staticManifest = normalizeStaticManifest(manifest);
   const safeManifestJson = safeJsonForHtmlScript(staticManifest);
   const manifestScript = `<script id="cobolscope-manifest" type="application/json">\n    ${safeManifestJson}\n  </script>`;
 
-  let html = docHtml;
+  let html = resetDirtyPortalDom(docHtml);
 
   // Strip copybooks.js, cached lazy data/*.js unit scripts, wasm scripts, and portfolio_graph.js
   html = html.replace(
