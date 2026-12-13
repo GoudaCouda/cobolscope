@@ -2,14 +2,14 @@
 
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-GitHub%20Pages-brightgreen?logo=github&style=for-the-badge)](https://goudacouda.github.io/cobolscope/)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
-[![Java 17+](https://img.shields.io/badge/java-17+-orange.svg)](https://openjdk.org/)
+[![Rust Parser](https://img.shields.io/badge/parser-cobol--rs%20(native)-orange.svg)](https://github.com/GoudaCouda/cobol-rs)
 [![GnuCOBOL Parity](https://img.shields.io/badge/GnuCOBOL-verified-brightgreen.svg)](https://gnucobol.sourceforge.io/)
 [![NIST Conformance](https://img.shields.io/badge/NIST%20COBOL--85-audited-success.svg)](https://www.itl.nist.gov/)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
 **CobolScope** is a tool that turns COBOL programs into interactive call graphs, memory layout data dictionaries, and searchable static HTML documentation.
 
-Built on the [ProLeap ANTLR4 Parser](https://github.com/uwol/proleap-cobol-parser) with a Python semantic engine, it runs completely locally with no database or server requirements.
+Built on the native Rust [`cobol-rs`](https://github.com/GoudaCouda/cobol-rs) parser with a Python semantic engine, it runs completely locally with no JVM, database, or server requirements.
 
 > **Live Demo**: [https://goudacouda.github.io/cobolscope/](https://goudacouda.github.io/cobolscope/)
 
@@ -87,19 +87,43 @@ Inspect field structures across `WORKING-STORAGE`, `LINKAGE`, and `FILE SECTION`
 
 ## Quick Start
 
-### Prerequisites
-- **Python 3.10+**
-- **Java 17+** runtime (`java` on your `PATH`)
+Each CobolScope wheel bundles the native `cobol-rs` binary inside `cobolscope/bin/`, so there are no separate parser binaries or `PATH` entries to manage.
 
-### Installation
-The Java parser bridge is pre-compiled and bundled directly with the repository:
+### Option 1: Install from a Pre-Built Release Wheel (Recommended — No Rust Required)
+
+Download the wheel for your OS from [GitHub Releases](https://github.com/GoudaCouda/cobolscope/releases) and install with `uv` or `pip`:
+
+```bash
+# With uv (isolated CLI install)
+uv tool install <wheel-url-or-path>
+
+# Or with pip
+pip install <wheel-url-or-path>
+```
+
+### Option 2: Install Directly from Git (Requires Rust `cargo`)
+
+Requires **Python 3.10+** and the **Rust toolchain** (`cargo` on `PATH`). The package build automatically compiles and bundles `cobol-rs` inside the installed environment:
+
+```bash
+# With uv
+uv tool install git+https://github.com/GoudaCouda/cobolscope.git
+
+# Or with pip
+pip install git+https://github.com/GoudaCouda/cobolscope.git
+```
+
+### Option 3: Local Development Setup
 
 ```bash
 # Clone the repository
 git clone https://github.com/GoudaCouda/cobolscope.git
 cd cobolscope
 
-# Install the Python package in editable mode
+# Build and stage cobol-rs into cobolscope/bin/ (uses ../cobol-rs if present, else GitHub)
+python scripts/build_native.py
+
+# Install in editable mode
 pip install -e .
 ```
 
@@ -178,11 +202,11 @@ cobolscope ./src/cobol --graph --dict -r cobolscope-rules.yaml -o ./dist/portal/
 
 ## Architecture Overview
 
-CobolScope pairs an ANTLR4 Java semantic parser with a Python modeling and rendering pipeline:
+CobolScope pairs a native Rust COBOL parser (`cobol-rs`) with a Python modeling and rendering pipeline:
 
 ```mermaid
 flowchart LR
-    A["COBOL Sources<br/>& Copybooks"] --> B["Java ProLeap Bridge<br/>(ANTLR4 AST & Symbol Table)"]
+    A["COBOL Sources<br/>& Copybooks"] --> B["Native Rust Parser<br/>(cobol-rs AST & Symbol Table)"]
     J["JCL Job Streams<br/>(.jcl, .job, .cntl)"] --> K["Python JCL Parser<br/>(cobolscope/parser/jcl_parser.py)"]
     B --> C["Canonical IR<br/>(JSON)"]
     K --> L["JCL Job Model<br/>(Steps & Allocations)"]
@@ -202,7 +226,7 @@ flowchart LR
 
 ### Key Architectural Modules
 
-- **Java Parser Bridge (`java/`)**: Invokes the ANTLR4 ProLeap parser in a single JVM instance to preprocess copybooks, evaluate `REDEFINES` byte calculations, and extract semantic symbols with JSON serialization.
+- **Native Parser Runner (`cobolscope/parser/runner.py`)**: Invokes the bundled `cobol-rs` native executable to preprocess copybooks, evaluate `REDEFINES` byte calculations, and emit canonical IR JSON.
 - **JCL Parser Module (`cobolscope/parser/jcl_parser.py`)**: Deterministic Python JCL parser handling multi-line cards, 3-tuple `DISP` dispositions, `&&TEMP`/`PASS` handoffs, and `IKJEFT01` `SYSTSIN` DB2 resolution.
 - **Strongly-Typed Semantic IR (`cobolscope/models/`)**: Formats the raw AST into rich Pydantic models with dedicated representations for structured verbs (`MOVE`, `PERFORM`, `IF`, `EVALUATE`, `CALL`, `EXEC SQL`, `EXEC CICS`) and JCL models (`JclJobModel`, `JclStepNode`, `JclDdStatementNode`).
 - **Memory Layout Module (`cobolscope/dictionary.py`)**: Calculates exact starting byte offsets, group bounds, and memory overlays.
@@ -259,5 +283,4 @@ print(f"Dead Code: {reach_result.unreachable_paragraphs}")
 
 ## License
 
-This project is licensed under the **Apache License, Version 2.0** - see the [LICENSE](LICENSE) file for details.  
-CobolScope utilizes the [ProLeap COBOL Parser](https://github.com/uwol/proleap-cobol-parser) under the MIT License.
+This project is licensed under the **Apache License, Version 2.0** - see the [LICENSE](LICENSE) file for details.

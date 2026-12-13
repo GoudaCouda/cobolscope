@@ -67,6 +67,7 @@ class PipelineConfig:
     save_transitions: bool = False
     cfg_target: Optional[str] = None
     generate_portal: Optional[bool] = None  # None = auto (True for batch dirs, False for single files)
+    show_portfolio_explorers: bool = False  # Experimental Portfolio Explorer tabs (dev)
 
     # Visualization & Layout
     asset_mode: Union[str, AssetMode] = "auto"
@@ -117,6 +118,7 @@ class PipelineConfig:
             save_transitions=bool(getattr(args, "save_transitions", False)),
             cfg_target=getattr(args, "cfg_target", None),
             generate_portal=getattr(args, "generate_portal", None),
+            show_portfolio_explorers=bool(getattr(args, "show_portfolio_explorers", False)),
             asset_mode=getattr(args, "asset_mode", "auto"),
             graph_engine=getattr(args, "graph_engine", "dagre"),
             enable_clustering=getattr(args, "enable_clustering", True),

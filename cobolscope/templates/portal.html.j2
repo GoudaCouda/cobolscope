@@ -34,9 +34,11 @@
     {% include "portal/js/state.js.j2" %}
     {% include "portal/js/portfolio_store.js.j2" %}
     {% include "shared/code_viewer.js.j2" %}
+    {% if show_portfolio_explorers %}
     {% include "portal/js/lineage_viewer.js.j2" %}
     {% include "portal/js/blast_radius_viewer.js.j2" %}
     {% include "portal/js/subsystems_viewer.js.j2" %}
+    {% endif %}
     {% include "portal/js/sidebar.js.j2" %}
     {% include "portal/js/viewer.js.j2" %}
     {% include "portal/js/splitters.js.j2" %}

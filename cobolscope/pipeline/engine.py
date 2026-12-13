@@ -566,7 +566,11 @@ class AnalysisPipeline:
 
             portal_file = portal_dest
             try:
-                generate_portal(manifest_data, output_path=portal_file)
+                generate_portal(
+                    manifest_data,
+                    output_path=portal_file,
+                    show_portfolio_explorers=self.config.show_portfolio_explorers,
+                )
                 manifest_data["batch_summary"]["portal"] = portal_file.name
                 manifest_file.write_text(json.dumps(manifest_data, indent=2), encoding="utf-8")
                 emit(ProgressEventType.PORTAL_ASSEMBLED, f"Documentation portal assembled at {portal_file}")

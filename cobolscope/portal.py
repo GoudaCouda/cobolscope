@@ -28,6 +28,7 @@ def generate_portal(
     manifest_or_path: Union[Dict[str, Any], str, Path],
     output_path: Optional[Union[str, Path]] = None,
     title: Optional[str] = None,
+    show_portfolio_explorers: bool = False,
 ) -> str:
     """
     Generate an interactive, standalone HTML documentation portal (index.html).
@@ -76,6 +77,7 @@ def generate_portal(
     content = template.render(
         manifest=portal_manifest,
         title=title,
+        show_portfolio_explorers=show_portfolio_explorers,
     )
 
     if output_path:

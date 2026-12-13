@@ -341,6 +341,7 @@ console.log(JSON.stringify({{
                 copybook_dirs=None,
                 copybook_exts=None,
                 ignore_syntax_errors=False,
+                show_portfolio_explorers=True,
             )
             exit_code = run_batch_directory(src_dir, args)
             self.assertEqual(exit_code, 0)
@@ -666,6 +667,7 @@ console.log(JSON.stringify({{
                 copybook_dirs=None,
                 copybook_exts=None,
                 ignore_syntax_errors=False,
+                show_portfolio_explorers=True,
             )
             exit_code = run_batch_directory(src_dir, args)
             self.assertEqual(exit_code, 0)

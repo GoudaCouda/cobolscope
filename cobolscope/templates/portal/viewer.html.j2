@@ -15,12 +15,14 @@
               <button type="button" id="tab-source" class="tab-btn" onclick="switchArtifact('source')">Source Code</button>
               <button type="button" id="tab-dict" class="tab-btn" onclick="switchArtifact('data_dictionary')">Data Dictionary</button>
             </div>
+            {% if show_portfolio_explorers %}
             <div class="toolbar-divider" aria-hidden="true"></div>
             <div class="portfolio-tab-group" id="portfolio-tabs" role="tablist" focusgroup="tablist nomemory" aria-label="Portfolio Explorers">
               <button type="button" id="tab-lineage" class="tab-btn portfolio-tab-btn" role="tab" aria-selected="false" focusgroupstart onclick="switchPortfolioView('lineage')">Datasets &amp; Jobs <span class="tab-count-badge" id="badge-lineage-count">0</span></button>
               <button type="button" id="tab-blast-radius" class="tab-btn portfolio-tab-btn" role="tab" aria-selected="false" onclick="switchPortfolioView('blast_radius')">Blast Radius</button>
               <button type="button" id="tab-subsystems" class="tab-btn portfolio-tab-btn" role="tab" aria-selected="false" onclick="switchPortfolioView('subsystems')">Subsystems <span class="tab-count-badge" id="badge-subsystems-count">0</span></button>
             </div>
+            {% endif %}
           </div>
 
           <div class="content-actions">
@@ -56,6 +58,7 @@
                     <span class="shortcut-label">Close inspectors or clear search filters</span>
                   </div>
                 </div>
+                {% if show_portfolio_explorers %}
                 <div class="workbench-explorers-strip">
                   <div class="workbench-explorers-label">Portfolio Analysis Views</div>
                   <div class="workbench-explorers-buttons">
@@ -64,6 +67,7 @@
                     <button type="button" class="btn-secondary" onclick="switchPortfolioView('subsystems')">Subsystem Visualizer</button>
                   </div>
                 </div>
+                {% endif %}
               </div>
             </div>
 
@@ -100,11 +104,13 @@
               </div>
             </div>
 
+            {% if show_portfolio_explorers %}
             <div id="portfolio-views-container" class="portfolio-views-container" style="display:none;">
               {% include "portal/lineage.html.j2" %}
               {% include "portal/blast_radius.html.j2" %}
               {% include "portal/subsystems.html.j2" %}
             </div>
+            {% endif %}
           </div>
         </div>
       </section>

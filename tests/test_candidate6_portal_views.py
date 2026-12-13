@@ -380,7 +380,18 @@ console.log(JSON.stringify({{
                 }
             ],
         }
-        portal_html = generate_portal(minimal_manifest)
+        default_portal_html = generate_portal(minimal_manifest)
+        for hidden in (
+            'id="tab-lineage"',
+            'id="tab-blast-radius"',
+            'id="tab-subsystems"',
+            'id="panel-lineage"',
+            'id="panel-blast-radius"',
+            'id="panel-subsystems"',
+        ):
+            self.assertNotIn(hidden, default_portal_html)
+
+        portal_html = generate_portal(minimal_manifest, show_portfolio_explorers=True)
 
         for expected in (
             'id="tab-lineage"',

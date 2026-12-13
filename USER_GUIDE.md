@@ -37,7 +37,7 @@ Whether you need to trace an unfamiliar business routine, verify exact variable 
 
 Mainframe applications span COBOL source programs, copybook data structures, and JCL batch streams with complex execution dependencies, paragraph fall-throughs, `PERFORM ... THRU` ranges, memory overlays, and legacy abnormal termination routines.
 
-CobolScope parses COBOL and JCL using rigorous ANTLR4 parsers and provides:
+CobolScope parses COBOL using the native Rust [`cobol-rs`](https://github.com/GoudaCouda/cobol-rs) parser and JCL using a deterministic Python parser, providing:
 
 - **Architectural Call Graphs**: See the routine hierarchy, execution flows, and functional clusters without getting lost in the code.
 - **Binary Memory Data Dictionaries**: See exact byte offsets, lengths, data types, and `REDEFINES` overlays verified against compiler symbol tables.
@@ -214,8 +214,7 @@ When running on an entire portfolio (`--portal`), CobolScope generates a standal
   - **Call Graph**: Interactive visual architecture and procedure flow.
   - **Source Code**: Full source viewer with line numbers, COBOL column guides (Area A/B), and instant line jumping.
   - **Data Dictionary**: The complete binary memory layout and Where-Used cross-reference.
-  - **JCL Pipeline**: Interactive job step flow and dataset allocation graphs for batch jobs.
-  - **Portfolio Lineage**: Cross-reference map connecting JCL jobs, steps, programs, and shared datasets.
+  - **JCL Pipeline**: Interactive job step flow and dataset allocation graphs for batch jobs (when switching to JCL Jobs in the sidebar).
 - **Deep Linking**: Share URLs with colleagues using hash links (e.g., `portal.html#program=INQCUST&tab=dictionary` or `#job=DAILY01&tab=jcl_graph`), which automatically opens the exact program/job and tab.
 
 ---
