@@ -36,17 +36,17 @@ Built on the native Rust [`cobol-rs`](https://github.com/GoudaCouda/cobol-rs) pa
 
 Each CobolScope wheel bundles the native `cobol-rs` binary inside `cobolscope/bin/`, so there are no separate parser binaries or `PATH` entries to manage.
 
-### Option 1: Install from a Pre-Built Release Wheel (Recommended — No Rust Required)
-
-Download the wheel for your OS from [GitHub Releases](https://github.com/GoudaCouda/cobolscope/releases) and install with `uv` or `pip`:
+### Option 1: Install from PyPI (Recommended — No Rust Required)
 
 ```bash
 # With uv (isolated CLI install)
-uv tool install <wheel-url-or-path>
+uv tool install cobolscope
 
 # Or with pip
-pip install <wheel-url-or-path>
+pip install cobolscope
 ```
+
+Pre-built wheels for Linux, Windows, and macOS are also attached to [GitHub Releases](https://github.com/GoudaCouda/cobolscope/releases).
 
 ### Option 2: Install Directly from Git (Requires Rust `cargo`)
 

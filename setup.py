@@ -50,6 +50,13 @@ if _bdist_wheel is not None:
     class PlatformBdistWheel(_bdist_wheel):
         def get_tag(self) -> tuple[str, str, str]:
             _, _, plat = super().get_tag()
+            override = os.environ.get("COBOLSCOPE_WHEEL_PLAT", "").strip()
+            if override:
+                plat = override
+            elif plat == "linux_x86_64":
+                plat = "manylinux_2_17_x86_64.manylinux2014_x86_64"
+            elif plat == "linux_aarch64":
+                plat = "manylinux_2_17_aarch64.manylinux2014_aarch64"
             return ("py3", "none", plat)
 
     cmdclass["bdist_wheel"] = PlatformBdistWheel

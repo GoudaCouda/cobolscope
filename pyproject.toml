@@ -1,26 +1,47 @@
 [build-system]
-requires = ["setuptools>=61.0", "wheel"]
+requires = ["setuptools>=77.0.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "cobolscope"
 version = "0.1.0"
-description = "Modern COBOL semantic analysis, AST extraction, data dictionary, and procedure call graph visualizer."
+description = "Turns COBOL and JCL programs into interactive call graphs, byte-offset data dictionaries, and static HTML docs."
 requires-python = ">=3.10"
 readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE", "NOTICE.md"]
+authors = [{ name = "CobolScope Contributors" }]
+keywords = [
+    "cobol",
+    "mainframe",
+    "jcl",
+    "static-analysis",
+    "call-graph",
+    "data-dictionary",
+    "rust",
+]
 dependencies = [
     "pydantic>=2.0.0",
     "jinja2>=3.0.0",
     "pyyaml>=6.0",
 ]
 classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Documentation",
 ]
+
+[project.urls]
+Homepage = "https://github.com/GoudaCouda/cobolscope"
+Repository = "https://github.com/GoudaCouda/cobolscope"
+Issues = "https://github.com/GoudaCouda/cobolscope/issues"
+"Live Demo" = "https://goudacouda.github.io/cobolscope/"
 
 [project.scripts]
 cobolscope = "cobolscope.cli:main"
