@@ -145,7 +145,7 @@ class PortalUiAndCliFixesTests(unittest.TestCase):
             old_cwd = Path.cwd()
             try:
                 os.chdir(tmp_path)
-                with mock.patch("cobolscope.pipeline.engine.os.name", "nt"):
+                with mock.patch("cobolscope.pipeline.engine._is_windows", return_value=True):
                     resolved, note = resolve_output_path("/output_full")
                     self.assertEqual(resolved, (tmp_path / "output_full").resolve())
                     self.assertIsNotNone(note)
@@ -179,7 +179,7 @@ class PortalUiAndCliFixesTests(unittest.TestCase):
                     ),
                     encoding="utf-8",
                 )
-                with mock.patch("cobolscope.pipeline.engine.os.name", "nt"):
+                with mock.patch("cobolscope.pipeline.engine._is_windows", return_value=True):
                     ret = cli_main(["--portal", str(portal_src), "-o", "/portal_out/index.html"])
                 self.assertEqual(ret, 0)
                 self.assertTrue((tmp_path / "portal_out" / "index.html").is_file())

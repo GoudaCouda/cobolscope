@@ -32,7 +32,7 @@ jobs:
 
       - name: Build platform wheel
         run: |
-          python -m pip install --upgrade pip build
+          python -m pip install --upgrade pip build wheel
           python -m build --wheel --no-isolation
 
       - name: Upload wheel artifact

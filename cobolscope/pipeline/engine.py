@@ -13,7 +13,7 @@ import logging
 import os
 import sys
 import time
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple, Union
 
 from cobolscope.assets import AssetMode, copy_static_assets, resolve_asset_mode
@@ -45,15 +45,19 @@ COBOL_EXTENSIONS = (".cbl", ".cob", ".cobol")
 JCL_EXTENSIONS = (".jcl", ".job", ".cntl")
 
 
+def _is_windows() -> bool:
+    return os.name == "nt"
+
+
 def resolve_output_path(raw_path: Union[str, Path]) -> Tuple[Path, Optional[str]]:
     """
     Resolves an output destination path cleanly across platforms.
     On Windows, interprets accidental leading-slash paths without a drive letter
     or UNC prefix (e.g. '/output_full') relative to the current working directory.
     """
-    if os.name == "nt":
+    if _is_windows():
         raw_str = str(raw_path).strip()
-        if raw_str.startswith(("/", "\\")) and not raw_str.startswith("\\\\") and not Path(raw_str).drive:
+        if raw_str.startswith(("/", "\\")) and not raw_str.startswith("\\\\") and not PureWindowsPath(raw_str).drive:
             rel = raw_str.lstrip("/\\")
             resolved = (Path.cwd() / rel).resolve() if rel else Path.cwd().resolve()
             return (
