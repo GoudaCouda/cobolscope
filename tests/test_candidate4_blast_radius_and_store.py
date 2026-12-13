@@ -317,7 +317,7 @@ class Candidate4BlastRadiusAndStoreTests(unittest.TestCase):
 
             portal_html = index_file.read_text(encoding="utf-8")
             self.assertIn('<script src="portfolio_graph.js"></script>', portal_html)
-            self.assertIn("createPortfolioStore", portal_html)
+            self.assertIn('<script src="assets/portal.bundle.js"></script>', portal_html)
 
             manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
             self.assertEqual(manifest["batch_summary"]["portfolio_graph_js"], "portfolio_graph.js")

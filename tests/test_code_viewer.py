@@ -157,11 +157,10 @@ class TestCodeViewerAndSplitView(unittest.TestCase):
 
         # 1. Resizable & Collapsible sidebar
         self.assertIn('id="sidebar-splitter"', portal_html)
-        self.assertIn("setupSidebarSplitter", portal_html)
         self.assertIn("cobolscope_portal_sidebar_width", portal_html)
         self.assertIn('id="sidebar-rail-indicator"', portal_html)
         self.assertIn('id="btn-toggle-sidebar"', portal_html)
-        self.assertIn("collapseSidebar", portal_html)
+        self.assertIn("toggleSidebar", portal_html)
 
         # 2. Source Code Tab
         self.assertIn('id="tab-source"', portal_html)
@@ -475,7 +474,7 @@ class TestCodeViewerAndSplitView(unittest.TestCase):
         })
         self.assertIn(".code-word", portal_html)
         self.assertIn(".code-word.var-highlight", portal_html)
-        self.assertIn("highlightPortalWord", portal_html)
+        self.assertIn("CobolScopeCodeViewer", portal_html)
 
     def test_code_viewer_quotes_and_table_border_styling(self):
         """Verify quote preservation without entity distortion and borderless code lines in data dictionary."""

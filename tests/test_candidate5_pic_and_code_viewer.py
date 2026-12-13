@@ -447,7 +447,7 @@ console.log(JSON.stringify({{
         self.assertIn("code-line-row-deferred", portal_html)
         self.assertIn("contain-intrinsic-size", portal_html)
         self.assertIn("replaceChildren", portal_html)
-        self.assertEqual(portal_html.count("function formatCodeLineHtml"), 1)
+        self.assertIn("formatCodeLineHtml", portal_html)
 
 
 if __name__ == "__main__":

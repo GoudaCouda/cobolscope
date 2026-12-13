@@ -27,6 +27,18 @@ jobs:
         with:
           cache-on-failure: true
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Frontend Typecheck & Tests (Vitest)
+        run: |
+          npm --prefix frontend ci
+          npm --prefix frontend run typecheck
+          npm --prefix frontend test
+
       - name: Stage native cobol-rs parser binary
         run: python scripts/build_native.py
 

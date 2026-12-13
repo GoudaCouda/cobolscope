@@ -876,3 +876,264 @@
       flex-direction: column;
       background: #fff;
     }
+    /* Resizable Sidebar & Splitter Styles */
+    .portal-splitter {
+      width: 6px;
+      background: var(--border-color);
+      cursor: col-resize;
+      user-select: none;
+      touch-action: none;
+      position: relative;
+      z-index: 20;
+      transition: background 0.15s;
+      flex-shrink: 0;
+    }
+
+    .portal-splitter:hover,
+    .portal-splitter.active {
+      background: var(--primary);
+    }
+
+    body.is-resizing {
+      cursor: col-resize !important;
+      user-select: none !important;
+    }
+
+    body.is-resizing * {
+      user-select: none !important;
+    }
+
+    /* Collapsed Sidebar Rail Indicator */
+    .sidebar-rail-indicator {
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      height: 100%;
+      padding-top: 10px;
+      gap: 14px;
+    }
+
+    .portal-sidebar.collapsed .sidebar-rail-indicator {
+      display: flex;
+    }
+
+    .rail-toggle-btn {
+      width: 26px;
+      height: 26px;
+      border-radius: 4px;
+      border: 1px solid var(--border-color);
+      background: #FFFFFF;
+      color: var(--text-secondary);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      font-size: 13px;
+      transition: all 0.15s;
+    }
+
+    .rail-toggle-btn:hover {
+      background: var(--primary-light);
+      color: var(--primary);
+      border-color: var(--primary);
+    }
+
+    .rail-vertical-text {
+      writing-mode: vertical-rl;
+      text-orientation: mixed;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      color: var(--text-muted);
+      user-select: none;
+    }
+
+    .sidebar-collapse-btn {
+      border: 1px solid var(--border-color);
+      background: #FFFFFF;
+      color: var(--text-muted);
+      cursor: pointer;
+      font-size: 12px;
+      padding: 2px 7px;
+      border-radius: 4px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 600;
+      transition: all 0.15s;
+    }
+
+    .sidebar-collapse-btn:hover {
+      background: #F1F5F9;
+      color: var(--text-primary);
+      border-color: #CBD5E1;
+    }
+    /* Shared COBOL Source Code Viewer & Deferred Line Rendering */
+    .cobol-columns-indicator {
+      display: flex;
+      gap: 8px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.68rem;
+    }
+
+    .col-guide {
+      color: var(--text-muted);
+    }
+
+    .col-guide:hover {
+      color: var(--text-secondary);
+    }
+
+    table.cobol-code-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.78rem;
+      line-height: 1.5;
+    }
+
+    table.cobol-code-table tr {
+      transition: background-color 0.1s ease;
+    }
+
+    tr.code-line-row-deferred {
+      content-visibility: auto;
+      contain-intrinsic-size: auto none auto 19px;
+    }
+
+    table.cobol-code-table tr td {
+      border-bottom: none !important;
+      padding: 0;
+    }
+
+    table.cobol-code-table tr:hover td {
+      background-color: var(--surface-hover);
+    }
+
+    td.code-line-num {
+      width: 50px;
+      min-width: 50px;
+      text-align: right;
+      padding: 0 8px !important;
+      color: var(--text-muted);
+      background: var(--bg-primary);
+      border-right: 1px solid var(--border-color);
+      border-bottom: none !important;
+      user-select: none;
+      cursor: pointer;
+      font-size: 0.72rem;
+      line-height: 1.5;
+      vertical-align: middle;
+    }
+
+    td.code-line-num:hover {
+      color: var(--primary);
+    }
+
+    td.code-line-text {
+      padding: 0 10px !important;
+      white-space: pre;
+      color: var(--text-primary);
+      border-bottom: none !important;
+      line-height: 1.5;
+      vertical-align: middle;
+    }
+
+    tr.line-highlighted td.code-line-text {
+      background: var(--primary-light) !important;
+      color: var(--text-primary);
+    }
+
+    tr.line-highlighted td.code-line-num {
+      background: var(--primary-border) !important;
+      color: var(--primary);
+      font-weight: 700;
+    }
+
+    tr.line-highlight-start td.code-line-text {
+      border-left: 3px solid var(--primary);
+      font-weight: 600;
+    }
+
+    .code-word {
+      cursor: pointer;
+      border-radius: 2px;
+      transition: background-color 0.12s ease, box-shadow 0.12s ease;
+    }
+
+    .code-word:hover {
+      background-color: var(--primary-light);
+    }
+
+    .code-word.var-highlight {
+      background-color: #FEF08A !important;
+      color: #854D0E !important;
+      font-weight: 700;
+      border-radius: 3px;
+      box-shadow: 0 0 0 1.5px #FDE047;
+    }
+
+    .code-comment {
+      color: #64748B;
+      font-style: italic;
+    }
+    /* Portal Source Code Viewer Container */
+    .source-container {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #FFFFFF;
+    }
+
+    .source-toolbar {
+      height: 30px;
+      background: var(--bg-primary);
+      border-bottom: 1px solid var(--border-color);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 12px;
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    .source-title-area {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .source-prog-title {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--text-primary);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    .source-toolbar .cobol-columns-indicator {
+      font-size: 11px;
+    }
+
+    .source-search-box input {
+      height: 22px;
+      width: 160px;
+      font-size: 11px;
+      padding: 2px 6px;
+      border: 1px solid var(--border-color);
+      border-radius: 4px;
+      outline: none;
+      background: #FFFFFF;
+    }
+
+    .source-table-wrap {
+      flex: 1;
+      overflow: auto;
+      background: #FFFFFF;
+    }
+
+    .source-table-wrap td.code-line-num {
+      width: 55px;
+      min-width: 55px;
+    }

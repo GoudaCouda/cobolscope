@@ -71,11 +71,21 @@ def generate_portal(
             "summary": manifest["portfolio"].get("summary", {}),
         }
 
+    from cobolscope.assets import get_portal_css, get_portal_js
+
+    has_external_assets = False
+    if output_path:
+        out_dir = Path(output_path).resolve().parent
+        has_external_assets = (out_dir / "assets" / "portal.bundle.js").is_file()
+
     env = get_portal_jinja_env()
     template = env.get_template("portal.html.j2")
     content = template.render(
         manifest=portal_manifest,
         title=title,
+        inline_portal_assets=not has_external_assets,
+        portal_css="" if has_external_assets else get_portal_css(),
+        portal_js="" if has_external_assets else get_portal_js().replace("</", "<\\/"),
     )
 
     if output_path:

@@ -61,6 +61,22 @@ def get_bundled_js(monolithic: bool = True) -> str:
     return ""
 
 
+def get_portal_css() -> str:
+    """Loads and returns the compiled portal CSS bundle for inlining."""
+    css_file = get_assets_dir() / "portal.css"
+    if css_file.exists():
+        return css_file.read_text(encoding="utf-8")
+    return ""
+
+
+def get_portal_js() -> str:
+    """Loads and returns the compiled portal JS bundle for inlining."""
+    js_file = get_assets_dir() / "portal.bundle.js"
+    if js_file.exists():
+        return js_file.read_text(encoding="utf-8")
+    return ""
+
+
 def copy_static_assets(destination_dir: Union[str, Path]) -> Dict[str, Path]:
     """
     Copies pre-bundled CSS and JS assets into the destination directory.
@@ -79,6 +95,8 @@ def copy_static_assets(destination_dir: Union[str, Path]) -> Dict[str, Path]:
         "cobolscope-viewer.css",
         "cobolscope-viewer.js",
         "vendor.bundle.js",
+        "portal.bundle.js",
+        "portal.css",
     ]
 
     for fname in files_to_copy:
