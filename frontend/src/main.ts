@@ -2,6 +2,7 @@ import "./styles/portal.css";
 import { createPortalStore } from "./state/store";
 import { createUnitLoader } from "./state/unitLoader";
 import type {
+  CallBinding,
   JobArtifactType,
   JobEntry,
   ManifestData,
@@ -16,8 +17,10 @@ import { createCodeViewer, formatCodeLineHtml } from "./views/CodeViewer";
 import { createConnectionsBar } from "./views/ConnectionsBar";
 import { createDataDictionaryView } from "./views/DataDictionaryView";
 import { createJclPipelineView } from "./views/JclPipelineView";
+import { createLiveWorkspace } from "./views/LiveWorkspace";
 import { createTabbedCodeHost } from "./views/TabbedCodeHost";
 import { mountSidebar } from "./views/Sidebar";
+import { createWasmWorkerPool } from "./wasm/workerPool";
 
 const MAX_CACHED_FRAMES = 6;
 
@@ -59,9 +62,13 @@ export function bootstrapPortal(): void {
   const btnNavBack = document.getElementById("btn-nav-back") as HTMLButtonElement | null;
   const btnNavForward = document.getElementById("btn-nav-forward") as HTMLButtonElement | null;
   const connectionsBarEl = document.getElementById("program-connections-bar");
+  const demoControlsEl = document.getElementById("portal-demo-controls");
+  const liveDrawerEl = document.getElementById("live-workspace-drawer");
 
   const framePool = new Map<string, HTMLIFrameElement>();
   let activeFrame: HTMLIFrameElement | null = contentFrame;
+  let activeCallBindingsOverride: CallBinding[] | null = null;
+  let datasetGeneration = 0;
 
   const getProgramIds = () => new Set(store.getState().programs.map((p) => p.program_id));
 
@@ -340,7 +347,11 @@ export function bootstrapPortal(): void {
     tabSource?.classList.toggle("active", art === "source");
     tabDict?.classList.toggle("active", art === "data_dictionary");
 
-    const portfolio = window.COBOLSCOPE_PORTFOLIO_GRAPH || manifestData.portfolio;
+    const basePortfolio = window.COBOLSCOPE_PORTFOLIO_GRAPH || manifestData.portfolio;
+    const portfolio =
+      activeCallBindingsOverride !== null
+        ? { ...basePortfolio, call_bindings: activeCallBindingsOverride }
+        : basePortfolio;
     connectionsBar.renderProgram(prog, store.getState().programs, portfolio);
 
     if (prog.status !== "SUCCESS") {
@@ -454,7 +465,7 @@ export function bootstrapPortal(): void {
     if (btnNavForward) btnNavForward.disabled = !store.canNavForward();
 
     const st = store.getState();
-    const renderKey = `${st.currentScope}|${st.selectedProgramId || ""}|${st.selectedJobName || ""}|${st.activeArtifactType}`;
+    const renderKey = `${datasetGeneration}|${st.currentScope}|${st.selectedProgramId || ""}|${st.selectedJobName || ""}|${st.activeArtifactType}`;
     if (renderKey === lastRenderedKey) return;
     lastRenderedKey = renderKey;
 
@@ -592,6 +603,25 @@ export function bootstrapPortal(): void {
   win.setStatusFilter = (f: "all" | "success" | "failed") => store.setStatusFilter(f);
 
   store.subscribe(syncUiFromStore);
+
+  if (demoControlsEl && liveDrawerEl) {
+    const workerPool = createWasmWorkerPool();
+    createLiveWorkspace({
+      toggleHostEl: demoControlsEl,
+      drawerHostEl: liveDrawerEl,
+      unitLoader,
+      workerPool,
+      getBaseManifest: () => manifestData,
+      applyWorkspaceDataset: (dataset) => {
+        datasetGeneration += 1;
+        lastRenderedKey = "";
+        activeCallBindingsOverride = dataset.isSandbox ? dataset.callBindings : null;
+        const nextJobs = dataset.isSandbox ? [] : (manifestData.jobs || []);
+        store.setDataset(dataset.programs, nextJobs, dataset.activeProgramId);
+        sidebar.render();
+      },
+    });
+  }
 
   // Initial route selection
   const st = store.getState();

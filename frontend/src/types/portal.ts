@@ -303,6 +303,7 @@ export interface UnitPayload {
 declare global {
   interface Window {
     __COBOLSCOPE_LOAD_UNIT__?: (unitKey: string, payload: UnitPayload) => void;
+    __COBOLSCOPE_LOAD_COPYBOOKS__?: (copybooks: Record<string, string>) => void;
     COBOLSCOPE_PORTFOLIO_GRAPH?: PortfolioSummary;
     cytoscape?: unknown;
     dagre?: unknown;
