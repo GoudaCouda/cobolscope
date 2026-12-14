@@ -913,6 +913,53 @@
       box-shadow: 0 6px 20px rgba(15, 23, 42, 0.1);
       z-index: 10;
     }
+    .ngraph-legend {
+      position: absolute;
+      right: 14px;
+      bottom: 14px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 6px 12px;
+      background: rgba(255, 255, 255, 0.94);
+      border: 1px solid var(--border-color, #cbd5e1);
+      border-radius: 8px;
+      box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08);
+      font-size: 11px;
+      color: var(--text-secondary, #475569);
+      z-index: 9;
+    }
+    .ngraph-legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+    }
+    .ngraph-legend-swatch {
+      width: 11px;
+      height: 11px;
+      border-radius: 3px;
+      border: 1.5px solid #94a3b8;
+      background: #ffffff;
+    }
+    .ngraph-legend-swatch.is-entry {
+      border-color: #16a34a;
+      background: #f0fdf4;
+    }
+    .ngraph-legend-swatch.is-routine {
+      border-color: #1A365D;
+      background: #ebf4ff;
+    }
+    .ngraph-legend-swatch.is-exit {
+      border-color: #d97706;
+      background: #fffbeb;
+    }
+    .ngraph-legend-swatch.is-dead {
+      border-color: #dc2626;
+      border-style: dotted;
+      background: #fef2f2;
+    }
     .ngraph-code-pane {
       width: 44%;
       min-width: 300px;

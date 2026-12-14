@@ -89,6 +89,12 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
         <div class="ngraph-canvas-wrap">
           <div id="ngraph-cy" class="ngraph-cy"></div>
           <div id="ngraph-inspector" class="ngraph-inspector" style="display:none;"></div>
+          <div id="ngraph-legend" class="ngraph-legend" aria-label="Call graph legend">
+            <span class="ngraph-legend-item"><span class="ngraph-legend-swatch is-entry"></span>Entry</span>
+            <span class="ngraph-legend-item"><span class="ngraph-legend-swatch is-routine"></span>Routine</span>
+            <span class="ngraph-legend-item"><span class="ngraph-legend-swatch is-exit"></span>Exit / Terminal</span>
+            <span class="ngraph-legend-item"><span class="ngraph-legend-swatch is-dead"></span>Unreachable</span>
+          </div>
         </div>
         <div class="ngraph-code-pane" id="ngraph-code-pane" style="display:none;">
           <div class="ndict-code-tabs" id="ngraph-code-tabs" hidden></div>
@@ -158,6 +164,31 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
         },
       },
       {
+        selector: "node[is_cluster]",
+        style: {
+          "background-color": "#f8fafc",
+          "border-color": "#cbd5e1",
+          "border-style": "dashed",
+          "text-valign": "top",
+          "text-margin-y": -6,
+          "font-weight": 700,
+          "font-size": 11,
+          padding: "18px",
+        },
+      },
+      {
+        selector: "node[is_exit], node[is_error_trap], node[is_terminal]",
+        style: { "border-color": "#d97706", "background-color": "#fffbeb" },
+      },
+      {
+        selector: "node[node_type = 'entry'], node[is_entry], node[is_entry_point]",
+        style: { "border-color": "#16a34a", "border-width": 2.5, "background-color": "#f0fdf4" },
+      },
+      {
+        selector: "node[is_dead]",
+        style: { "border-color": "#dc2626", "border-style": "dotted", "background-color": "#fef2f2" },
+      },
+      {
         selector: "node[fill_color]",
         style: {
           "background-color": "data(fill_color)",
@@ -174,31 +205,6 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
         style: {
           color: "data(text_color)",
         },
-      },
-      {
-        selector: "node[is_cluster]",
-        style: {
-          "background-color": "#f8fafc",
-          "border-color": "#cbd5e1",
-          "border-style": "dashed",
-          "text-valign": "top",
-          "text-margin-y": -6,
-          "font-weight": 700,
-          "font-size": 11,
-          padding: "18px",
-        },
-      },
-      {
-        selector: "node[node_type = 'entry'], node[is_entry], node[is_entry_point]",
-        style: { "border-color": "#16a34a", "border-width": 2.5, "background-color": "#f0fdf4" },
-      },
-      {
-        selector: "node[is_dead]",
-        style: { "border-color": "#dc2626", "border-style": "dotted", "background-color": "#fef2f2" },
-      },
-      {
-        selector: "node[is_exit], node[is_error_trap], node[is_terminal]",
-        style: { "border-color": "#d97706", "background-color": "#fffbeb" },
       },
       {
         selector: "node:selected",
