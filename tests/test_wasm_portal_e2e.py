@@ -112,7 +112,7 @@ def test_demo_portal_lazy_wasm_load_and_sandbox_toggle(tmp_path: Path) -> None:
             assert page_errors == []
             assert console_errors == []
 
-            # Enter live WASM sandbox mode
+            # Enter live WASM sandbox mode (starts empty cleanly)
             try_btn.click()
 
             drawer = page.locator("#live-workspace-drawer")
@@ -120,11 +120,24 @@ def test_demo_portal_lazy_wasm_load_and_sandbox_toggle(tmp_path: Path) -> None:
             status_pill = page.locator(".live-status-pill")
             page.wait_for_function(
                 "() => { const el = document.querySelector('.live-status-pill'); "
+                "return el && el.textContent && el.textContent.includes('Ready'); }",
+                timeout=20000,
+            )
+            assert any(status == 200 for _url, status in wasm_responses)
+            assert page.locator(".live-editor-pane").is_hidden()
+            assert sidebar_items.count() == 0
+
+            # Open editor on demand and load starter example
+            page.get_by_role("button", name="Paste / Write COBOL").click()
+            page.locator(".live-editor-pane").wait_for(state="visible", timeout=5000)
+            page.get_by_role("button", name="Load Sample (DEMOPLAY.cbl)").click()
+
+            page.wait_for_function(
+                "() => { const el = document.querySelector('.live-status-pill'); "
                 "return el && el.textContent && el.textContent.includes('Parsed DEMOPLAY'); }",
                 timeout=20000,
             )
             assert "is-error" not in (status_pill.get_attribute("class") or "")
-            assert any(status == 200 for _url, status in wasm_responses)
 
             # Sidebar updates to sandbox dataset
             page.locator('#program-list .program-item[data-id="DEMOPLAY"]').wait_for(

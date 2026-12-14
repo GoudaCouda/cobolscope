@@ -222,15 +222,31 @@ describe("LiveWorkspace Sandbox & UnitLoader hooks", () => {
     tryBtn!.click();
     await vi.waitFor(() => {
       expect(mockPool.ensureReady).toHaveBeenCalledTimes(1);
-      expect(mockPool.parseProgram).toHaveBeenCalledTimes(1);
       expect(datasets.length).toBeGreaterThanOrEqual(1);
     });
 
     expect(controller.isSandboxMode()).toBe(true);
     expect(drawerHostEl.style.display).not.toBe("none");
+    expect(mockPool.parseProgram).not.toHaveBeenCalled();
+    expect(drawerHostEl.querySelector<HTMLElement>(".live-editor-pane")?.hidden).toBe(true);
     const lastDataset = datasets[datasets.length - 1];
     expect(lastDataset.isSandbox).toBe(true);
-    expect(lastDataset.programs.length).toBeGreaterThanOrEqual(1);
+    expect(lastDataset.programs).toEqual([]);
+
+    const pasteBtn = Array.from(drawerHostEl.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("Paste / Write COBOL"),
+    );
+    pasteBtn!.click();
+    expect(drawerHostEl.querySelector<HTMLElement>(".live-editor-pane")?.hidden).toBe(false);
+
+    const loadSampleBtn = Array.from(drawerHostEl.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("Load Sample (DEMOPLAY.cbl)"),
+    );
+    loadSampleBtn!.click();
+    await vi.waitFor(() => {
+      expect(mockPool.parseProgram).toHaveBeenCalledTimes(1);
+    });
+    expect(datasets[datasets.length - 1].programs.length).toBeGreaterThanOrEqual(1);
   });
 
   it("uploads .cbl, .cpy, and .jcl files with progress, JCL notice, zip enablement, and preserves sandbox state across mode toggles", async () => {
@@ -335,7 +351,18 @@ describe("LiveWorkspace Sandbox & UnitLoader hooks", () => {
 
     await controller.enterSandbox();
 
-    expect(mockPool.parseProgram).toHaveBeenCalledTimes(1);
+    const pasteBtn = Array.from(drawerHostEl.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("Paste / Write COBOL"),
+    );
+    pasteBtn!.click();
+    const loadSampleBtn = Array.from(drawerHostEl.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("Load Sample (DEMOPLAY.cbl)"),
+    );
+    loadSampleBtn!.click();
+
+    await vi.waitFor(() => {
+      expect(mockPool.parseProgram).toHaveBeenCalledTimes(1);
+    });
     const parseCall = mockPool.parseProgram.mock.calls[0][0] as { copybooksJson: string };
     const passedCopybooks = JSON.parse(parseCall.copybooksJson) as Record<string, string>;
     expect(passedCopybooks["BUNDLED.cpy"]).toBe("       01  BUNDLED-REC PIC X(5).");
@@ -451,8 +478,14 @@ describe("LiveWorkspace Sandbox & UnitLoader hooks", () => {
     expect(drawerHostEl.textContent).not.toContain("Download .cpy");
 
     await controller.enterSandbox();
-    expect(mockPool.parseProgram).toHaveBeenCalledWith(
-      expect.objectContaining({ ignoreSyntaxErrors: false }),
+    const loadSampleBtn = Array.from(drawerHostEl.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("Load Sample (DEMOPLAY.cbl)"),
     );
+    loadSampleBtn!.click();
+    await vi.waitFor(() => {
+      expect(mockPool.parseProgram).toHaveBeenCalledWith(
+        expect.objectContaining({ ignoreSyntaxErrors: false }),
+      );
+    });
   });
 });

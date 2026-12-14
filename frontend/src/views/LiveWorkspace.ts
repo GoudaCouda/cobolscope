@@ -194,6 +194,8 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
   let progressEl: HTMLElement | null = null;
   let jclNoticeEl: HTMLElement | null = null;
   let downloadZipBtn: HTMLButtonElement | null = null;
+  let editorPaneEl: HTMLElement | null = null;
+  let toggleEditorBtn: HTMLButtonElement | null = null;
   let fileInputEl: HTMLInputElement | null = null;
   let folderInputEl: HTMLInputElement | null = null;
 
@@ -580,23 +582,45 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
 
     const editorPane = document.createElement("div");
     editorPane.className = "live-editor-pane";
+    editorPane.hidden = true;
+    editorPaneEl = editorPane;
+
+    const editorBar = document.createElement("div");
+    editorBar.className = "live-editor-bar";
+    const loadExampleBtn = document.createElement("button");
+    loadExampleBtn.type = "button";
+    loadExampleBtn.className = "tab-btn";
+    loadExampleBtn.textContent = "Load Sample (DEMOPLAY.cbl)";
+    loadExampleBtn.onclick = () => {
+      if (!sandboxActive) return;
+      if (Object.keys(sandboxCopybooks).length === 0) {
+        sandboxCopybooks[STARTER_COPYBOOK_NAME] = STARTER_COPYBOOK_SOURCE;
+      }
+      activeEditorSourceName = STARTER_COBOL_NAME;
+      suppressEditorChange = true;
+      try {
+        editorViewer?.setSource(STARTER_COBOL_SOURCE);
+      } finally {
+        suppressEditorChange = false;
+      }
+      void parseSingleEditorSource(STARTER_COBOL_SOURCE, STARTER_COBOL_NAME);
+    };
+    editorBar.appendChild(loadExampleBtn);
+
     const editorHost = document.createElement("div");
     editorHost.className = "live-editor-host";
-    editorPane.appendChild(editorHost);
+    editorPane.append(editorBar, editorHost);
 
     editorViewer = createCodeViewer({
       container: editorHost,
       editable: true,
       onChange: (text) => {
-        if (!suppressEditorChange) scheduleEditorReparse(text);
+        if (!suppressEditorChange) {
+          if (text.trim().length === 0) return;
+          scheduleEditorReparse(text);
+        }
       },
     });
-    suppressEditorChange = true;
-    try {
-      editorViewer.setSource(STARTER_COBOL_SOURCE);
-    } finally {
-      suppressEditorChange = false;
-    }
 
     const uploadPane = document.createElement("div");
     uploadPane.className = "live-upload-pane";
@@ -641,7 +665,18 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
     pickFolderBtn.textContent = "Upload Folder";
     pickFolderBtn.onclick = () => folderInputEl?.click();
 
-    uploadBtns.append(pickFilesBtn, pickFolderBtn, fileInputEl, folderInputEl);
+    toggleEditorBtn = document.createElement("button");
+    toggleEditorBtn.type = "button";
+    toggleEditorBtn.className = "tab-btn";
+    toggleEditorBtn.textContent = "Paste / Write COBOL";
+    toggleEditorBtn.onclick = () => {
+      if (!editorPaneEl || !toggleEditorBtn) return;
+      const show = editorPaneEl.hidden;
+      editorPaneEl.hidden = !show;
+      toggleEditorBtn.textContent = show ? "Hide Editor" : "Paste / Write COBOL";
+    };
+
+    uploadBtns.append(pickFilesBtn, pickFolderBtn, toggleEditorBtn, fileInputEl, folderInputEl);
     dropzone.appendChild(uploadBtns);
 
     dropzone.ondragover = (ev) => {
@@ -699,10 +734,13 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
 
     if (!initialized) {
       initialized = true;
-      if (Object.keys(sandboxCopybooks).length === 0) {
-        sandboxCopybooks[STARTER_COPYBOOK_NAME] = STARTER_COPYBOOK_SOURCE;
-      }
-      await parseSingleEditorSource(STARTER_COBOL_SOURCE, STARTER_COBOL_NAME);
+      setStatus("Ready — upload files or paste COBOL");
+      applyWorkspaceDataset({
+        programs: [],
+        callBindings: [],
+        activeProgramId: undefined,
+        isSandbox: true,
+      });
       return;
     }
 
