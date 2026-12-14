@@ -250,6 +250,8 @@ export function createPortalStore(manifest: ManifestData): PortalStore {
       }
       if (preferredArtifact === "workspace") {
         state.activeArtifactType = "workspace";
+      } else if (state.activeArtifactType === "workspace") {
+        state.activeArtifactType = "call_graph";
       }
       notify();
     },

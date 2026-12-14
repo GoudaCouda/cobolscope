@@ -65,3 +65,6 @@ line-length = 120
 [tool.ruff.lint]
 select = ["F821", "E9"]
 
+[tool.pytest.ini_options]
+addopts = "-n auto"
+

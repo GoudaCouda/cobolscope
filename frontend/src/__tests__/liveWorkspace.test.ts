@@ -239,14 +239,19 @@ describe("LiveWorkspace Sandbox & UnitLoader hooks", () => {
     pasteBtn!.click();
     expect(drawerHostEl.querySelector<HTMLElement>(".live-editor-pane")?.hidden).toBe(false);
 
-    const loadSampleBtn = Array.from(drawerHostEl.querySelectorAll("button")).find((btn) =>
-      btn.textContent?.includes("Load Sample (DEMOPLAY.cbl)"),
+    const parseBtn = Array.from(drawerHostEl.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("Parse & Generate Docs"),
     );
-    loadSampleBtn!.click();
+    expect(parseBtn).toBeDefined();
+    const cmContent = drawerHostEl.querySelector(".cm-content")!;
+    cmContent.textContent = "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. DEMOPLAY.";
+    parseBtn!.click();
     await vi.waitFor(() => {
       expect(mockPool.parseProgram).toHaveBeenCalledTimes(1);
     });
     expect(datasets[datasets.length - 1].programs.length).toBeGreaterThanOrEqual(1);
+    const term = drawerHostEl.querySelector<HTMLElement>("[data-live-terminal]")!;
+    expect(term.textContent).toContain("Parsed");
   });
 
   it("uploads .cbl, .cpy, and .jcl files with progress, JCL notice, zip enablement, and preserves sandbox state across mode toggles", async () => {
@@ -355,10 +360,10 @@ describe("LiveWorkspace Sandbox & UnitLoader hooks", () => {
       btn.textContent?.includes("Paste / Write COBOL"),
     );
     pasteBtn!.click();
-    const loadSampleBtn = Array.from(drawerHostEl.querySelectorAll("button")).find((btn) =>
-      btn.textContent?.includes("Load Sample (DEMOPLAY.cbl)"),
+    const parseBtn = Array.from(drawerHostEl.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("Parse & Generate Docs"),
     );
-    loadSampleBtn!.click();
+    parseBtn!.click();
 
     await vi.waitFor(() => {
       expect(mockPool.parseProgram).toHaveBeenCalledTimes(1);
@@ -366,8 +371,7 @@ describe("LiveWorkspace Sandbox & UnitLoader hooks", () => {
     const parseCall = mockPool.parseProgram.mock.calls[0][0] as { copybooksJson: string };
     const passedCopybooks = JSON.parse(parseCall.copybooksJson) as Record<string, string>;
     expect(passedCopybooks["BUNDLED.cpy"]).toBe("       01  BUNDLED-REC PIC X(5).");
-    expect(passedCopybooks["CUSTREC.cpy"]).toContain("CUST-RECORD");
-    expect(passedCopybooks["CUSTREC.CPY"]).toBeUndefined();
+    expect(passedCopybooks["CUSTREC.CPY"]).toBe("       01  BUNDLED-SHADOWED PIC X(1).");
 
     const fileInput = drawerHostEl.querySelector<HTMLInputElement>('input[type="file"]:not([webkitdirectory])')!;
     const cblFile = {
@@ -390,7 +394,7 @@ describe("LiveWorkspace Sandbox & UnitLoader hooks", () => {
     });
     const existingCopybooksArg = mockPool.parseBatch.mock.calls[0][3] as Record<string, string>;
     expect(existingCopybooksArg["BUNDLED.cpy"]).toBe("       01  BUNDLED-REC PIC X(5).");
-    expect(existingCopybooksArg["CUSTREC.cpy"]).toContain("CUST-RECORD");
+    expect(existingCopybooksArg["CUSTREC.CPY"]).toContain("BUNDLED-SHADOWED");
   });
 
   it("handles ensureReady() rejection and early exitSandbox() cancellation cleanly", async () => {
@@ -478,10 +482,10 @@ describe("LiveWorkspace Sandbox & UnitLoader hooks", () => {
     expect(drawerHostEl.textContent).not.toContain("Download .cpy");
 
     await controller.enterSandbox();
-    const loadSampleBtn = Array.from(drawerHostEl.querySelectorAll("button")).find((btn) =>
-      btn.textContent?.includes("Load Sample (DEMOPLAY.cbl)"),
+    const parseBtn = Array.from(drawerHostEl.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("Parse & Generate Docs"),
     );
-    loadSampleBtn!.click();
+    parseBtn!.click();
     await vi.waitFor(() => {
       expect(mockPool.parseProgram).toHaveBeenCalledWith(
         expect.objectContaining({ ignoreSyntaxErrors: false }),
@@ -531,9 +535,9 @@ describe("LiveWorkspace Sandbox & UnitLoader hooks", () => {
     expect(secondBatchMap.has("LATECOPY.cpy")).toBe(true);
 
     const chips = Array.from(drawerHostEl.querySelectorAll<HTMLButtonElement>(".live-file-chip"));
-    expect(chips.some((c) => c.textContent?.includes("WAITCOPY.cbl"))).toBe(true);
     expect(chips.some((c) => c.textContent?.includes("LATECOPY.cpy"))).toBe(true);
-    chips.find((c) => c.textContent?.includes("WAITCOPY.cbl"))!.click();
+    expect(chips.some((c) => c.textContent?.includes("WAITCOPY.cbl"))).toBe(false);
+    chips.find((c) => c.textContent?.includes("LATECOPY.cpy"))!.click();
     expect(drawerHostEl.querySelector<HTMLElement>(".live-editor-pane")?.hidden).toBe(false);
   });
 });

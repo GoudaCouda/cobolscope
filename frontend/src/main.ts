@@ -643,7 +643,10 @@ export function bootstrapPortal(): void {
         datasetGeneration += 1;
         lastRenderedKey = "";
         activeCallBindingsOverride = dataset.isSandbox ? dataset.callBindings : null;
-        if (tabWorkspace) tabWorkspace.hidden = !dataset.isSandbox;
+        if (tabWorkspace) {
+          tabWorkspace.hidden = !dataset.isSandbox;
+          if (!dataset.isSandbox) tabWorkspace.classList.remove("active");
+        }
         const nextJobs = dataset.isSandbox ? [] : (manifestData.jobs || []);
         const curArt = store.getState().activeArtifactType;
         let preferredArt: ProgramArtifactType | null = null;

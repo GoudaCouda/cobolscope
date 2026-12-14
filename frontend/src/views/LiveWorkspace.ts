@@ -39,34 +39,8 @@ export interface LiveWorkspaceController {
   destroy: () => void;
 }
 
-const STARTER_COPYBOOK_NAME = "CUSTREC.cpy";
-const STARTER_COPYBOOK_SOURCE = [
-  "       01  CUST-RECORD.",
-  "           05  CUST-ID          PIC X(8).",
-  "           05  CUST-NAME        PIC X(24).",
-  "           05  CUST-BALANCE     PIC S9(7)V99 COMP-3.",
-].join("\n");
-
-const STARTER_COBOL_NAME = "DEMOPLAY.cbl";
-const STARTER_COBOL_SOURCE = [
-  "       IDENTIFICATION DIVISION.",
-  "       PROGRAM-ID. DEMOPLAY.",
-  "       DATA DIVISION.",
-  "       WORKING-STORAGE SECTION.",
-  "       COPY CUSTREC.",
-  "       01  WS-STATUS            PIC X(2) VALUE 'OK'.",
-  "       PROCEDURE DIVISION.",
-  "       MAIN-PARA.",
-  "           MOVE '00001001' TO CUST-ID.",
-  "           PERFORM VALIDATE-CUST.",
-  "           STOP RUN.",
-  "       VALIDATE-CUST.",
-  "           IF CUST-ID = SPACES",
-  "               MOVE 'ER' TO WS-STATUS",
-  "           END-IF.",
-].join("\n");
-
 const DEBOUNCE_MS = 350;
+const DEFAULT_EDITOR_SOURCE_NAME = "PROGRAM.cbl";
 
 function readCssOrScriptFallback(selector: string): Uint8Array {
   if (typeof document === "undefined") return new Uint8Array();
@@ -174,7 +148,7 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
   let initialized = false;
   let editorFormat: "fixed" | "variable" | "tandem" = "fixed";
   let ignoreSyntaxErrors = false;
-  let activeEditorSourceName = STARTER_COBOL_NAME;
+  let activeEditorSourceName = DEFAULT_EDITOR_SOURCE_NAME;
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
   let parseGeneration = 0;
   let suppressEditorChange = false;
@@ -195,6 +169,8 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
   let statusEl: HTMLElement | null = null;
   let progressEl: HTMLElement | null = null;
   let jclNoticeEl: HTMLElement | null = null;
+  let terminalEl: HTMLPreElement | null = null;
+  const logLines: string[] = [];
   let downloadZipBtn: HTMLButtonElement | null = null;
   let runAllBtn: HTMLButtonElement | null = null;
   let continueBtn: HTMLButtonElement | null = null;
@@ -290,64 +266,45 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
     renderFilesBar();
   }
 
+  function appendLog(message: string): void {
+    const now = new Date();
+    const stamp = now.toTimeString().slice(0, 8);
+    logLines.push(`[${stamp}] ${message}`);
+    if (logLines.length > 200) logLines.shift();
+    if (terminalEl) {
+      terminalEl.textContent = logLines.join("\n");
+      terminalEl.scrollTop = terminalEl.scrollHeight;
+    }
+  }
+
   function renderFilesBar(): void {
     if (!filesBarEl) return;
-    const cobolKeys = Array.from(sandboxCobolSources.keys()).sort();
     const copyKeys = Object.keys(sandboxCopybooks).sort();
     filesBarEl.replaceChildren();
-    if (cobolKeys.length === 0 && copyKeys.length === 0) {
+    if (copyKeys.length === 0) {
       filesBarEl.hidden = true;
       return;
     }
     filesBarEl.hidden = false;
 
-    const statusById = new Map<string, string>();
-    sandboxPrograms.forEach((p) => statusById.set(p.program_id, p.status));
-
-    if (cobolKeys.length > 0) {
-      const grp = document.createElement("div");
-      grp.className = "live-file-group";
-      const lbl = document.createElement("span");
-      lbl.className = "live-file-label";
-      lbl.textContent = "COBOL:";
-      grp.appendChild(lbl);
-      cobolKeys.forEach((name) => {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        const st = statusById.get(deriveProgramStem(name));
-        btn.className = "live-file-chip";
-        if (activeFileKind === "cobol" && activeEditorSourceName === name) btn.classList.add("active");
-        if (st === "SUCCESS") btn.classList.add("is-ok");
-        else if (st === "FAILED") btn.classList.add("is-err");
-        btn.textContent = st === "SUCCESS" ? `${name} ✓` : st === "FAILED" ? `${name} ✗` : name;
-        btn.onclick = () => {
-          openEditorWithFile(name, sandboxCobolSources.get(name) || "", "cobol");
-        };
-        grp.appendChild(btn);
-      });
-      filesBarEl.appendChild(grp);
-    }
-
-    if (copyKeys.length > 0) {
-      const grp = document.createElement("div");
-      grp.className = "live-file-group";
-      const lbl = document.createElement("span");
-      lbl.className = "live-file-label";
-      lbl.textContent = "Copybooks:";
-      grp.appendChild(lbl);
-      copyKeys.forEach((name) => {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "live-file-chip is-copy";
-        if (activeFileKind === "copybook" && activeEditorSourceName === name) btn.classList.add("active");
-        btn.textContent = name;
-        btn.onclick = () => {
-          openEditorWithFile(name, sandboxCopybooks[name] || "", "copybook");
-        };
-        grp.appendChild(btn);
-      });
-      filesBarEl.appendChild(grp);
-    }
+    const grp = document.createElement("div");
+    grp.className = "live-file-group";
+    const lbl = document.createElement("span");
+    lbl.className = "live-file-label";
+    lbl.textContent = `Copybooks (${copyKeys.length}):`;
+    grp.appendChild(lbl);
+    copyKeys.forEach((name) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "live-file-chip is-copy";
+      if (activeFileKind === "copybook" && activeEditorSourceName === name) btn.classList.add("active");
+      btn.textContent = name;
+      btn.onclick = () => {
+        openEditorWithFile(name, sandboxCopybooks[name] || "", "copybook");
+      };
+      grp.appendChild(btn);
+    });
+    filesBarEl.appendChild(grp);
   }
 
   function backupBaseUnitIfNeeded(unitKey: string): void {
@@ -424,6 +381,9 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
       upsertSandboxProgram(adapted.programEntry, adapted.unitPayload, adapted.callBindings);
       updateDownloadZipState();
       setStatus(`Parsed ${adapted.programEntry.program_id}`);
+      const ddCount = adapted.unitPayload.data_dictionary?.dictionary_rows?.length || 0;
+      const paraCount = adapted.programEntry.total_paragraphs || 0;
+      appendLog(`✓ ${sourceName} -> Parsed (${paraCount} paragraphs, ${ddCount} data items)`);
 
       if (sandboxActive) {
         applyWorkspaceDataset({
@@ -448,6 +408,7 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
       );
       updateDownloadZipState();
       setStatus(`Parse error: ${message}`, true);
+      appendLog(`✗ ${sourceName} -> ${message}`);
       if (sandboxActive) {
         applyWorkspaceDataset({
           programs: [...sandboxPrograms],
@@ -522,6 +483,7 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
       jclNoticeEl.textContent = "";
     }
 
+    appendLog(`Processing ${batchInput.size} file(s) [${editorFormat.toUpperCase()}, tolerant=${ignoreSyntaxErrors}]...`);
     const mergedExistingCopybooks = mergeCopybooks(getBaseCopybooks(), sandboxCopybooks);
     const batchResult = await workerPool.parseBatch(
       batchInput,
@@ -556,6 +518,7 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
     if (batchResult.skippedJclFiles.length > 0 && jclNoticeEl) {
       jclNoticeEl.style.display = "block";
       jclNoticeEl.textContent = `Skipped ${batchResult.skippedJclFiles.length} JCL file(s) (${batchResult.skippedJclFiles.join(", ")}) — browser WASM parses COBOL & copybooks only.`;
+      appendLog(`! Skipped JCL: ${batchResult.skippedJclFiles.join(", ")}`);
     }
 
     const effectiveCopybooks = mergeCopybooks(getBaseCopybooks(), sandboxCopybooks);
@@ -568,6 +531,9 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
         adapted.unitPayload.copybook_sources = { ...effectiveCopybooks };
       }
       upsertSandboxProgram(adapted.programEntry, adapted.unitPayload, adapted.callBindings);
+      const ddCount = adapted.unitPayload.data_dictionary?.dictionary_rows?.length || 0;
+      const paraCount = adapted.programEntry.total_paragraphs || 0;
+      appendLog(`✓ ${fileName} -> Parsed (${paraCount} paragraphs, ${ddCount} data items)`);
       if (!firstParsedProgramId) {
         firstParsedProgramId = adapted.programEntry.program_id;
         activeEditorSourceName = fileName;
@@ -587,6 +553,7 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
     for (const [fileName, errMsg] of batchResult.errors.entries()) {
       const pid = deriveProgramStem(fileName);
       upsertSandboxProgram({ program_id: pid, status: "FAILED", error: errMsg }, null, []);
+      appendLog(`✗ ${fileName} -> ${errMsg}`);
       if (!firstParsedProgramId) firstParsedProgramId = pid;
     }
 
@@ -596,6 +563,9 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
         copyCount > 0
           ? `Copybook(s) saved (${copyCount} total). Drop or select a .cbl file to parse.`
           : "0 / 0 COBOL programs found in selection.";
+      if (copyCount > 0) {
+        appendLog(`+ Loaded ${copyCount} copybook(s); ready for .cbl files.`);
+      }
     }
 
     updateDownloadZipState();
@@ -680,7 +650,7 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
     runAllBtn = document.createElement("button");
     runAllBtn.type = "button";
     runAllBtn.className = "tab-btn";
-    runAllBtn.textContent = "Run All";
+    runAllBtn.textContent = "Re-parse All";
     runAllBtn.hidden = true;
     runAllBtn.onclick = () => {
       if (!sandboxActive) return;
@@ -752,13 +722,14 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
     editorBar.className = "live-editor-bar";
     const runFileBtn = document.createElement("button");
     runFileBtn.type = "button";
-    runFileBtn.className = "tab-btn";
-    runFileBtn.textContent = "Run File";
+    runFileBtn.className = "live-try-cta live-continue-btn";
+    runFileBtn.textContent = "Parse & Generate Docs";
     runFileBtn.onclick = () => {
       if (!sandboxActive || !editorViewer) return;
       const src = editorViewer.getSource();
       if (activeFileKind === "copybook") {
         sandboxCopybooks[activeEditorSourceName] = src;
+        renderFilesBar();
         if (sandboxCobolSources.size > 0) {
           void runBatchOverMap(sandboxCobolSources);
         }
@@ -767,20 +738,7 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
         void parseSingleEditorSource(src, activeEditorSourceName);
       }
     };
-    const loadExampleBtn = document.createElement("button");
-    loadExampleBtn.type = "button";
-    loadExampleBtn.className = "tab-btn";
-    loadExampleBtn.textContent = "Load Sample (DEMOPLAY.cbl)";
-    loadExampleBtn.onclick = () => {
-      if (!sandboxActive) return;
-      if (Object.keys(sandboxCopybooks).length === 0) {
-        sandboxCopybooks[STARTER_COPYBOOK_NAME] = STARTER_COPYBOOK_SOURCE;
-      }
-      sandboxCobolSources.set(STARTER_COBOL_NAME, STARTER_COBOL_SOURCE);
-      openEditorWithFile(STARTER_COBOL_NAME, STARTER_COBOL_SOURCE, "cobol");
-      void parseSingleEditorSource(STARTER_COBOL_SOURCE, STARTER_COBOL_NAME);
-    };
-    editorBar.append(runFileBtn, loadExampleBtn);
+    editorBar.appendChild(runFileBtn);
 
     const editorHost = document.createElement("div");
     editorHost.className = "live-editor-host";
@@ -884,9 +842,24 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
     jclNoticeEl.setAttribute("data-live-jcl-notice", "");
     jclNoticeEl.style.display = "none";
 
+    terminalEl = document.createElement("pre");
+    terminalEl.className = "live-terminal";
+    terminalEl.setAttribute("data-live-terminal", "");
+    terminalEl.textContent = "Ready — upload .cbl / .cpy files or paste COBOL to inspect processing logs.";
+
     uploadPane.append(dropzone, progressEl, jclNoticeEl);
     body.append(editorPane, uploadPane);
-    drawerHostEl.append(header, filesBarEl, body);
+
+    if (demoMode) {
+      const guide = document.createElement("div");
+      guide.className = "live-demo-guide";
+      guide.innerHTML =
+        "<strong>Client-Side Demo:</strong> Files are parsed locally in your browser via <code>cobol-rs.wasm</code> — nothing leaves your machine. " +
+        "Drop <code>.cbl</code> and <code>.cpy</code> files (or paste code), check any missing copybooks in the log below, then click <strong>View Portal Results →</strong> or pick any program from the left sidebar.";
+      drawerHostEl.append(header, guide, filesBarEl, body, terminalEl);
+    } else {
+      drawerHostEl.append(header, filesBarEl, body, terminalEl);
+    }
   }
 
   async function enterSandbox(): Promise<void> {

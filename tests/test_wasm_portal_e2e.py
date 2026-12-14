@@ -127,14 +127,34 @@ def test_demo_portal_lazy_wasm_load_and_sandbox_toggle(tmp_path: Path) -> None:
             assert page.locator(".live-editor-pane").is_hidden()
             assert sidebar_items.count() == 0
 
-            # Open editor on demand and load starter example
-            page.get_by_role("button", name="Paste / Write COBOL").click()
-            page.locator(".live-editor-pane").wait_for(state="visible", timeout=5000)
-            page.get_by_role("button", name="Load Sample (DEMOPLAY.cbl)").click()
+            # Upload custom COBOL + copybook files into Manage Files
+            demo_cbl = tmp_path / "DEMOPLAY.cbl"
+            demo_cbl.write_text(
+                "       IDENTIFICATION DIVISION.\n"
+                "       PROGRAM-ID. DEMOPLAY.\n"
+                "       DATA DIVISION.\n"
+                "       WORKING-STORAGE SECTION.\n"
+                "       COPY CUSTREC.\n"
+                "       01  WS-STATUS PIC X(2) VALUE 'OK'.\n"
+                "       PROCEDURE DIVISION.\n"
+                "       MAIN-PARA.\n"
+                "           MOVE '00001001' TO CUST-ID.\n"
+                "           STOP RUN.\n",
+                encoding="utf-8",
+            )
+            custrec_cpy = tmp_path / "CUSTREC.cpy"
+            custrec_cpy.write_text(
+                "       01  CUST-RECORD.\n"
+                "           05  CUST-ID   PIC X(8).\n"
+                "           05  CUST-NAME PIC X(24).\n",
+                encoding="utf-8",
+            )
+            file_input = drawer.locator('input[type="file"]:not([webkitdirectory])')
+            file_input.set_input_files([str(demo_cbl), str(custrec_cpy)])
 
             page.wait_for_function(
-                "() => { const el = document.querySelector('.live-status-pill'); "
-                "return el && el.textContent && el.textContent.includes('Parsed DEMOPLAY'); }",
+                "() => { const el = document.querySelector('[data-live-terminal]'); "
+                "return el && el.textContent && el.textContent.includes('DEMOPLAY.cbl -> Parsed'); }",
                 timeout=20000,
             )
             assert "is-error" not in (status_pill.get_attribute("class") or "")

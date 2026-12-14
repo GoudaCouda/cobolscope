@@ -46,7 +46,7 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip setuptools wheel
-          pip install -e . pytest ruff build playwright
+          pip install -e . pytest pytest-xdist ruff build playwright
           python -m playwright install chromium
 
       - name: Install Playwright Linux deps
