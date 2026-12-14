@@ -23,7 +23,7 @@
     "owner": "CobolScope TypeScript portal",
     "consumer": "Public demo crawlers",
     "disposition": "Review robots.txt, sitemap.xml and llms.txt with the public demo workflow.",
-    "evidence": "cobolscope/pipeline/engine.py::_write_demo_seo_files, tests/test_wasm_staging.py",
+    "evidence": "Writer traced to cobolscope/pipeline/engine.py::_write_demo_seo_files. Direct verification pending.",
     "status": "experimental"
   },
   {
@@ -78,6 +78,15 @@
     "consumer": "Offline portal recipients",
     "disposition": "Retain index.html, manifest.json, local assets and script-loaded unit data. Review experimental job, portfolio and subsystem sections.",
     "evidence": "cobolscope/pipeline/engine.py::execute, cobolscope/portal.py::generate_portal, tests/test_portal.py, tests/test_jcl_batch_portal.py",
+    "status": "established"
+  },
+  {
+    "kind": "artifact",
+    "key": "portal-zip",
+    "owner": "CobolScope TypeScript portal",
+    "consumer": "Browser workspace users downloading analyses and recipients opening extracted portals offline",
+    "disposition": "Retain the standalone cobolscope-portal.zip download with static index.html, manifest.json, local assets and script-loaded unit data. Verify extracted portals with WASM disabled.",
+    "evidence": "frontend/src/wasm/portalExporter.ts::buildPortalZipBytes, frontend/src/views/LiveWorkspaceState.ts, frontend/src/__tests__/portalExporter.test.ts",
     "status": "established"
   },
   {

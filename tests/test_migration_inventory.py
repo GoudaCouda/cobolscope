@@ -39,7 +39,7 @@ def cli_options():
 def test_inventory_complete():
     assert keys("module") == set(tracked_python_files())
     assert keys("flag") == set(cli_options())
-    assert {"dictionary", "graph", "portal", "cache", "wasm"} <= keys("artifact")
+    assert {"dictionary", "graph", "portal", "portal-zip", "cache", "wasm"} <= keys("artifact")
     assert all(r["evidence"] and r["consumer"] for r in rows())
 
 
