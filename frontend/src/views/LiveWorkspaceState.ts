@@ -135,6 +135,7 @@ export function createLiveWorkspaceState(options: LiveWorkspaceStateOptions) {
   let lastSandboxProgramId: string | undefined;
   const sandboxUnits = new Map<string, UnitPayload>();
   const sandboxCobolSources = new Map<string, string>();
+  const fileToProgramId = new Map<string, string>();
   const sandboxCopybooks: Record<string, string> = {};
   const baseUnitBackup = new Map<string, UnitPayload>();
 
@@ -166,6 +167,51 @@ export function createLiveWorkspaceState(options: LiveWorkspaceStateOptions) {
         unitLoader.removeUnit(unitKey);
       }
     });
+  }
+
+  function resolveSandboxProgramId(baseProgramId: string, sourceName: string): string {
+    const existingForFile = fileToProgramId.get(sourceName);
+    if (existingForFile) return existingForFile;
+
+    const usedIds = new Set(sandboxPrograms.map((p) => p.program_id));
+    if (!usedIds.has(baseProgramId)) {
+      fileToProgramId.set(sourceName, baseProgramId);
+      return baseProgramId;
+    }
+
+    const stemCandidate = deriveProgramStem(sourceName);
+    if (!usedIds.has(stemCandidate)) {
+      fileToProgramId.set(sourceName, stemCandidate);
+      return stemCandidate;
+    }
+
+    let suffix = 2;
+    while (usedIds.has(`${baseProgramId}_${suffix}`)) {
+      suffix += 1;
+    }
+    const uniqueId = `${baseProgramId}_${suffix}`;
+    fileToProgramId.set(sourceName, uniqueId);
+    return uniqueId;
+  }
+
+  function applyAssignedProgramId(
+    adapted: ReturnType<typeof adaptIrToUnitPayload>,
+    assignedId: string,
+  ): void {
+    if (adapted.programEntry.program_id === assignedId) return;
+    const oldId = adapted.programEntry.program_id;
+    adapted.programEntry.program_id = assignedId;
+    adapted.unitPayload.program_id = assignedId;
+    if (adapted.unitPayload.call_graph?.graph) {
+      adapted.unitPayload.call_graph.graph.program_id = assignedId;
+    }
+    if (adapted.unitPayload.data_dictionary) {
+      adapted.unitPayload.data_dictionary.program_id = assignedId;
+    }
+    for (const b of adapted.callBindings) {
+      if (b.caller_program === oldId) b.caller_program = assignedId;
+      if (b.caller === oldId) b.caller = assignedId;
+    }
   }
 
   function upsertSandboxProgram(
@@ -210,6 +256,8 @@ export function createLiveWorkspaceState(options: LiveWorkspaceStateOptions) {
 
       const ir = JSON.parse(irJson) as CobolRsIr;
       const adapted = adaptIrToUnitPayload(ir, source, sourceName);
+      const assignedId = resolveSandboxProgramId(adapted.programEntry.program_id, sourceName);
+      applyAssignedProgramId(adapted, assignedId);
       if (Object.keys(effectiveCopybooks).length > 0) {
         adapted.unitPayload.copybook_sources = effectiveCopybooks;
       }
@@ -231,7 +279,7 @@ export function createLiveWorkspaceState(options: LiveWorkspaceStateOptions) {
     } catch (err) {
       if (gen !== parseGeneration) return;
       const message = err instanceof Error ? err.message : String(err);
-      const pid = deriveProgramStem(sourceName);
+      const pid = resolveSandboxProgramId(deriveProgramStem(sourceName), sourceName);
       upsertSandboxProgram(
         {
           program_id: pid,
@@ -302,6 +350,8 @@ export function createLiveWorkspaceState(options: LiveWorkspaceStateOptions) {
       const ir = JSON.parse(irJson) as CobolRsIr;
       const src = batchInput.get(fileName) || sandboxCobolSources.get(fileName) || "";
       const adapted = adaptIrToUnitPayload(ir, src, fileName);
+      const assignedId = resolveSandboxProgramId(adapted.programEntry.program_id, fileName);
+      applyAssignedProgramId(adapted, assignedId);
       if (Object.keys(effectiveCopybooks).length > 0) {
         adapted.unitPayload.copybook_sources = { ...effectiveCopybooks };
       }
@@ -317,7 +367,7 @@ export function createLiveWorkspaceState(options: LiveWorkspaceStateOptions) {
     }
 
     for (const [fileName, errMsg] of batchResult.errors.entries()) {
-      const pid = deriveProgramStem(fileName);
+      const pid = resolveSandboxProgramId(deriveProgramStem(fileName), fileName);
       upsertSandboxProgram({ program_id: pid, status: "FAILED", error: errMsg }, null, []);
       onLog(`✗ ${fileName} -> ${errMsg}`, "err");
       if (!firstParsedProgramId) firstParsedProgramId = pid;
@@ -491,6 +541,12 @@ export function createLiveWorkspaceState(options: LiveWorkspaceStateOptions) {
   }
 
   function getProgramSourceById(programId: string): { name: string; content: string } | null {
+    for (const [fileName, mappedId] of fileToProgramId.entries()) {
+      if (mappedId === programId) {
+        const src = sandboxCobolSources.get(fileName);
+        if (src !== undefined) return { name: fileName, content: src };
+      }
+    }
     const upper = programId.toUpperCase();
     for (const [name, content] of sandboxCobolSources.entries()) {
       if (deriveProgramStem(name) === upper) {
@@ -502,6 +558,17 @@ export function createLiveWorkspaceState(options: LiveWorkspaceStateOptions) {
       return { name: `${programId}.cbl`, content: unit.source };
     }
     return null;
+  }
+
+  function nextBlankCobolFileName(): string {
+    if (!sandboxCobolSources.has(DEFAULT_EDITOR_SOURCE_NAME)) {
+      return DEFAULT_EDITOR_SOURCE_NAME;
+    }
+    let idx = 2;
+    while (sandboxCobolSources.has(`PROGRAM_${idx}.cbl`)) {
+      idx += 1;
+    }
+    return `PROGRAM_${idx}.cbl`;
   }
 
   return {
@@ -522,6 +589,7 @@ export function createLiveWorkspaceState(options: LiveWorkspaceStateOptions) {
     },
     getCobolSources: () => sandboxCobolSources,
     getProgramSourceById,
+    nextBlankCobolFileName,
     getCopybooks: () => sandboxCopybooks,
     setCopybook: (name: string, content: string) => {
       sandboxCopybooks[name] = content;

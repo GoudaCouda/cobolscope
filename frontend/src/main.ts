@@ -632,6 +632,7 @@ export function bootstrapPortal(): void {
   win.navForward = () => store.navForward();
   win.selectProgram = (pid: string, tab?: ProgramArtifactType | null) => {
     if (!tab && store.getState().activeArtifactType === "workspace" && liveWorkspace?.isSandboxMode()) {
+      store.selectProgram(pid, "workspace");
       liveWorkspace.openProgramInEditor(pid);
       sidebar.collapse();
       return;

@@ -98,14 +98,14 @@ export function createPortalStore(manifest: ManifestData): PortalStore {
     const hasSource = Boolean(artifacts.source);
     const hasDict = Boolean(artifacts.data_dictionary_html || artifacts.data_dictionary);
 
+    const targetArt = preferredArtifact ?? state.activeArtifactType;
     if (
-      preferredArtifact &&
-      ((preferredArtifact === "call_graph" && hasGraph) ||
-        (preferredArtifact === "source" && hasSource) ||
-        (preferredArtifact === "data_dictionary" && hasDict) ||
-        preferredArtifact === "workspace")
+      (targetArt === "call_graph" && hasGraph) ||
+      (targetArt === "source" && hasSource) ||
+      (targetArt === "data_dictionary" && hasDict) ||
+      targetArt === "workspace"
     ) {
-      state.activeArtifactType = preferredArtifact;
+      state.activeArtifactType = targetArt as ProgramArtifactType;
     } else if (hasGraph) {
       state.activeArtifactType = "call_graph";
     } else if (hasSource) {

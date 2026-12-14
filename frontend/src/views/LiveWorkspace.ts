@@ -83,6 +83,7 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
   let continueBtn: HTMLButtonElement | null = null;
   let filesBarEl: HTMLElement | null = null;
   let editorPaneEl: HTMLElement | null = null;
+  let uploadPaneEl: HTMLElement | null = null;
   let editorBadgeEl: HTMLElement | null = null;
   let toggleEditorBtn: HTMLButtonElement | null = null;
   let fileInputEl: HTMLInputElement | null = null;
@@ -179,11 +180,18 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
     renderFilesBar();
   }
 
+  function setEditorVisible(visible: boolean): void {
+    if (editorPaneEl) editorPaneEl.hidden = !visible;
+    if (uploadPaneEl) uploadPaneEl.hidden = visible;
+    if (toggleEditorBtn) {
+      toggleEditorBtn.textContent = visible ? "Hide Editor" : "Paste / Write COBOL";
+    }
+  }
+
   function openEditorWithFile(name: string, content: string, kind: "cobol" | "copybook"): void {
     state.setActiveFile(name, kind);
-    if (editorPaneEl) editorPaneEl.hidden = false;
+    setEditorVisible(true);
     if (editorBadgeEl) editorBadgeEl.textContent = name;
-    if (toggleEditorBtn) toggleEditorBtn.textContent = "Hide Editor";
     suppressEditorChange = true;
     try {
       editorViewer?.setSource(content);
@@ -198,9 +206,8 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
     if (found) {
       openEditorWithFile(found.name, found.content, "cobol");
     } else {
-      if (editorPaneEl) editorPaneEl.hidden = false;
+      setEditorVisible(true);
       if (editorBadgeEl) editorBadgeEl.textContent = `${programId}.cbl`;
-      if (toggleEditorBtn) toggleEditorBtn.textContent = "Hide Editor";
     }
   }
 
@@ -408,8 +415,7 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
     closeEditorBtn.style.fontSize = "11px";
     closeEditorBtn.textContent = "Close";
     closeEditorBtn.onclick = () => {
-      if (editorPaneEl) editorPaneEl.hidden = true;
-      if (toggleEditorBtn) toggleEditorBtn.textContent = "Paste / Write COBOL";
+      setEditorVisible(false);
     };
 
     editorBarActions.append(runFileBtn, closeEditorBtn);
@@ -440,6 +446,7 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
   function buildUploadPane(): HTMLElement {
     const uploadPane = document.createElement("div");
     uploadPane.className = "live-upload-pane";
+    uploadPaneEl = uploadPane;
 
     const dropzone = document.createElement("div");
     dropzone.className = "live-dropzone";
@@ -493,13 +500,12 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
     toggleEditorBtn.className = "btn-secondary";
     toggleEditorBtn.textContent = "Paste / Write COBOL";
     toggleEditorBtn.onclick = () => {
-      if (!editorPaneEl || !toggleEditorBtn) return;
-      const show = editorPaneEl.hidden;
-      editorPaneEl.hidden = !show;
-      if (show && editorBadgeEl) {
-        editorBadgeEl.textContent = state.getActiveSourceName();
+      if (!editorPaneEl) return;
+      if (editorPaneEl.hidden) {
+        openEditorWithFile(state.nextBlankCobolFileName(), "", "cobol");
+      } else {
+        setEditorVisible(false);
       }
-      toggleEditorBtn.textContent = show ? "Hide Editor" : "Paste / Write COBOL";
     };
 
     uploadBtns.append(pickFilesBtn, pickFolderBtn, toggleEditorBtn, fileInputEl, folderInputEl);
