@@ -33,7 +33,8 @@ def remove_checkout(path: Path) -> None:
     shutil.rmtree(path, onerror=remove_readonly)
 
 
-def _git_environment() -> dict[str, str]:
+def git_environment() -> dict[str, str]:
+    """Keep transport settings while detaching Git commands from inherited repository state."""
     # Use this Git version's list of repository-local variables while retaining
     # transport and credential settings from the caller.
     local_vars = subprocess.check_output(
@@ -83,7 +84,7 @@ def resolve(pin: Path, work: Path, source: Path | None, strict: bool) -> Source:
         raise ValueError("Parser source override is forbidden in strict mode")
 
     sha = read_pin(pin)
-    env = _git_environment()
+    env = git_environment()
     if source is not None:
         return _inspect(source.resolve(), override=True, env=env)
 

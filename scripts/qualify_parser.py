@@ -18,15 +18,15 @@ from pathlib import Path
 if __package__:
     from .build_native import BIN_DIR, PIN, RECEIPT, ROOT, exe_name
     from .build_wasm import WASM_ARTIFACTS, WASM_OUT_DIR
-    from .parser_build import host_target, publish_artifacts, tool_version
+    from .parser_build import host_target, publication_lock, publish_artifacts, tool_version
     from .parser_receipt import WASM_TARGET, verify
-    from .parser_source import read_pin
+    from .parser_source import git_environment, read_pin
 else:
     from build_native import BIN_DIR, PIN, RECEIPT, ROOT, exe_name
     from build_wasm import WASM_ARTIFACTS, WASM_OUT_DIR
-    from parser_build import host_target, publish_artifacts, tool_version
+    from parser_build import host_target, publication_lock, publish_artifacts, tool_version
     from parser_receipt import WASM_TARGET, verify
-    from parser_source import read_pin
+    from parser_source import git_environment, read_pin
 
 PROVENANCE = ROOT / "build" / "provenance"
 ROSTER = ROOT / "scripts" / "parser-qualification-cases.txt"
@@ -78,13 +78,17 @@ def require_passes(report: Path, required: set[str]) -> None:
 
 
 def _git(*args: str, data: bytes | None = None) -> bytes:
-    return subprocess.check_output(["git", *args], cwd=ROOT, input=data)
+    return subprocess.check_output(
+        ["git", "--no-replace-objects", *args], cwd=ROOT, input=data, env=git_environment(),
+    )
 
 
 def _ignored_inputs() -> list[str]:
     ignored = _git(
         "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z",
         "--", "cobolscope/", "frontend/", "scripts/", "tests/",
+        ":(top,glob)*.py", "pytest.ini", ".pytest.ini", "pytest.toml", ".pytest.toml",
+        "pyproject.toml", "setup.cfg", "tox.ini",
     ).split(b"\0")
     paths = [os.fsdecode(entry) for entry in ignored if entry]
     return [
@@ -95,7 +99,10 @@ def _ignored_inputs() -> list[str]:
 
 
 def clean_revision() -> str:
-    """Check every tracked input and reject untracked files outside Git ignores."""
+    """Require the checkout root and reject dirty or untracked qualification inputs."""
+    top_level = Path(os.fsdecode(_git("rev-parse", "--show-toplevel").rstrip(b"\r\n")))
+    if top_level.resolve() != ROOT.resolve():
+        raise ValueError(f"Expected the qualification checkout root at {ROOT}, found {top_level}")
     status = _git("status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none")
     if status:
         raise ValueError(f"Qualification requires a clean checkout: {os.fsdecode(status).replace(chr(0), ', ')}")
@@ -181,7 +188,8 @@ def _staged_evidence() -> dict:
 def qualify() -> None:
     qualified = PROVENANCE / "qualified.json"
     report = PROVENANCE / "parser.xml"
-    with publish_artifacts(qualified):
+    # Acquire native before WASM so readers and publishers share one lock order.
+    with publish_artifacts(qualified), publication_lock(RECEIPT), publication_lock(PROVENANCE / "wasm.json"):
         report.unlink(missing_ok=True)
         check_environment()
         revision = clean_revision()
@@ -194,6 +202,7 @@ def qualify() -> None:
             subprocess.run(
                 [
                     sys.executable, "-m", "pytest", "-n", "0", "-rs", "-p", "no:cacheprovider",
+                    "-c", str(ROOT / "pyproject.toml"), f"--confcutdir={ROOT}",
                     "-o", "junit_family=xunit1", f"--basetemp={Path(directory) / 'cases'}",
                     f"--junitxml={report}", *SUITES,
                 ],

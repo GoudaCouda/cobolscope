@@ -74,8 +74,8 @@ def build_directory(
 
 
 @contextmanager
-def publish_artifacts(receipt: Path) -> Iterator[None]:
-    """Invalidate under the publication lock immediately before staged writes."""
+def publication_lock(receipt: Path) -> Iterator[None]:
+    """Hold the receipt's publication lock without changing its files."""
     receipt.parent.mkdir(parents=True, exist_ok=True)
     # Keep the lock file so waiting processes always lock the same inode.
     with receipt.with_suffix(".lock").open("a+b") as lock:
@@ -88,5 +88,12 @@ def publish_artifacts(receipt: Path) -> Iterator[None]:
             from fcntl import LOCK_EX, flock
 
             flock(lock.fileno(), LOCK_EX)
+        yield
+
+
+@contextmanager
+def publish_artifacts(receipt: Path) -> Iterator[None]:
+    """Invalidate under the publication lock immediately before staged writes."""
+    with publication_lock(receipt):
         receipt.unlink(missing_ok=True)
         yield

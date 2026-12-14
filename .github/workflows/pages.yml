@@ -12,6 +12,7 @@ on:
       - "pyproject.toml"
       - "poetry.lock"
       - "MANIFEST.in"
+      - ".gitattributes"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 

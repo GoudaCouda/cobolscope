@@ -119,9 +119,106 @@ def test_qualification_removes_stale_success_before_override_check(tmp_path, mon
     from scripts import qualify_parser
 
     monkeypatch.setattr(qualify_parser, "PROVENANCE", tmp_path)
+    monkeypatch.setattr(qualify_parser, "RECEIPT", tmp_path / "native.json")
     monkeypatch.setenv("COBOLSCOPE_NATIVE_PARSER", "override")
     previous = tmp_path / "qualified.json"
     previous.write_text("{}", encoding="utf-8")
     with pytest.raises(ValueError, match="COBOLSCOPE_NATIVE_PARSER"):
         qualify_parser.qualify()
     assert not previous.exists()
+
+@pytest.fixture
+def clean_checkout(tmp_path, monkeypatch):
+    import subprocess
+
+    from scripts import qualify_parser
+
+    root = tmp_path / "checkout"
+    root.mkdir()
+    for args in [
+        ["init", "--template="],
+        ["config", "user.name", "test"],
+        ["config", "user.email", "test@example.test"],
+        ["commit", "--allow-empty", "-m", "fixture"],
+    ]:
+        subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
+    monkeypatch.setattr(qualify_parser, "ROOT", root)
+    return root
+
+
+def test_clean_revision_ignores_inherited_git_selection(clean_checkout, monkeypatch):
+    from scripts.qualify_parser import clean_revision
+
+    expected = clean_revision()
+    monkeypatch.setenv("GIT_DIR", str(clean_checkout / "other.git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(clean_checkout.parent))
+    monkeypatch.setenv("GIT_INDEX_FILE", str(clean_checkout / "other-index"))
+    assert clean_revision() == expected
+
+
+def test_clean_revision_requires_checkout_root(clean_checkout, monkeypatch):
+    from scripts import qualify_parser
+
+    nested = clean_checkout / "nested"
+    nested.mkdir()
+    monkeypatch.setattr(qualify_parser, "ROOT", nested)
+    with pytest.raises(ValueError, match="checkout root"):
+        qualify_parser.clean_revision()
+
+
+@pytest.mark.parametrize("filename", ["conftest.py", "pytest.ini", "pytest.toml", "sitecustomize.py"])
+def test_clean_revision_rejects_ignored_root_inputs(clean_checkout, filename):
+    from scripts.qualify_parser import clean_revision
+
+    info = clean_checkout / ".git" / "info"
+    info.mkdir()
+    (info / "exclude").write_text(f"/{filename}\n", encoding="utf-8")
+    (clean_checkout / filename).touch()
+    with pytest.raises(ValueError, match=filename):
+        clean_revision()
+
+def test_qualification_holds_both_artifact_locks(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from scripts import qualify_parser
+    from scripts.parser_build import publish_artifacts
+
+    native = tmp_path / "native.json"
+    wasm = tmp_path / "wasm.json"
+    for receipt in (native, wasm):
+        receipt.write_bytes(b"original")
+    monkeypatch.setattr(qualify_parser, "PROVENANCE", tmp_path)
+    monkeypatch.setattr(qualify_parser, "RECEIPT", native)
+    monkeypatch.setattr(qualify_parser, "clean_revision", lambda: "revision")
+
+    roster = tmp_path / "cases.txt"
+    roster.write_text("suite.case\n", encoding="utf-8")
+    monkeypatch.setattr(qualify_parser, "ROSTER", roster)
+    monkeypatch.setattr(qualify_parser, "_staged_evidence", lambda: {})
+
+    def publish(receipt, started):
+        started.set()
+        with publish_artifacts(receipt):
+            receipt.write_bytes(b"replacement")
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        publications = []
+
+        def run_suite(*args, **kwargs):
+            for receipt in (native, wasm):
+                started = Event()
+                publications.append(executor.submit(publish, receipt, started))
+                assert started.wait(timeout=5)
+            for future in publications:
+                with pytest.raises(TimeoutError):
+                    future.result(timeout=0.1)
+            assert native.read_bytes() == wasm.read_bytes() == b"original"
+            raise ValueError("stop after simulated pytest run")
+
+        monkeypatch.setattr(qualify_parser.subprocess, "run", run_suite)
+        with pytest.raises(ValueError, match="stop after simulated pytest run"):
+            qualify_parser.qualify()
+        for future in publications:
+            future.result(timeout=5)
+    assert native.read_bytes() == wasm.read_bytes() == b"replacement"
