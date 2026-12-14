@@ -145,6 +145,31 @@ class TestSingleSectionCollapse(unittest.TestCase):
         self.assertIn("MAIN-SEC", gen.graph.nodes)
         self.assertIn("CALC-SEC", gen.graph.nodes)
 
+    def test_public_single_section_wrapper(self):
+        source = repo_root / "tests/grammar_probe/fixtures/SINGLE-SECTION-WRAPPER.cbl"
+        model = ProgramModel.from_dict(parse(source, format="FIXED"))
+        self.assertEqual([section.name for section in model.sections], ["0000-MAIN"])
+        self.assertFalse(is_section_based_program(model))
+        graph = CallGraphGenerator(model, collapse_exits=True).graph
+        self.assertEqual(graph.entry_point, "0000-MAIN")
+        self.assertEqual(
+            {name: (node.is_entry_point, sorted(node.successors), sorted(node.called_by))
+             for name, node in graph.nodes.items()},
+            {
+                "0000-MAIN": (True, ["1000-PROCESS", "2000-OUTPUT"], []),
+                "1000-PROCESS": (False, ["2000-OUTPUT"], ["0000-MAIN"]),
+                "2000-OUTPUT": (False, [], ["0000-MAIN", "1000-PROCESS"]),
+            },
+        )
+        self.assertCountEqual(
+            [(edge.source, edge.target, edge.edge_type, edge.line_number) for edge in graph.edges],
+            [
+                ("0000-MAIN", "1000-PROCESS", GraphEdgeType.PERFORM, 5),
+                ("0000-MAIN", "2000-OUTPUT", GraphEdgeType.PERFORM, 6),
+                ("1000-PROCESS", "2000-OUTPUT", GraphEdgeType.PERFORM, 9),
+            ],
+        )
+
     def test_real_tt35522_program_if_available(self):
         """Validates real fixture TT35522.cbl if present on the local filesystem."""
         fixture_path = Path("C:/Users/austi/cobol-private-tests/fixtures/cobol_lst/mini_test/unit_test/TT35522.cbl")

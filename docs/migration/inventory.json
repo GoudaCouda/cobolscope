@@ -1699,5 +1699,68 @@
     "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
     "evidence": "tests/test_wasm_staging.py",
     "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/harness/migration_corpus.py",
+    "owner": "CobolScope verification",
+    "consumer": "Migration evidence",
+    "disposition": "Test-only. Keep independent of product logic.",
+    "evidence": "tests/harness/migration_corpus.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/harness/migration_oracles.py",
+    "owner": "CobolScope verification",
+    "consumer": "Migration evidence",
+    "disposition": "Test-only. Keep independent of product logic.",
+    "evidence": "tests/harness/migration_oracles.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/harness/migration_report.py",
+    "owner": "CobolScope verification",
+    "consumer": "Migration evidence",
+    "disposition": "Test-only. Keep independent of product logic.",
+    "evidence": "tests/harness/migration_report.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/harness/migration_runner.py",
+    "owner": "CobolScope verification",
+    "consumer": "Migration evidence",
+    "disposition": "Test-only. Keep independent of product logic.",
+    "evidence": "tests/harness/migration_runner.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_migration_corpus.py",
+    "owner": "CobolScope verification",
+    "consumer": "Migration evidence",
+    "disposition": "Test-only. Keep independent of product logic.",
+    "evidence": "tests/test_migration_corpus.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_migration_oracles.py",
+    "owner": "CobolScope verification",
+    "consumer": "Migration evidence",
+    "disposition": "Test-only. Keep independent of product logic.",
+    "evidence": "tests/test_migration_oracles.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_migration_runner.py",
+    "owner": "CobolScope verification",
+    "consumer": "Migration evidence",
+    "disposition": "Test-only. Keep independent of product logic.",
+    "evidence": "tests/test_migration_runner.py",
+    "status": "verification"
   }
 ]

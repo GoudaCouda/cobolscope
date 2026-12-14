@@ -1,0 +1,13 @@
+{
+  "reference_host": "Windows 11 build 26300, x64, 24 logical CPUs, 16907100160 bytes RAM",
+  "timeout_s": 300,
+  "memory_cap_bytes": 8589934592,
+  "concurrency": "one CLI process at a time with default native workers",
+  "cache": "fresh output and application cache per sample, filesystem cache uncontrolled",
+  "primary": "layout",
+  "primary_runs": 30,
+  "repeat_runs_if_inconclusive": 60,
+  "capacity_runs": 5,
+  "sampling_ms": 10,
+  "host": "4a911a0a89e3da4df9ffd2e6fda11cacb6fff7cf34f0181d5b1c6858242d713e"
+}

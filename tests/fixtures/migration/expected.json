@@ -1,0 +1,15 @@
+{
+  "layout": [
+    ["REC", 0, 4, 1, 4],
+    ["FILLER", 0, 1, 1, 1],
+    ["FILLER", 1, 1, 2, 2],
+    ["ITEM", 2, 2, 3, 4]
+  ],
+  "locations": [["REC", 5], ["FILLER", 6], ["FILLER", 7], ["ITEM", 8]],
+  "edges": [["0000-ENTRY", "WORKER", "PERFORM", 12]],
+  "returns": [["WORKER", "0000-ENTRY", 2, 0]],
+  "entry": "0000-ENTRY",
+  "nodes": ["0000-ENTRY", "WORKER"],
+  "invalid": {"status": "rejected", "category": "unclosed-exec"},
+  "updated_storage_bytes": 8
+}

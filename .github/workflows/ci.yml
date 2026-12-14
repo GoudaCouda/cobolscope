@@ -82,7 +82,7 @@ jobs:
             build/provenance/qualified.json
 
       - name: Install Ruff
-        run: python -m pip install ruff
+        run: python -m pip install ruff psutil
 
       - name: Lint (ruff)
         run: ruff check cobolscope tests

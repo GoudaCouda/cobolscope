@@ -1,0 +1,100 @@
+"""Summarize immutable measurements. A smoke run can never qualify a candidate."""
+
+import argparse
+import json
+import math
+import random
+import statistics
+from itertools import groupby
+from pathlib import Path
+
+
+def p95(values):
+    return sorted(values)[math.ceil(0.95 * len(values)) - 1]
+
+
+def evaluate(samples: list[dict], gate: dict) -> str:
+    capacity = gate.get("capacity")
+    count = 5 if capacity else 100 if gate.get("interactive") else 30
+    if len(samples) != count or any(
+        row.get("mode") != "paired"
+        or not row.get("verified")
+        or row.get("status", "ok") != "ok"
+        or not row.get("host")
+        or not row.get("case")
+        for row in samples
+    ):
+        return "incomplete"
+    if len({(r["host"], r["case"]) for r in samples}) != 1:
+        return "incomplete"
+    pairs = [(r.get("reference"), r.get("candidate")) for r in samples]
+    if any(type(x) not in (float, int) or not math.isfinite(x) or x <= 0 for p in pairs for x in p):
+        return "incomplete"
+    inverse = gate["metric"] in ("throughput", "programs_s")
+    if "cap" in gate:
+        if any((y < gate["cap"] if inverse else y > gate["cap"]) for _, y in pairs):
+            return "fail"
+        if capacity:
+            return "pass"
+    if capacity or not gate.get("limit"):
+        return "incomplete"
+    stat = p95 if gate.get("interactive") else statistics.median
+    rng = random.Random(1729)
+    ratios = []
+    for _ in range(10000):
+        a, b = zip(*rng.choices(pairs, k=count))
+        ratios.append(stat(a) / stat(b) if inverse else stat(b) / stat(a))
+    ratios.sort()
+    if ratios[9749] <= gate["limit"]:
+        return "pass"
+    return "fail" if ratios[249] > gate["limit"] else "inconclusive"
+
+
+def summarize(rows):
+    summary = {"attempts": len(rows), "verified": sum(r["verified"] for r in rows)}
+    if summary["verified"] != len(rows):
+        return summary
+    for key in ("wall_ms", "cpu_ms", "rss_bytes", "artifact_bytes", "gzip_bytes", "programs_s"):
+        values = [r[key] for r in rows]
+        med = statistics.median(values)
+        summary[key] = {"median": med, "mad": statistics.median(abs(x - med) for x in values), "max": max(values)}
+        if len(rows) >= 100:
+            summary[key]["p95"] = p95(values)
+    return summary
+
+
+def report(path: Path, mode: str):
+    rows = [json.loads(line) for line in (path / "raw.jsonl").read_text().splitlines()]
+    if (
+        not rows
+        or len(
+            {(r["host"], r["manifest"], r["mode"], r["runner"], r["policy"], r.get("candidate_digest")) for r in rows}
+        )
+        != 1
+        or rows[0]["mode"] != mode
+    ):
+        raise ValueError("Empty, mixed or mislabeled run")
+    output = {}
+    for key, records in groupby(sorted(rows, key=lambda r: r["case"]), key=lambda r: r["case"]):
+        group = list(records)
+        if [r["index"] for r in group] != list(range(len(group))):
+            raise ValueError("Duplicate or missing sample index")
+        if mode == "paired":
+            budgets = json.loads(Path("docs/migration/budgets.json").read_text())
+            if not budgets["approved"]:
+                raise ValueError("No approved limits")
+            output[key] = {}
+            for metric, gate in budgets["limits"][key].items():
+                samples = [dict(r, reference=r["reference"][metric], candidate=r["candidate"][metric]) for r in group]
+                output[key][metric] = evaluate(samples, dict(gate, metric=metric))
+        else:
+            output[key] = summarize(group)
+    return output
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser()
+    cli.add_argument("--input", type=Path, required=True)
+    cli.add_argument("--mode", choices=["smoke", "baseline", "paired"], required=True)
+    args = cli.parse_args()
+    print(json.dumps(report(args.input, args.mode), indent=2))

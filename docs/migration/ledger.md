@@ -11,11 +11,11 @@
 | Reason | Native and browser comparisons require attributable parser inputs and staged bytes. |
 | Alternatives | Keep separate defaults and compare after staging, or vendor the parser in this repository. |
 | Trade-offs | Fresh locked checkouts add build work and avoid changing existing checkouts. An optional bare Git mirror at `<work>/offline.git` supplies the pinned object without network access. A present mirror that lacks the object causes resolution to fail. |
-| Independent evidence | [Source resolution tests](../../tests/test_parser_source.py) use a two-commit Git origin and verify that the resolver fetches the older pinned commit. The candidate pin also resolved cleanly from a local mirror. Independent build and runtime evidence is pending. |
+| Independent evidence | [Source resolution tests](../../tests/test_parser_source.py) use a two-commit Git origin and verify that the resolver fetches the older pinned commit. The candidate pin also resolved cleanly from a local mirror. See STAGE1A-005 for the independent build and runtime checks. |
 | Affected targets | Local native and WASM builds, wheel and source packaging, CI, Pages and releases |
 | Tests | Source resolution covers a conflicting sibling, a reused work directory, malformed pins, a missing lock file, a failed fetch, a dirty development override and offline mirror selection. Stale executable, modified loader and real native/WASM equivalence checks belong to later tasks. |
 | Before/after metrics | Unmeasured. Performance baseline after qualification. |
-| Review status | Open. Locked source resolution verified by resolver tests. Builder integration and qualification pending. |
+| Review status | Verified locally in STAGE1A-005. |
 | Follow-up | Wire both builders to the resolver, bind receipts to staged bytes and run qualification from a clean checkout. Link qualification reports and checksums when available. |
 
 ## STAGE1A-002 · Private TT35522 graph coverage
@@ -32,8 +32,8 @@
 | Independent evidence | [Private check and public synthetic model](../../tests/test_single_section_collapse.py) document the asserted behavior. The synthetic model has the matching wrapper/worker/EXIT structure and can supply the scenario for the public source. The public SECTION-DISPATCH fixture has multiple sections and serves a different scenario. |
 | Affected targets | Native parser reference and call graph qualification |
 | Tests | Require the public source-based regression after it asserts paragraph-level classification, wrapper entry, surviving worker nodes, successor and caller links, collapsed EXIT endpoints and the independently counted edges for its own source. |
-| Before/after metrics | Coverage currently includes the public model-level regression and conditionally includes the private parser integration. Post-change coverage is pending. Performance unmeasured. |
-| Review status | Open. Replacement scenario identified. |
+| Before/after metrics | Coverage currently includes the public model-level regression and conditionally includes the private parser integration. The public source covers three independently labelled PERFORM edges on lines 5, 6 and 9. Performance unmeasured. |
+| Review status | Public wrapper source now exercised by test_public_single_section_wrapper. The original private case remains optional. |
 | Follow-up | Add and review the public source, verify it in a clean checkout, then require it for qualification. |
 
 ## STAGE1A-003 · Staged parser provenance
@@ -51,7 +51,7 @@
 | Affected targets | Native executable, browser loader and module, WASM archive and qualification consumers |
 | Tests | Receipt verification covers exact file membership, file changes, malformed pins, incomplete metadata, duplicate names and development builds. Builder tests cover explicit targets, fresh target directories, a concurrent failed build preserving a valid receipt and a partial WASM replacement leaving no receipt. Source tests cover malformed pins, Git newline configuration and read-only checkout cleanup. |
 | Before/after metrics | Unmeasured. Performance baseline after qualification. |
-| Review status | Open. Artifact provenance is implemented. Package and runtime qualification remain pending. |
+| Review status | Verified locally in STAGE1A-005. |
 | Follow-up | Verify the packaged bytes and run native and browser runtime qualification against the pinned revision. |
 
 ## STAGE1A-004 · Python package verification
@@ -85,7 +85,7 @@
 | Format scope | Native FIXED, VARIABLE and TANDEM each have an acceptance and a rejection case. The browser portal exercises FIXED. VARIABLE and TANDEM are outside this browser qualification roster and have no browser support claim. |
 | Tests | [Qualification gate](../../tests/test_parser_qualification.py) covers exact case identities, zero skips, overrides, clean tree requirements and committed blob fingerprinting. Regression cases verify Git cannot select another worktree via the environment, ignored root-level pytest inputs are rejected, and concurrent writers cannot replace staged parser files during runtime checks. [Package tests](../../tests/test_parser_packaging.py) cover deployment versions above the macOS wheel tag and invalid Mach-O metadata. |
 | Before/after metrics | Unmeasured. Performance baseline after qualification. |
-| Review status | The 81-case Windows serial runtime suite passed with Chromium 151.0.7922.34. Clean-checkout qualification and matching packaged bytes are pending. The pin remains provisional until that run succeeds. |
+| Review status | Qualified locally at aa5ed8b on Windows x64. Fresh strict native and WASM builds used 2c9039d1fc7f31fc593c66105a32290b0178a6a2. All 81 required serial cases passed in the clean checkout. The Windows wheel, source archive and WASM archive passed verification. Hosted Linux and macOS checks remain outstanding. |
 | Recovery | Follow the strict commands in the [README](../../README.md). Inspect parser.xml and the strict receipts after a failure. Resolve the discrepancy or select a new full SHA, then build and qualify again from a clean checkout. |
 
 ## STAGE1A-006 · Strict build inputs and wasm-bindgen cache
@@ -102,3 +102,15 @@
 | Affected targets | Native, WASM, packaging, qualification, CI, Pages and release |
 | Metrics | Build time and artifact size unmeasured. |
 | Review status | Two branch review findings addressed. Fresh strict build and qualification evidence tracked with STAGE1A-005. |
+
+## STAGE1B-001 · Repeated PERFORM returns
+
+Commit 4cc0755 changes the Python reference behavior after the frozen aa5ed8b checkout. Two PERFORM calls from MAIN to WORKER formerly merged because both had the same return boundary. The second return to statement 2 disappeared. The visited key now includes the caller and next statement for each bounded frame. This costs potentially more states and memory. Depth and step limits remain in place. The failing reproduction and subsequent pass are in test_repeated_perform_returns_to_each_continuation. Graph measurements must identify the reference revision and account for this correction explicitly. No performance claim is made for the change.
+
+## STAGE1B-002 · Layout comparison
+
+The former name-keyed listing map discarded duplicate names and FILLER. Count qualified fields in both directions, using section, definition line where available, level, offset and length. The GnuCOBOL 3.2.0 IBM-mode listings were left unchanged. They establish storage facts, without establishing CICS behavior or explaining entries outside the listing. Hand-derived expectations cover FILLER positions, overlays and OCCURS. The public wrapper and decoded CSV, workbook, HTML and graph checks complement those listings. The bounded interpreter covers up to four nodes with one outgoing call per node and depth two. Seven fault injections check rejection sensitivity.
+
+## STAGE1B-003 · First measurements
+
+Use the clean Windows aa5ed8b reference and its strict artifacts for the first dictionary measurements. Keep the unchanged checkout independent of newer harness and graph fixes. Freeze raw corpus hashes and normalized NIST hashes separately. Preserve unsupported outcomes, including missing copybooks. The secret seed is stored outside Git. Its digest alone cannot establish holdout success. Test-only psutil collects sampled process-tree metrics. Short-lived processes and peaks between samples can be missed. No nominal capacity or browser performance claim follows from a smoke run.

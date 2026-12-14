@@ -10,9 +10,10 @@ import re
 import shutil
 import subprocess
 import tempfile
+from collections import Counter, defaultdict, deque
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple, Any
+from typing import Dict, List, Optional, Tuple
 
 
 @dataclass
@@ -27,18 +28,22 @@ class GnuCobolField:
     section: str = ""
     redefines: str = ""
     occurs: Optional[int] = None
+    qualified_name: str = ""
 
 
 @dataclass
 class GnuCobolListing:
     program_id: str
     source_file: str
-    fields: Dict[str, GnuCobolField] = field(default_factory=dict)
+    fields: List[GnuCobolField] = field(default_factory=list)
     symbols: List[str] = field(default_factory=list)
     raw_output: str = ""
 
     def get_field(self, name: str) -> Optional[GnuCobolField]:
-        return self.fields.get(name.upper().strip())
+        matches = [item for item in self.fields if item.name == name.upper().strip()]
+        if len(matches) > 1:
+            raise ValueError(f"Ambiguous listing field {name!r}")
+        return next(iter(matches), None)
 
 
 class GnuCobolRunner:
@@ -244,7 +249,8 @@ class GnuCobolRunner:
         Parses GnuCOBOL -Xref and -T listing output to extract field names,
         levels, byte offsets, lengths, and PIC clauses.
         """
-        fields: Dict[str, GnuCobolField] = {}
+        fields: List[GnuCobolField] = []
+        definition_lines: dict[str, deque[int]] = defaultdict(deque)
         symbols: List[str] = []
         program_id = ""
 
@@ -309,13 +315,14 @@ class GnuCobolRunner:
                     continue
 
             if in_xref_names:
-                if "LABEL" in line or "warnings in compilation" in line:
+                if re.match(r"^LABEL\s+DEFINED\s+REFERENCES", line.strip()) or "warnings in compilation" in line:
                     in_xref_names = False
                 else:
                     m_x = pattern_xref_name.match(line.strip())
                     if m_x:
-                        name, line_num, refs = m_x.groups()
+                        name, line_num, _ = m_x.groups()
                         uname = name.upper().strip()
+                        definition_lines[uname].append(int(line_num))
                         if uname not in symbols:
                             symbols.append(uname)
 
@@ -323,87 +330,71 @@ class GnuCobolRunner:
             if m_a:
                 line_no, lvl, name, pic_use, offset, length = m_a.groups()
                 uname = name.upper().strip()
-                if uname != "FILLER" and uname not in fields:
-                    fields[uname] = GnuCobolField(
-                        name=uname,
-                        level=int(lvl),
-                        pic=pic_use.strip(),
-                        byte_offset=int(offset),
-                        byte_length=int(length),
-                        line_num=int(line_no),
-                    )
+                fields.append(GnuCobolField(
+                    name=uname,
+                    level=int(lvl),
+                    pic=pic_use.strip(),
+                    byte_offset=int(offset),
+                    byte_length=int(length),
+                    line_num=int(line_no),
+                ))
 
         if symbol_entries and not fields:
             running_offset = 0
-            field_offsets: Dict[str, int] = {}
-            level_stack: List[Tuple[int, int]] = []
+            # Stack entries carry the parent identity, next child offset and same-scope overlays.
+            parents: list[tuple[int, str, int, dict[str, int]]] = []
+            roots: dict[str, int] = {}
             active_section = ""
+            name_counts = Counter(entry[2] for entry in symbol_entries)
+            named_lines = {
+                name: lines for name, lines in definition_lines.items()
+                if len(lines) == name_counts[name]
+            }
 
-            for size, lvl, name, ftype, redefines, pic, section in symbol_entries:
+            for size, level, name, usage, redefines, pic, section in symbol_entries:
                 if section != active_section:
                     active_section = section
                     running_offset = 0
-                    field_offsets = {}
-                    level_stack = []
-                if lvl == 88:
+                    roots = {}
+                    parents = []
+                if level in (66, 78, 88):
                     continue
 
-                occurs_mult = 1
-                occ_match = re.search(r"\bOCCURS\s+(\d+)\b", pic, re.IGNORECASE)
-                if occ_match:
-                    occurs_mult = int(occ_match.group(1))
+                occurs_match = re.search(r"\bOCCURS\s+(\d+)\b", pic, re.IGNORECASE)
+                occurs = int(occurs_match.group(1)) if occurs_match else None
+                allocated_size = size if usage == "GROUP" else size * (occurs or 1)
+                while parents and (level == 77 or parents[-1][0] >= level):
+                    parents.pop()
 
-                total_allocated_size = size if ftype == "GROUP" else (size * occurs_mult)
-
-                if lvl in (1, 77):
-                    current_offset = (
-                        field_offsets[redefines]
-                        if redefines and redefines in field_offsets
-                        else running_offset
-                    )
-                    level_stack = [(lvl, current_offset)]
-                    field_offsets[name] = current_offset
-                    fields[name] = GnuCobolField(
-                        name=name,
-                        level=lvl,
-                        pic=pic,
-                        usage=ftype,
-                        byte_offset=current_offset,
-                        byte_length=total_allocated_size,
-                        redefines=redefines,
-                        section=section,
-                    )
-                    if not redefines:
-                        running_offset += total_allocated_size
+                if parents:
+                    parent_level, parent_name, next_offset, siblings = parents[-1]
+                    qualified_name = f"{parent_name}.{name}"
                 else:
-                    while level_stack and level_stack[-1][0] >= lvl:
-                        level_stack.pop()
-
-                    parent_offset = level_stack[-1][1] if level_stack else 0
-
-                    if redefines and redefines in field_offsets:
-                        current_offset = field_offsets[redefines]
+                    next_offset, siblings = running_offset, roots
+                    qualified_name = name
+                current_offset = siblings[redefines] if redefines else next_offset
+                siblings[name] = current_offset
+                if not redefines:
+                    if parents:
+                        parents[-1] = (parent_level, parent_name, next_offset + allocated_size, siblings)
                     else:
-                        current_offset = parent_offset
+                        running_offset += allocated_size
 
-                    field_offsets[name] = current_offset
-                    fields[name] = GnuCobolField(
-                        name=name,
-                        level=lvl,
-                        pic=pic,
-                        usage=ftype,
-                        byte_offset=current_offset,
-                        byte_length=total_allocated_size,
-                        redefines=redefines,
-                        section=section,
-                    )
-
-                    if not redefines and level_stack:
-                        top_lvl, top_off = level_stack.pop()
-                        level_stack.append((top_lvl, top_off + total_allocated_size))
-
-                    if ftype == "GROUP":
-                        level_stack.append((lvl, current_offset))
+                fields.append(GnuCobolField(
+                    name=name,
+                    level=level,
+                    pic=pic,
+                    usage=usage,
+                    byte_offset=current_offset,
+                    byte_length=allocated_size,
+                    line_num=named_lines[name].popleft() if name in named_lines else 0,
+                    redefines=redefines,
+                    section=section,
+                    occurs=occurs,
+                    qualified_name=qualified_name,
+                ))
+                if usage == "GROUP":
+                    parents.append((level, qualified_name, current_offset, {}))
 
         return GnuCobolListing(
             program_id=program_id,
