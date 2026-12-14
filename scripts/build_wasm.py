@@ -14,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 WASM_OUT_DIR = ROOT / "cobolscope" / "templates" / "assets" / "wasm"
 REPO_URL = "https://github.com/GoudaCouda/cobol-rs.git"
-COBOL_RS_GIT_REV = "208abc10750a5355605f83b07c1ede112a328cf2"
+COBOL_RS_GIT_REV = "5c81033c16887a68300d52cfa1623fcb6fff6708"
 WASM_TARGET = "wasm32-unknown-unknown"
 WASM_ARTIFACTS = ("cobol_rs.js", "cobol_rs_bg.wasm")
 
