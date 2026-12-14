@@ -10,9 +10,11 @@ import sys
 from pathlib import Path
 
 if __package__:
-    from .parser_receipt import build_directory, cargo_environment, host_target, publish_artifacts, verify, write_receipt
+    from .parser_build import build_directory, cargo_environment, host_target, publish_artifacts, tool_version
+    from .parser_receipt import verify, write_receipt
 else:
-    from parser_receipt import build_directory, cargo_environment, host_target, publish_artifacts, verify, write_receipt
+    from parser_build import build_directory, cargo_environment, host_target, publish_artifacts, tool_version
+    from parser_receipt import verify, write_receipt
 
 ROOT = Path(__file__).resolve().parent.parent
 BIN_DIR = ROOT / "cobolscope" / "bin"
@@ -36,9 +38,7 @@ def stage_from_checkout(
     strict: bool = False,
 ) -> Path:
     # The build flag is retained for callers. Cargo now always runs in a fresh directory.
-    receipt = ROOT / "build" / "provenance" / "native.json"
-    receipt.unlink(missing_ok=True)
-    with build_directory(ROOT / "scripts" / "cobol-rs.rev", ROOT / "build" / "parser", source_dir, strict) as (
+    with build_directory(PIN, ROOT / "build" / "parser", source_dir, strict) as (
         source, target_dir
     ):
         cargo, env = cargo_environment()
@@ -54,13 +54,18 @@ def stage_from_checkout(
         release_bin = target_dir / target / "release" / exe_name(target)
         if not release_bin.is_file():
             raise SystemExit(f"Expected built binary at {release_bin}")
-        with publish_artifacts(receipt):
-            BIN_DIR.mkdir(parents=True, exist_ok=True)
-            dest = BIN_DIR / release_bin.name
+        rustc_version = tool_version([rustc, "-vV"], source.path)
+        cargo_version = tool_version([cargo, "--version"], source.path)
+        BIN_DIR.mkdir(parents=True, exist_ok=True)
+        dest = BIN_DIR / release_bin.name
+        with publish_artifacts(RECEIPT):
             shutil.copy2(release_bin, dest)
             if dest.suffix != ".exe":
                 dest.chmod(0o755)
-            write_receipt(receipt, source, target, [], [dest], rustc=rustc, cargo=cargo)
+            write_receipt(
+                RECEIPT, source, target, [], [dest],
+                rustc_version=rustc_version, cargo_version=cargo_version, strict_pin=PIN if strict else None,
+            )
     print(f"Staged native parser: {dest} ({dest.stat().st_size:,} bytes)")
     return dest
 

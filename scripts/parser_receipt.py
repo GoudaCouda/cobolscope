@@ -4,97 +4,17 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
-import shutil
-import subprocess
 import tempfile
-from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterator
 
 if __package__:
-    from .parser_source import Source, remove_checkout, resolve
+    from .parser_source import Source, read_pin
 else:
-    from parser_source import Source, remove_checkout, resolve
+    from parser_source import Source, read_pin
 
 WASM_TARGET = "wasm32-unknown-unknown"
 SCHEMA_VERSION = 1
-
-
-def extract_wasm_bindgen_version(cargo_lock_text: str) -> str:
-    """Return the exact wasm-bindgen version recorded in Cargo.lock."""
-    for block in cargo_lock_text.split("[[package]]"):
-        name = re.search(r'^\s*name\s*=\s*"([^"]+)"', block, re.MULTILINE)
-        if name and name.group(1) == "wasm-bindgen":
-            version = re.search(r'^\s*version\s*=\s*"([^"]+)"', block, re.MULTILINE)
-            if version:
-                return version.group(1)
-    raise RuntimeError("Could not find 'wasm-bindgen' package version in Cargo.lock.")
-
-
-def tool_version(command: list[str], cwd: Path | None = None) -> str:
-    return subprocess.check_output(command, cwd=cwd, text=True).strip()
-
-
-def cargo_environment() -> tuple[str, dict[str, str]]:
-    cargo = shutil.which("cargo")
-    rustc = shutil.which("rustc")
-    if cargo is None or rustc is None:
-        raise SystemExit("The Rust toolchain ('cargo' and 'rustc') must be on PATH.")
-    compiler = os.path.abspath(rustc)
-    # Use the same compiler for Cargo and the receipt, regardless of inherited
-    # Cargo settings. Empty wrapper settings explicitly disable Cargo wrappers.
-    env = dict(
-        os.environ,
-        RUSTC=compiler,
-        CARGO_BUILD_RUSTC=compiler,
-        RUSTC_WRAPPER="",
-        RUSTC_WORKSPACE_WRAPPER="",
-    )
-    return os.path.abspath(cargo), env
-
-
-def host_target(cwd: Path | None = None, *, rustc: str = "rustc") -> str:
-    for line in tool_version([rustc, "-vV"], cwd).splitlines():
-        if line.startswith("host: "):
-            return line.removeprefix("host: ")
-    raise ValueError("rustc -vV did not report a host target")
-
-
-@contextmanager
-def build_directory(
-    pin: Path, work: Path, source: Path | None, strict: bool
-) -> Iterator[tuple[Source, Path]]:
-    """Use a fresh Cargo target directory and remove only owned build inputs."""
-    work = work.resolve()
-    resolved = resolve(pin, work, source, strict)
-    try:
-        work.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="target-", dir=work) as target_dir:
-            yield resolved, Path(target_dir)
-    finally:
-        if source is None:
-            remove_checkout(resolved.path)
-
-
-@contextmanager
-def publish_artifacts(receipt: Path) -> Iterator[None]:
-    """Serialize publication for each receipt when builds finish concurrently."""
-    receipt.parent.mkdir(parents=True, exist_ok=True)
-    # Keep the lock file so waiting processes always lock the same inode.
-    with receipt.with_suffix(".lock").open("a+b") as lock:
-        lock.seek(0)
-        if os.name == "nt":
-            from msvcrt import LK_LOCK, locking
-
-            locking(lock.fileno(), LK_LOCK, 1)
-        else:
-            from fcntl import LOCK_EX, flock
-
-            flock(lock.fileno(), LOCK_EX)
-        receipt.unlink(missing_ok=True)
-        yield
 
 
 def _file_hashes(files: list[Path]) -> dict[str, str]:
@@ -117,9 +37,11 @@ def write_receipt(
     features: list[str],
     files: list[Path],
     *,
-    rustc: str = "rustc",
-    cargo: str = "cargo",
+    rustc_version: str,
+    cargo_version: str,
+    bindgen_version: str | None = None,
     optimizer_version: str | None = None,
+    strict_pin: Path | None = None,
 ) -> None:
     """Atomically publish a receipt for the bytes in the final artifact paths."""
     lock = (source.path / "Cargo.lock").read_bytes()
@@ -132,12 +54,12 @@ def write_receipt(
             "override": source.override,
         },
         "lock_sha256": hashlib.sha256(lock).hexdigest(),
-        "rustc": tool_version([rustc, "-vV"], source.path),
-        "cargo": tool_version([cargo, "--version"], source.path),
+        "rustc": rustc_version,
+        "cargo": cargo_version,
         "profile": "release",
         "target": target,
         "features": features,
-        "wasm_bindgen": extract_wasm_bindgen_version(lock.decode("utf-8")) if target == WASM_TARGET else None,
+        "wasm_bindgen": bindgen_version,
         "wasm_opt": optimizer_version,
         "files": _file_hashes(files),
     }
@@ -146,6 +68,8 @@ def write_receipt(
         temporary_path = Path(temporary.name)
     try:
         temporary_path.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        if strict_pin is not None:
+            verify(temporary_path, strict_pin, target, files)
         temporary_path.replace(path)
     finally:
         temporary_path.unlink(missing_ok=True)
@@ -168,8 +92,7 @@ def verify(path: Path, pin: Path, target: str, files: list[Path]) -> None:
         raise ValueError("Parser receipt must record a clean source without a development override")
     if not isinstance(source.get("path"), str) or not source["path"]:
         raise ValueError("Missing parser source path")
-    revision = re.fullmatch(rb"([0-9a-f]{40})(?:\r?\n)?", pin.read_bytes())
-    if revision is None or source.get("sha") != revision[1].decode("ascii"):
+    if source.get("sha") != read_pin(pin):
         raise ValueError("Parser receipt revision does not match the pin")
     for key in ("lock_sha256", "rustc", "cargo", "profile", "features", "wasm_bindgen", "wasm_opt", "files"):
         if key not in receipt:

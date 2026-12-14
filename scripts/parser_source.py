@@ -61,6 +61,18 @@ def _inspect(path: Path, *, override: bool, env: dict[str, str]) -> Source:
     return Source(path=path, sha=sha, dirty=dirty, override=override)
 
 
+def parse_pin(contents: bytes, path: Path | str) -> str:
+    """Validate pin bytes from either a file or an archive member."""
+    match = re.fullmatch(rb"([0-9a-f]{40})(?:\r?\n)?", contents)
+    if match is None:
+        raise ValueError(f"Parser pin must contain one lowercase 40-hex SHA: {path}")
+    return match[1].decode("ascii")
+
+
+def read_pin(path: Path) -> str:
+    return parse_pin(path.read_bytes(), path)
+
+
 def resolve(pin: Path, work: Path, source: Path | None, strict: bool) -> Source:
     """Check out the pin or inspect an explicitly selected development checkout.
 
@@ -70,10 +82,7 @@ def resolve(pin: Path, work: Path, source: Path | None, strict: bool) -> Source:
     if source is not None and strict:
         raise ValueError("Parser source override is forbidden in strict mode")
 
-    match = re.fullmatch(rb"([0-9a-f]{40})(?:\r?\n)?", pin.read_bytes())
-    if match is None:
-        raise ValueError(f"Parser pin must contain one lowercase 40-hex SHA: {pin}")
-    sha = match[1].decode("ascii")
+    sha = read_pin(pin)
     env = _git_environment()
     if source is not None:
         return _inspect(source.resolve(), override=True, env=env)

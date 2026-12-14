@@ -12,7 +12,7 @@ from zipfile import ZipFile
 
 import pytest
 
-from scripts import parser_receipt
+from scripts import verify_package
 from scripts.parser_receipt import write_receipt
 from scripts.parser_source import Source
 from scripts.verify_package import check_package
@@ -21,7 +21,7 @@ from scripts.verify_package import check_package
 ROOT = Path(__file__).resolve().parents[1]
 PIN = ROOT / "scripts" / "cobol-rs.rev"
 NATIVE_MEMBER = "cobolscope/bin/cobol-rs"
-SDIST_INPUTS = ("build_native.py", "parser_source.py", "parser_receipt.py", "cobol-rs.rev", "verify_package.py")
+SDIST_INPUTS = ("build_native.py", "parser_source.py", "parser_build.py", "parser_receipt.py", "cobol-rs.rev", "verify_package.py")
 
 
 @pytest.fixture
@@ -46,14 +46,16 @@ def incomplete_sdist(make_sdist):
 
 
 @pytest.fixture
-def native_receipt(tmp_path, monkeypatch):
-    monkeypatch.setattr(parser_receipt, "tool_version", lambda command, cwd=None: "test tool 1.2.3")
+def native_receipt(tmp_path):
     (tmp_path / "Cargo.lock").write_bytes(b"# package test lock")
     parser = tmp_path / "cobol-rs"
     parser.write_bytes(b"verified parser")
     receipt = tmp_path / "native.json"
     source = Source(tmp_path, PIN.read_text().strip(), False, False)
-    write_receipt(receipt, source, "x86_64-unknown-linux-gnu", [], [parser])
+    write_receipt(
+        receipt, source, "x86_64-unknown-linux-gnu", [], [parser],
+        rustc_version="rustc 1.2.3", cargo_version="cargo 1.2.3",
+    )
     return receipt
 
 
@@ -79,7 +81,7 @@ def test_sdist_missing_pin(incomplete_sdist):
         check_package(incomplete_sdist, None)
 
 
-@pytest.mark.parametrize("helper", ["parser_receipt.py", "verify_package.py"])
+@pytest.mark.parametrize("helper", ["parser_build.py", "parser_receipt.py", "verify_package.py"])
 def test_sdist_missing_helper(make_sdist, helper):
     with pytest.raises(ValueError, match=helper):
         check_package(make_sdist(helper), None)
@@ -89,6 +91,15 @@ def test_sdist_pin_must_match_checkout(make_sdist):
     unpinned = b"f" * 40 + b"\n"
     with pytest.raises(ValueError, match="cobol-rs.rev"):
         check_package(make_sdist(pin=unpinned), None)
+
+
+def test_sdist_rejects_malformed_pin_even_if_it_matches_checkout(make_sdist, tmp_path, monkeypatch):
+    malformed = b"A" * 40
+    checkout_pin = tmp_path / PIN.name
+    checkout_pin.write_bytes(malformed)
+    monkeypatch.setattr(verify_package, "PIN", checkout_pin)
+    with pytest.raises(ValueError, match="lowercase 40-hex SHA.*cobol-rs.rev"):
+        check_package(make_sdist(pin=malformed), None)
 
 
 @pytest.mark.parametrize("newline", [b"\n", b"\r\n"])

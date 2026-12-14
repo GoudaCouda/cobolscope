@@ -12,15 +12,15 @@ import tarfile
 from pathlib import Path
 
 if __package__:
-    from .parser_receipt import (
-        WASM_TARGET, build_directory, cargo_environment, extract_wasm_bindgen_version,
-        publish_artifacts, tool_version, write_receipt,
+    from .parser_build import (
+        build_directory, cargo_environment, extract_wasm_bindgen_version, publish_artifacts, tool_version,
     )
+    from .parser_receipt import WASM_TARGET, write_receipt
 else:
-    from parser_receipt import (
-        WASM_TARGET, build_directory, cargo_environment, extract_wasm_bindgen_version,
-        publish_artifacts, tool_version, write_receipt,
+    from parser_build import (
+        build_directory, cargo_environment, extract_wasm_bindgen_version, publish_artifacts, tool_version,
     )
+    from parser_receipt import WASM_TARGET, write_receipt
 
 ROOT = Path(__file__).resolve().parent.parent
 WASM_OUT_DIR = ROOT / "cobolscope" / "templates" / "assets" / "wasm"
@@ -114,8 +114,8 @@ def build_wasm(
 ) -> Path:
     """Build, optimize and stage the pinned browser artifacts."""
     receipt = ROOT / "build" / "provenance" / "wasm.json"
-    receipt.unlink(missing_ok=True)
-    with build_directory(ROOT / "scripts" / "cobol-rs.rev", ROOT / "build" / "parser", source_dir, strict) as (
+    pin = ROOT / "scripts" / "cobol-rs.rev"
+    with build_directory(pin, ROOT / "build" / "parser", source_dir, strict) as (
         source, target_dir
     ):
         cargo, env = cargo_environment()
@@ -159,9 +159,11 @@ def build_wasm(
                 check=True,
             )
 
+        rustc_version = tool_version([env["RUSTC"], "-vV"], source.path)
+        cargo_version = tool_version([cargo, "--version"], source.path)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        staged = [out_dir / name for name in WASM_ARTIFACTS]
         with publish_artifacts(receipt):
-            out_dir.mkdir(parents=True, exist_ok=True)
-            staged = [out_dir / name for name in WASM_ARTIFACTS]
             for file in staged:
                 shutil.copy2(output / file.name, file)
                 print(f"Generated WASM asset: {file} ({file.stat().st_size:,} bytes)")
@@ -171,7 +173,8 @@ def build_wasm(
                 print(f"Packaged WASM archive: {created} ({created.stat().st_size:,} bytes)")
             write_receipt(
                 receipt, source, WASM_TARGET, ["wasm"], staged,
-                rustc=env["RUSTC"], cargo=cargo, optimizer_version=optimizer_version,
+                rustc_version=rustc_version, cargo_version=cargo_version, bindgen_version=bindgen_version,
+                optimizer_version=optimizer_version, strict_pin=pin if strict else None,
             )
     return out_dir
 

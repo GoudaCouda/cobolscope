@@ -5,7 +5,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from scripts import parser_receipt
 from scripts.parser_receipt import verify, write_receipt
 from scripts.parser_source import Source
 
@@ -14,9 +13,7 @@ NATIVE_TARGET = "x86_64-unknown-linux-gnu"
 
 
 @pytest.fixture
-def make_stage(tmp_path, monkeypatch):
-    monkeypatch.setattr(parser_receipt, "tool_version", lambda command, cwd=None: "test tool 1.2.3")
-    monkeypatch.setattr(parser_receipt.shutil, "which", lambda tool: None)
+def make_stage(tmp_path):
     (tmp_path / "Cargo.lock").write_bytes(b'[[package]]\nname = "wasm-bindgen"\nversion = "0.2.130"\n')
     pin = tmp_path / "cobol-rs.rev"
     pin.write_bytes(SHA.encode("ascii") + b"\n")
@@ -27,7 +24,11 @@ def make_stage(tmp_path, monkeypatch):
         for artifact in files:
             artifact.write_bytes(f"build output for {artifact.name}".encode("ascii"))
         source = Source(tmp_path, SHA, dirty, override)
-        write_receipt(receipt, source, target, features, files)
+        write_receipt(
+            receipt, source, target, features, files,
+            rustc_version="rustc 1.2.3", cargo_version="cargo 1.2.3",
+            bindgen_version="0.2.130" if features else None,
+        )
         return SimpleNamespace(
             pin=pin,
             receipt=receipt,
@@ -76,6 +77,13 @@ def test_wrong_revision(native_stage):
         native_stage.verify_as(NATIVE_TARGET)
 
 
+@pytest.mark.parametrize("content", [b"", b"a" * 39, b"A" * 40, b"a" * 40 + b"\n\n", b" " + b"a" * 40])
+def test_malformed_pin_rejected(native_stage, content):
+    native_stage.pin.write_bytes(content)
+    with pytest.raises(ValueError, match="lowercase 40-hex SHA"):
+        native_stage.verify_as(NATIVE_TARGET)
+
+
 def test_missing_file(stage):
     stage.files[1].unlink()
     with pytest.raises(ValueError, match="Missing artifact"):
@@ -112,7 +120,10 @@ def test_duplicate_basenames_rejected(native_stage, tmp_path):
     duplicate.write_bytes(b"different binary")
     files = [*native_stage.files, duplicate]
     with pytest.raises(ValueError, match="Duplicate"):
-        write_receipt(native_stage.receipt, native_stage.source, NATIVE_TARGET, [], files)
+        write_receipt(
+            native_stage.receipt, native_stage.source, NATIVE_TARGET, [], files,
+            rustc_version="rustc 1.2.3", cargo_version="cargo 1.2.3",
+        )
     with pytest.raises(ValueError, match="Duplicate"):
         verify(native_stage.receipt, native_stage.pin, NATIVE_TARGET, files)
 

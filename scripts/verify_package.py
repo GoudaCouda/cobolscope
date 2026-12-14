@@ -14,16 +14,14 @@ from zipfile import ZipFile
 if __package__:
     from .build_native import PIN, exe_name
     from .parser_receipt import WASM_TARGET, verify
+    from .parser_source import parse_pin, read_pin
 else:
     from build_native import PIN, exe_name
     from parser_receipt import WASM_TARGET, verify
+    from parser_source import parse_pin, read_pin
 
-SDIST_INPUTS = ("build_native.py", "parser_source.py", "parser_receipt.py", "cobol-rs.rev", "verify_package.py")
+SDIST_INPUTS = ("build_native.py", "parser_source.py", "parser_build.py", "parser_receipt.py", "cobol-rs.rev", "verify_package.py")
 NATIVE_NAMES = {"cobol-rs", "cobol-rs.exe"}
-
-
-def _pin_line(contents: bytes) -> bytes:
-    return contents.removesuffix(b"\r\n") if contents.endswith(b"\r\n") else contents.removesuffix(b"\n")
 
 
 def _check_sdist(path: Path) -> None:
@@ -40,7 +38,7 @@ def _check_sdist(path: Path) -> None:
                 raise ValueError(f"Source distribution must contain exactly one regular scripts/{filename}")
             if filename == PIN.name:
                 with archive.extractfile(entries[0]) as pin:
-                    if _pin_line(pin.read()) != _pin_line(PIN.read_bytes()):
+                    if parse_pin(pin.read(), str(expected)) != read_pin(PIN):
                         raise ValueError("Source distribution cobol-rs.rev differs from the checkout pin")
         for name, member in members:
             if not member.isdir() and name.is_relative_to(root / "cobolscope" / "bin"):

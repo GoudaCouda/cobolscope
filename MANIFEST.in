@@ -1,5 +1,5 @@
 include LICENSE NOTICE NOTICE.md README.md USER_GUIDE.md
-include scripts/build_native.py scripts/parser_source.py scripts/parser_receipt.py scripts/cobol-rs.rev
+include scripts/build_native.py scripts/parser_source.py scripts/parser_build.py scripts/parser_receipt.py scripts/cobol-rs.rev
 include scripts/verify_package.py
 recursive-include cobolscope/templates *
 recursive-exclude cobolscope/templates/assets/wasm *

@@ -1117,6 +1117,15 @@
   },
   {
     "kind": "module",
+    "key": "scripts/parser_build.py",
+    "owner": "CobolScope build and release",
+    "consumer": "Native and WASM staging commands",
+    "disposition": "Share isolated build workspaces, tool selection and serialized publication.",
+    "evidence": "tests/test_build_wasm.py, tests/test_parser_packaging.py",
+    "status": "established"
+  },
+  {
+    "kind": "module",
     "key": "scripts/parser_receipt.py",
     "owner": "CobolScope build and release",
     "consumer": "Native and WASM build and qualification tooling",
@@ -1128,7 +1137,7 @@
     "kind": "module",
     "key": "scripts/parser_source.py",
     "owner": "CobolScope build and release",
-    "consumer": "Builders resolving the native and WASM parser revision",
+    "consumer": "Builders and verifiers using the native and WASM parser pin",
     "disposition": "Preserve locked source verification until it moves to the Cargo workspace.",
     "evidence": "scripts/cobol-rs.rev, tests/test_parser_source.py",
     "status": "retirement candidate"
