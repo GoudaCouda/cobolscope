@@ -218,6 +218,7 @@ describe("LiveWorkspace Sandbox & UnitLoader hooks", () => {
     expect(tryBtn).toBeDefined();
     expect(mockPool.ensureReady).not.toHaveBeenCalled();
     expect(drawerHostEl.style.display).toBe("none");
+    expect(drawerHostEl.classList.contains("is-fullscreen")).toBe(false);
 
     tryBtn!.click();
     await vi.waitFor(() => {
@@ -310,7 +311,7 @@ describe("LiveWorkspace Sandbox & UnitLoader hooks", () => {
 
     // Switch back to Bank of Z Demo
     const demoBtn = Array.from(toggleHostEl.querySelectorAll("button")).find((btn) =>
-      btn.textContent?.includes("Bank of Z Demo"),
+      btn.textContent?.includes("Back to Bank of Z"),
     );
     expect(demoBtn).toBeDefined();
     demoBtn!.click();
@@ -531,5 +532,11 @@ describe("LiveWorkspace Sandbox & UnitLoader hooks", () => {
     const secondBatchMap = mockPool.parseBatch.mock.calls[1][0] as Map<string, string>;
     expect(secondBatchMap.has("WAITCOPY.cbl")).toBe(true);
     expect(secondBatchMap.has("LATECOPY.cpy")).toBe(true);
+
+    const chips = Array.from(drawerHostEl.querySelectorAll<HTMLButtonElement>(".live-file-chip"));
+    expect(chips.some((c) => c.textContent?.includes("WAITCOPY.cbl"))).toBe(true);
+    expect(chips.some((c) => c.textContent?.includes("LATECOPY.cpy"))).toBe(true);
+    chips.find((c) => c.textContent?.includes("WAITCOPY.cbl"))!.click();
+    expect(drawerHostEl.querySelector<HTMLElement>(".live-editor-pane")?.hidden).toBe(false);
   });
 });

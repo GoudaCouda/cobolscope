@@ -94,9 +94,9 @@ def test_demo_portal_lazy_wasm_load_and_sandbox_toggle(tmp_path: Path) -> None:
             page.goto(f"{base_url}/index.html", wait_until="networkidle")
 
             try_btn = page.get_by_role("button", name="Try Your Own Code")
-            demo_btn = page.get_by_role("button", name="Bank of Z Demo")
+            demo_btn = page.get_by_role("button", name="← Back to Bank of Z")
             try_btn.wait_for(state="visible", timeout=10000)
-            demo_btn.wait_for(state="visible", timeout=10000)
+            assert demo_btn.is_hidden()
 
             sidebar_items = page.locator("#program-list .program-item")
             sidebar_items.first.wait_for(state="visible", timeout=10000)
