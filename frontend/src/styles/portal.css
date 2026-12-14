@@ -1404,6 +1404,11 @@ tr:hover .tree-guide-col.line::before {
   background: #1d4ed8;
 }
 
+.live-try-cta[hidden],
+.live-back-btn[hidden] {
+  display: none;
+}
+
 .live-back-btn {
   font-weight: 600;
 }
