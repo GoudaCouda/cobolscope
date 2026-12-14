@@ -1135,6 +1135,15 @@
   },
   {
     "kind": "module",
+    "key": "scripts/verify_package.py",
+    "owner": "CobolScope build and release",
+    "consumer": "Wheel builds and parser qualification",
+    "disposition": "Verify source archive inputs and wheel executable bytes against native provenance.",
+    "evidence": "setup.py, tests/test_parser_packaging.py",
+    "status": "established"
+  },
+  {
+    "kind": "module",
     "key": "setup.py",
     "owner": "CobolScope build and release",
     "consumer": "Source distributions and wheel installers",
@@ -1501,6 +1510,15 @@
     "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
     "evidence": "tests/test_parser_sll_fallback.py",
     "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_parser_packaging.py",
+    "owner": "CobolScope verification",
+    "consumer": "Python packaging and parser qualification",
+    "disposition": "Preserve archive and wheel provenance assertions for the replacement packaging pipeline.",
+    "evidence": "setup.py, scripts/verify_package.py",
+    "status": "established"
   },
   {
     "kind": "module",

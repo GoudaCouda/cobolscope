@@ -10,16 +10,22 @@ import sys
 from pathlib import Path
 
 if __package__:
-    from .parser_receipt import build_directory, cargo_environment, host_target, publish_artifacts, write_receipt
+    from .parser_receipt import build_directory, cargo_environment, host_target, publish_artifacts, verify, write_receipt
 else:
-    from parser_receipt import build_directory, cargo_environment, host_target, publish_artifacts, write_receipt
+    from parser_receipt import build_directory, cargo_environment, host_target, publish_artifacts, verify, write_receipt
 
 ROOT = Path(__file__).resolve().parent.parent
 BIN_DIR = ROOT / "cobolscope" / "bin"
+PIN = ROOT / "scripts" / "cobol-rs.rev"
+RECEIPT = ROOT / "build" / "provenance" / "native.json"
 
 
 def exe_name(target: str) -> str:
     return "cobol-rs.exe" if "windows" in target.split("-") else "cobol-rs"
+
+
+def _native_target(target: str | None, cwd: Path | None = None, *, rustc: str = "rustc") -> str:
+    return target or os.environ.get("COBOLSCOPE_RUST_TARGET", "").strip() or host_target(cwd, rustc=rustc)
 
 
 def stage_from_checkout(
@@ -37,9 +43,7 @@ def stage_from_checkout(
     ):
         cargo, env = cargo_environment()
         rustc = env["RUSTC"]
-        target = (
-            rust_target or os.environ.get("COBOLSCOPE_RUST_TARGET", "").strip() or host_target(source.path, rustc=rustc)
-        )
+        target = _native_target(rust_target, source.path, rustc=rustc)
         print(f"Building cobol-rs release binary from {source.path} for {target}...")
         subprocess.run(
             [cargo, "build", "--release", "--locked", "--target", target, "--target-dir", str(target_dir)],
@@ -67,7 +71,23 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--build", action="store_true", help="Build from source, as with every invocation.")
     parser.add_argument("--target", help="Rust target triple. Defaults to COBOLSCOPE_RUST_TARGET or the rustc host.")
     parser.add_argument("--strict", action="store_true", help="Require the pinned source and forbid overrides.")
+    parser.add_argument("--verify-only", action="store_true", help="Verify the staged parser without building.")
     args = parser.parse_args(argv)
+
+    if args.verify_only:
+        if args.source is not None or args.build:
+            parser.error("--verify-only cannot be combined with --source or --build")
+        target = _native_target(args.target)
+        executable = BIN_DIR / exe_name(target)
+        if not executable.exists() and not executable.is_symlink():
+            print(f"Missing staged parser: {executable}", file=sys.stderr)
+            return 3
+        try:
+            verify(RECEIPT, PIN, target, [executable])
+        except (OSError, ValueError) as exc:
+            parser.exit(1, f"{exc}\n")
+        print(executable)
+        return 0
 
     stage_from_checkout(args.source, force_build=args.build, rust_target=args.target, strict=args.strict)
     return 0

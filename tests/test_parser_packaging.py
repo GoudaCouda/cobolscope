@@ -1,0 +1,152 @@
+"""Verify source distributions, wheel bytes, and strict build behavior."""
+
+import io
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+from pathlib import Path
+from zipfile import ZipFile
+
+import pytest
+
+from scripts import parser_receipt
+from scripts.parser_receipt import write_receipt
+from scripts.parser_source import Source
+from scripts.verify_package import check_package
+
+
+ROOT = Path(__file__).resolve().parents[1]
+PIN = ROOT / "scripts" / "cobol-rs.rev"
+NATIVE_MEMBER = "cobolscope/bin/cobol-rs"
+SDIST_INPUTS = ("build_native.py", "parser_source.py", "parser_receipt.py", "cobol-rs.rev")
+
+
+@pytest.fixture
+def make_sdist(tmp_path):
+    def make(missing):
+        path = tmp_path / "cobolscope-test.tar.gz"
+        with tarfile.open(path, "w:gz") as archive:
+            for filename in SDIST_INPUTS:
+                if filename != missing:
+                    contents = PIN.read_bytes() if filename == PIN.name else b"# helper"
+                    member = tarfile.TarInfo(f"cobolscope-test/scripts/{filename}")
+                    member.size = len(contents)
+                    archive.addfile(member, io.BytesIO(contents))
+        return path
+
+    return make
+
+
+@pytest.fixture
+def incomplete_sdist(make_sdist):
+    return make_sdist("cobol-rs.rev")
+
+
+@pytest.fixture
+def native_receipt(tmp_path, monkeypatch):
+    monkeypatch.setattr(parser_receipt, "tool_version", lambda command, cwd=None: "test tool 1.2.3")
+    (tmp_path / "Cargo.lock").write_bytes(b"# package test lock")
+    parser = tmp_path / "cobol-rs"
+    parser.write_bytes(b"verified parser")
+    receipt = tmp_path / "native.json"
+    source = Source(tmp_path, PIN.read_text().strip(), False, False)
+    write_receipt(receipt, source, "x86_64-unknown-linux-gnu", [], [parser])
+    return receipt
+
+
+@pytest.fixture
+def make_wheel(tmp_path):
+    def make(members):
+        path = tmp_path / "cobolscope-test.whl"
+        with ZipFile(path, "w") as archive:
+            for name, contents in members:
+                archive.writestr(name, contents)
+        return path
+
+    return make
+
+
+@pytest.fixture
+def stale_wheel(make_wheel):
+    return make_wheel([(NATIVE_MEMBER, b"stale parser")])
+
+
+def test_sdist_missing_pin(incomplete_sdist):
+    with pytest.raises(ValueError, match="cobol-rs.rev"):
+        check_package(incomplete_sdist, None)
+
+
+def test_sdist_missing_helper(make_sdist):
+    with pytest.raises(ValueError, match="parser_receipt.py"):
+        check_package(make_sdist("parser_receipt.py"), None)
+
+
+def test_stale_wheel(stale_wheel, native_receipt):
+    with pytest.raises(ValueError, match="hash"):
+        check_package(stale_wheel, native_receipt)
+
+
+@pytest.mark.parametrize("members", [[], [(NATIVE_MEMBER, b"x"), (NATIVE_MEMBER + ".exe", b"x")]])
+def test_wheel_requires_exactly_one_parser(make_wheel, native_receipt, members):
+    with pytest.raises(ValueError, match="exactly one"):
+        check_package(make_wheel(members), native_receipt)
+
+
+def test_wheel_rejects_duplicate_zip_path(make_wheel, native_receipt):
+    with pytest.warns(UserWarning, match="Duplicate name"):
+        wheel = make_wheel([(NATIVE_MEMBER, b"verified parser"), (NATIVE_MEMBER, b"verified parser")])
+    with pytest.raises(ValueError, match="exactly one"):
+        check_package(wheel, native_receipt)
+
+
+def test_strict_setup_packages_only_the_active_target(tmp_path, native_receipt):
+    for filename in ("setup.py", "pyproject.toml", "README.md"):
+        shutil.copy2(ROOT / filename, tmp_path)
+    shutil.copytree(ROOT / "scripts", tmp_path / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
+    package = tmp_path / "cobolscope"
+    bin_dir = package / "bin"
+    bin_dir.mkdir(parents=True)
+    (package / "__init__.py").touch()
+    (bin_dir / "cobol-rs").write_bytes(b"verified parser")
+    (bin_dir / "cobol-rs.exe").write_bytes(b"other target")
+    receipts = tmp_path / "build" / "provenance"
+    receipts.mkdir(parents=True)
+    shutil.copy2(native_receipt, receipts)
+    env = dict(
+        os.environ,
+        COBOLSCOPE_STRICT_BUILD="1",
+        COBOLSCOPE_RUST_TARGET="x86_64-unknown-linux-gnu",
+        COBOLSCOPE_SKIP_NATIVE_BUILD="",
+    )
+    output = tmp_path / "installed"
+    result = subprocess.run(
+        [sys.executable, "setup.py", "build_py", "--build-lib", str(output)],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert [entry.name for entry in (output / "cobolscope" / "bin").iterdir()] == ["cobol-rs"]
+    assert (output / NATIVE_MEMBER).read_bytes() == b"verified parser"
+
+
+@pytest.mark.parametrize(
+    ("skip", "message"),
+    [(True, "COBOLSCOPE_SKIP_NATIVE_BUILD"), (False, "Cannot read parser receipt")],
+)
+def test_strict_setup_rejects_unverified_build(tmp_path, skip, message):
+    shutil.copy2(ROOT / "setup.py", tmp_path)
+    shutil.copytree(ROOT / "scripts", tmp_path / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
+    bin_dir = tmp_path / "cobolscope" / "bin"
+    bin_dir.mkdir(parents=True)
+    (bin_dir / "cobol-rs").write_bytes(b"unverified parser")
+    env = dict(os.environ, COBOLSCOPE_STRICT_BUILD="1", COBOLSCOPE_RUST_TARGET="x86_64-unknown-linux-gnu")
+    env["COBOLSCOPE_SKIP_NATIVE_BUILD"] = "1" if skip else ""
+    result = subprocess.run(
+        [sys.executable, "setup.py", "build_py"], cwd=tmp_path, env=env, capture_output=True, text=True
+    )
+    assert result.returncode != 0
+    assert message in result.stderr

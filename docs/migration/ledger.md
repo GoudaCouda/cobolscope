@@ -53,3 +53,20 @@
 | Before/after metrics | Unmeasured. Performance baseline after qualification. |
 | Review status | Open. Artifact provenance is implemented. Package and runtime qualification remain pending. |
 | Follow-up | Verify the packaged bytes and run native and browser runtime qualification against the pinned revision. |
+
+## STAGE1A-004 · Python package verification
+
+| Field | Record |
+| --- | --- |
+| Stage | 1A · Parser qualification |
+| Owner | CobolScope build and release |
+| Old behavior | Source distributions shipped the native build entry point alone. Wheel builds reused an executable based on the host filename and could package stale bytes or the wrong target. |
+| Change | Include the pin and build helpers in source distributions. Verify the active Rust target and staged parser receipt before wheel packaging, then verify the single packaged executable against the receipt. Strict builds reject the development skip and an invalid existing executable. |
+| Reason | A release wheel built from an extracted source distribution needs the same verified parser as a checkout build. |
+| Alternatives | Check for the executable after installation or retain host-based detection. Neither verifies the packaged artifact against its source and target. |
+| Trade-offs | Wheels depend on a valid staged receipt or an available pinned Rust build. An explicit development skip remains available outside strict builds. |
+| Independent evidence | [Packaging regressions](../../tests/test_parser_packaging.py) build minimal archives, run setup in isolated directories and verify that only the active parser is copied when both target filenames exist. |
+| Affected targets | Source distributions, platform wheels and local Python builds |
+| Tests | Missing pin or helper, stale wheel bytes, absent and multiple native members, duplicate ZIP entries, strict skip, unverified existing parser and active-target selection. |
+| Before/after metrics | Unmeasured. Performance baseline after qualification. |
+| Review status | Implemented. Independent review and release qualification pending. |

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -9,25 +10,49 @@ from setuptools import Distribution, setup
 from setuptools.command.build_py import build_py as _build_py
 
 ROOT = Path(__file__).resolve().parent
-EXE_NAME = "cobol-rs.exe" if os.name == "nt" else "cobol-rs"
+NATIVE_BUILD = ROOT / "scripts" / "build_native.py"
+NATIVE_RECEIPT = ROOT / "build" / "provenance" / "native.json"
 
 
-def _ensure_native_parser() -> None:
-    if os.environ.get("COBOLSCOPE_SKIP_NATIVE_BUILD", "").strip() in ("1", "true", "yes"):
-        return
-    dest = ROOT / "cobolscope" / "bin" / EXE_NAME
-    if dest.is_file():
-        return
-    build_script = ROOT / "scripts" / "build_native.py"
-    if not build_script.is_file():
-        raise RuntimeError(f"Missing {build_script}; cannot stage {EXE_NAME}.")
-    subprocess.run([sys.executable, str(build_script)], cwd=ROOT, check=True)
+def _skip_native_build() -> bool:
+    skip = os.environ.get("COBOLSCOPE_SKIP_NATIVE_BUILD", "").strip().lower() in ("1", "true", "yes")
+    if skip and os.environ.get("COBOLSCOPE_STRICT_BUILD") == "1":
+        raise RuntimeError("COBOLSCOPE_SKIP_NATIVE_BUILD is forbidden for strict builds.")
+    return skip
+
+
+def _ensure_native_parser() -> Path | None:
+    strict = os.environ.get("COBOLSCOPE_STRICT_BUILD") == "1"
+    if _skip_native_build():
+        return None
+    command = [sys.executable, str(NATIVE_BUILD)]
+    verify_command = command + ["--verify-only"]
+    result = subprocess.run(verify_command, cwd=ROOT, stdout=subprocess.PIPE, text=True)
+    if strict and result.returncode != 3:
+        result.check_returncode()
+    if result.returncode:
+        subprocess.run(command + (["--strict"] if strict else []), cwd=ROOT, check=True)
+        result = subprocess.run(verify_command, cwd=ROOT, stdout=subprocess.PIPE, text=True, check=True)
+    return Path(result.stdout.strip())
 
 
 class BuildPyWithNative(_build_py):
     def run(self) -> None:
-        _ensure_native_parser()
+        self.native_parser = _ensure_native_parser()
         super().run()
+        if self.native_parser is not None and not self.editable_mode:
+            dest = Path(self.build_lib) / "cobolscope" / "bin"
+            dest.mkdir(parents=True, exist_ok=True)
+            for filename in ("cobol-rs", "cobol-rs.exe"):
+                if filename != self.native_parser.name:
+                    (dest / filename).unlink(missing_ok=True)
+            shutil.copy2(self.native_parser, dest)
+
+    def find_data_files(self, package, src_dir):
+        files = super().find_data_files(package, src_dir)
+        if getattr(self, "native_parser", None) is not None and package == "cobolscope":
+            files = [name for name in files if Path(name).relative_to(src_dir).parts[0] != "bin"]
+        return files
 
 
 class PlatformDistribution(Distribution):
@@ -48,6 +73,19 @@ except ImportError:  # pragma: no cover
 if _bdist_wheel is not None:
 
     class PlatformBdistWheel(_bdist_wheel):
+        def run(self) -> None:
+            skip_native = _skip_native_build()
+            if self.skip_build and not skip_native:
+                subprocess.run([sys.executable, str(NATIVE_BUILD), "--verify-only"], cwd=ROOT, check=True)
+            super().run()
+            if not skip_native:
+                _, _, wheel = self.distribution.dist_files[-1]
+                subprocess.run(
+                    [sys.executable, str(ROOT / "scripts" / "verify_package.py"), wheel, "--receipt", str(NATIVE_RECEIPT)],
+                    cwd=ROOT,
+                    check=True,
+                )
+
         def get_tag(self) -> tuple[str, str, str]:
             _, _, plat = super().get_tag()
             override = os.environ.get("COBOLSCOPE_WHEEL_PLAT", "").strip()
