@@ -174,7 +174,7 @@ class PushdownReachabilityAnalyzer:
             (ep, 0, ()) for ep in entrypoints
         ]
 
-        visited_configs: Set[Tuple[str, int, Tuple[str, ...]]] = set()
+        visited_configs: Set[Tuple[str, int, Tuple[Tuple[str, str, int], ...]]] = set()
 
         reachable_paras: Set[str] = set(entrypoints)
         state_transitions: List[StateTransition] = []
@@ -196,7 +196,11 @@ class PushdownReachabilityAnalyzer:
                 continue
 
             reachable_paras.add(curr_para)
-            stack_key = tuple(f.return_boundary for f in call_stack)
+            # Equal boundaries can return to different statements or callers.
+            stack_key = tuple(
+                (frame.return_boundary, frame.caller, frame.return_stmt_idx)
+                for frame in call_stack
+            )
             config_key = (curr_para, curr_stmt_idx, stack_key)
 
             if config_key in visited_configs:

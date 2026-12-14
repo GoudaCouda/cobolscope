@@ -16,11 +16,30 @@ repo_root = Path(__file__).parent.parent
 if str(repo_root) not in sys.path:
     sys.path.insert(0, str(repo_root))
 
+from cobolscope.models import GobackStatementNode, ParagraphNode, PerformStatementNode, ProgramModel
 from cobolscope.reachability import PushdownReachabilityAnalyzer, TransitionKind
 from tests.harness.test_cache import get_test_model
 
 
 class TestPushdownReachability(unittest.TestCase):
+
+    def test_repeated_perform_returns_to_each_continuation(self):
+        model = ProgramModel(
+            program_id="REPEATED-CALL",
+            paragraphs=[
+                ParagraphNode(name="MAIN", statements=[
+                    PerformStatementNode(target="WORKER"),
+                    PerformStatementNode(target="WORKER"),
+                    GobackStatementNode(),
+                ]),
+                ParagraphNode(name="WORKER"),
+            ],
+        )
+        result = PushdownReachabilityAnalyzer(model).analyze()
+        self.assertEqual([
+            (t.source_paragraph, t.target_paragraph, t.target_stmt_idx)
+            for t in result.state_transitions if t.kind == TransitionKind.RETURN_PERFORM
+        ], [("WORKER", "MAIN", 1), ("WORKER", "MAIN", 2)])
 
     def test_reachability_graph_edge_cases(self):
         """Validates interprocedural pushdown reachability on synthetic graph edge cases."""
