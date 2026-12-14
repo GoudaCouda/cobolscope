@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import subprocess
 import tarfile
 from pathlib import Path
 
 import pytest
 
 from scripts.build_wasm import extract_wasm_bindgen_version, package_wasm_archive
+from scripts import build_native, build_wasm, parser_receipt
+from scripts.parser_source import Source
 
 
 def test_extract_wasm_bindgen_version_from_cargo_lock() -> None:
@@ -42,4 +45,92 @@ def test_package_wasm_archive_writes_expected_tarball(tmp_path: Path) -> None:
     assert archive_path.is_file()
     with tarfile.open(archive_path, "r:gz") as tf:
         names = tf.getnames()
+        for name in names:
+            with tf.extractfile(name) as member:
+                assert member.read() == (out_dir / name).read_bytes()
     assert sorted(names) == ["cobol_rs.js", "cobol_rs_bg.wasm"]
+
+
+@pytest.fixture
+def build_env(tmp_path, monkeypatch):
+    monkeypatch.setattr(build_native, "ROOT", tmp_path)
+    monkeypatch.setattr(build_native, "BIN_DIR", tmp_path / "bin")
+    monkeypatch.setattr(build_wasm, "ROOT", tmp_path)
+    source = tmp_path / "development-checkout"
+    source.mkdir()
+    (source / "Cargo.lock").write_bytes(b'[[package]]\nname = "wasm-bindgen"\nversion = "0.2.130"\n')
+    monkeypatch.setattr(
+        parser_receipt, "resolve", lambda pin, work, override, strict: Source(override, "a" * 40, True, True)
+    )
+    monkeypatch.setattr(parser_receipt.shutil, "which", lambda tool: "cargo" if tool == "cargo" else None)
+    monkeypatch.setattr(parser_receipt, "tool_version", lambda command, cwd=None: "test tool 1.2.3")
+    monkeypatch.setattr(build_wasm, "ensure_wasm_bindgen_cli", lambda cargo, version, root: "wasm-bindgen")
+    return source
+
+
+@pytest.mark.parametrize("kind", ["native", "wasm"])
+def test_builds_use_fresh_locked_target_directories(kind, build_env, tmp_path, monkeypatch):
+    target = "x86_64-unknown-linux-musl" if kind == "native" else "wasm32-unknown-unknown"
+    artifact = "cobol-rs" if kind == "native" else "cobol_rs.wasm"
+    stale = build_env / "target" / "release" / build_native.exe_name("x86_64-pc-windows-msvc")
+    stale.parent.mkdir(parents=True)
+    stale.write_bytes(b"stale executable for another target")
+    target_dirs = []
+    monkeypatch.setenv("COBOLSCOPE_RUST_TARGET", target)
+
+    def run(argv, *, cwd=None, check):
+        assert check
+        if argv[0] == "cargo":
+            assert cwd == build_env
+            assert argv[1] == "build"
+            assert "--locked" in argv and "--release" in argv
+            assert argv[argv.index("--target") + 1] == target
+            target_dir = Path(argv[argv.index("--target-dir") + 1])
+            assert target_dir.is_dir() and not list(target_dir.iterdir())
+            target_dirs.append(target_dir)
+            binary = target_dir / target / "release" / artifact
+            binary.parent.mkdir(parents=True)
+            binary.write_bytes(b"new artifact")
+            if kind == "wasm":
+                assert argv[argv.index("--features") + 1] == "wasm"
+                assert "--lib" in argv
+        else:
+            assert argv[0] == "wasm-bindgen"
+            out_dir = Path(argv[argv.index("--out-dir") + 1])
+            (out_dir / "cobol_rs.js").write_bytes(b"new loader")
+            (out_dir / "cobol_rs_bg.wasm").write_bytes(Path(argv[-1]).read_bytes())
+
+    monkeypatch.setattr(subprocess, "run", run)
+    for _ in range(2):
+        if kind == "native":
+            staged = build_native.stage_from_checkout(build_env)
+            assert staged.name == "cobol-rs"
+        else:
+            archive = tmp_path / "parser.tar.gz"
+            out_dir = build_wasm.build_wasm(build_env, tmp_path / "wasm", archive)
+            staged = out_dir / "cobol_rs_bg.wasm"
+            assert (out_dir / "cobol_rs.js").read_bytes() == b"new loader"
+        assert staged.read_bytes() == b"new artifact"
+    assert len(set(target_dirs)) == 2
+    assert all(not directory.exists() for directory in target_dirs)
+    assert stale.read_bytes() == b"stale executable for another target"
+
+
+@pytest.mark.parametrize("kind", ["native", "wasm"])
+def test_failed_build_invalidates_receipt(kind, build_env, tmp_path, monkeypatch):
+    receipt = tmp_path / "build" / "provenance" / f"{kind}.json"
+    receipt.parent.mkdir(parents=True)
+    receipt.write_bytes(b"old receipt")
+    monkeypatch.setenv("COBOLSCOPE_RUST_TARGET", "x86_64-unknown-linux-musl")
+
+    def fail(argv, **kwargs):
+        assert not receipt.exists()
+        raise subprocess.CalledProcessError(1, argv)
+
+    monkeypatch.setattr(subprocess, "run", fail)
+    with pytest.raises(subprocess.CalledProcessError):
+        if kind == "native":
+            build_native.stage_from_checkout(build_env)
+        else:
+            build_wasm.build_wasm(build_env, tmp_path / "wasm")
+    assert not receipt.exists()

@@ -35,3 +35,21 @@
 | Before/after metrics | Coverage currently includes the public model-level regression and conditionally includes the private parser integration. Post-change coverage is pending. Performance unmeasured. |
 | Review status | Open. Replacement scenario identified. |
 | Follow-up | Add and review the public source, verify it in a clean checkout, then require it for qualification. |
+
+## STAGE1A-003 · Staged parser provenance
+
+| Field | Record |
+| --- | --- |
+| Stage | 1A · Parser qualification |
+| Owner | CobolScope build and release |
+| Old behavior | Native staging could reuse a host executable already on disk. WASM staged bindgen output directly. Neither path bound the staged bytes to the selected source or toolchain. |
+| Proposed change | Build both targets from the shared pin in fresh Cargo target directories, record the target and toolchain, and verify SHA-256 hashes of every staged file. A strict receipt requires a clean pinned source and both browser assets for the WASM build. |
+| Reason | The parser binaries and browser loader can change independently of the Git revision and must be checked before packaging and qualification. |
+| Alternatives | Reuse Cargo output and record the resulting files, or record the source SHA alone. |
+| Trade-offs | Each build recompiles with locked dependencies. Receipts include the exact Cargo.lock byte hash, so pinned checkouts disable Git automatic CRLF conversion. The Windows cleanup handles read-only Git objects only within owned checkouts. |
+| Independent evidence | Artifact mutation and mismatched revision and target tests exercise rejection via strict verification. A real WASM build compared the archive members byte-for-byte with the staged files and exposed the Windows cleanup issue. |
+| Affected targets | Native executable, browser loader and module, WASM archive and qualification consumers |
+| Tests | Receipt verification covers exact file membership, file changes, incomplete metadata, duplicate names and development builds. Builder tests cover explicit target selection, fresh target directories and receipt invalidation on failure. Source tests cover Git newline configuration and read-only checkout cleanup. |
+| Before/after metrics | Unmeasured. Performance baseline after qualification. |
+| Review status | Open. Artifact provenance is implemented. Package and runtime qualification remain pending. |
+| Follow-up | Verify the packaged bytes and run native and browser runtime qualification against the pinned revision. |

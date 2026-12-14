@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 from dataclasses import dataclass
@@ -19,6 +20,17 @@ class Source:
     sha: str
     dirty: bool
     override: bool
+
+
+def remove_checkout(path: Path) -> None:
+    """Remove an owned checkout, including Git's read-only objects on Windows."""
+    def remove_readonly(function, filename, error):
+        if os.name != "nt" or not isinstance(error[1], PermissionError):
+            raise error[1]
+        os.chmod(filename, stat.S_IWRITE)
+        function(filename)
+
+    shutil.rmtree(path, onerror=remove_readonly)
 
 
 def _git_environment() -> dict[str, str]:
@@ -73,12 +85,13 @@ def resolve(pin: Path, work: Path, source: Path | None, strict: bool) -> Source:
     checkout = Path(tempfile.mkdtemp(prefix="cobol-rs-", dir=work))
     try:
         _git(checkout, "init", "--template=", env=env)
+        _git(checkout, "config", "--local", "core.autocrlf", "false", env=env)
         _git(checkout, "fetch", "--depth=1", "--no-tags", "--", remote, sha, env=env)
         _git(checkout, "checkout", "--detach", sha, env=env)
         resolved = _inspect(checkout, override=False, env=env)
         if resolved.sha != sha or resolved.dirty:
             raise RuntimeError(f"Expected a clean parser checkout at {sha}: {checkout}")
     except Exception:
-        shutil.rmtree(checkout, ignore_errors=True)
+        remove_checkout(checkout)
         raise
     return resolved

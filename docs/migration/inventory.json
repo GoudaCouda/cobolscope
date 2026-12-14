@@ -1117,6 +1117,15 @@
   },
   {
     "kind": "module",
+    "key": "scripts/parser_receipt.py",
+    "owner": "CobolScope build and release",
+    "consumer": "Native and WASM build and qualification tooling",
+    "disposition": "Retain strict parser provenance for staged and packaged parser artifacts.",
+    "evidence": "tests/test_parser_receipt.py, scripts/build_native.py, scripts/build_wasm.py",
+    "status": "established"
+  },
+  {
+    "kind": "module",
     "key": "scripts/parser_source.py",
     "owner": "CobolScope build and release",
     "consumer": "Builders resolving the native and WASM parser revision",
@@ -1492,6 +1501,15 @@
     "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
     "evidence": "tests/test_parser_sll_fallback.py",
     "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_parser_receipt.py",
+    "owner": "CobolScope parser qualification",
+    "consumer": "Native and WASM provenance regression suite",
+    "disposition": "Retain checks for artifact changes, wrong revisions and targets, and development metadata.",
+    "evidence": "scripts/parser_receipt.py, tests/test_parser_receipt.py",
+    "status": "established"
   },
   {
     "kind": "module",

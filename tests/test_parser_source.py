@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import subprocess
+import stat
 from pathlib import Path
 
 import pytest
 
 from scripts import parser_source
-from scripts.parser_source import resolve
+from scripts.parser_source import remove_checkout, resolve
 
 
 def git(repo: Path, *args: str) -> str:
@@ -24,7 +25,8 @@ def local_origin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path,
     git(origin, "init")
     git(origin, "config", "user.name", "Parser Test")
     git(origin, "config", "user.email", "parser-test@example.invalid")
-    (origin / "Cargo.lock").write_text("version = 3\n", encoding="utf-8")
+    git(origin, "config", "core.autocrlf", "false")
+    (origin / "Cargo.lock").write_bytes(b"version = 3\n")
     git(origin, "add", "Cargo.lock")
     git(origin, "commit", "-m", "Pinned commit")
     sha = git(origin, "rev-parse", "HEAD")
@@ -46,6 +48,31 @@ def test_default_ignores_sibling(tmp_path, local_origin):
 def test_reject_override(tmp_path, local_origin):
     with pytest.raises(ValueError, match="override"):
         resolve(local_origin[0], tmp_path, tmp_path, True)
+
+
+def test_pinned_lock_bytes_survive_global_autocrlf(tmp_path, local_origin, monkeypatch):
+    global_config = tmp_path / "gitconfig"
+    global_config.write_text("[core]\n    autocrlf = true\n", encoding="ascii")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(global_config))
+
+    result = resolve(local_origin[0], tmp_path / "build", None, True)
+
+    assert (result.path / "Cargo.lock").read_bytes() == b"version = 3\n"
+
+
+def test_cleanup_handles_read_only_objects(tmp_path, local_origin):
+    work = tmp_path / "build"
+    result = resolve(local_origin[0], work, None, True)
+    readonly = result.path / ".git" / "objects" / "read-only"
+    readonly.write_bytes(b"git object")
+    readonly.chmod(stat.S_IREAD)
+    unrelated = work / "keep"
+    unrelated.write_bytes(b"unrelated")
+
+    remove_checkout(result.path)
+
+    assert not result.path.exists()
+    assert unrelated.read_bytes() == b"unrelated"
 
 
 @pytest.mark.parametrize(
