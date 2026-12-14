@@ -954,14 +954,37 @@
       left: 14px;
       bottom: 58px;
       width: 390px;
+      min-width: 260px;
+      min-height: 180px;
       max-width: calc(100% - 28px);
-      overflow-y: auto;
+      max-height: calc(100% - 28px);
+      overflow: auto;
+      resize: both;
       background: rgba(255, 255, 255, 0.97);
       border: 1px solid var(--border-color, #cbd5e1);
       border-radius: 10px;
       padding: 14px 16px;
       box-shadow: 0 10px 28px rgba(15, 23, 42, 0.14);
       z-index: 10;
+    }
+    .ngraph-insp-head {
+      cursor: grab;
+      user-select: none;
+    }
+    .ngraph-inspector.is-dragging .ngraph-insp-head {
+      cursor: grabbing;
+    }
+    .ngraph-splitter {
+      width: 6px;
+      background: var(--border-color, #cbd5e1);
+      cursor: col-resize;
+      user-select: none;
+      flex-shrink: 0;
+      transition: background 0.12s ease;
+    }
+    .ngraph-splitter:hover,
+    .ngraph-splitter.dragging {
+      background: var(--primary, #0056b3);
     }
     .ngraph-legend {
       position: absolute;
@@ -1129,7 +1152,13 @@
     .ncfg-linear-wrap {
       flex: 1;
       overflow: auto;
-      padding: 12px;
+      padding: 0 12px 12px;
+    }
+    .ncfg-linear-wrap .ndict-table thead th {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      background: var(--bg-primary, #f8fafc);
     }
     .ngraph-code-pane {
       width: 44%;

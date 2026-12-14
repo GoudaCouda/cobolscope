@@ -158,6 +158,7 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
             <span class="ngraph-legend-item"><span class="ngraph-legend-swatch" style="background:#DC2626;border-color:#DC2626;"></span>Error Handling</span>
           </div>
         </div>
+        <div class="ngraph-splitter" id="ngraph-code-splitter" style="display:none;" title="Drag to resize code pane"></div>
         <div class="ngraph-code-pane" id="ngraph-code-pane" style="display:none;">
           <div class="ndict-code-tabs" id="ngraph-code-tabs" hidden></div>
           <div class="ndict-code-header">
@@ -190,10 +191,78 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
     });
     document.getElementById("ngraph-toggle-code")?.addEventListener("click", toggleCodePane);
     document.getElementById("ngraph-code-close")?.addEventListener("click", () => {
-      const pane = document.getElementById("ngraph-code-pane");
-      if (pane) pane.style.display = "none";
-      cy?.resize();
+      setCodePaneVisible(false);
     });
+
+    const codeSplitter = document.getElementById("ngraph-code-splitter");
+    if (codeSplitter) {
+      let draggingCode = false;
+      codeSplitter.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        draggingCode = true;
+        codeSplitter.classList.add("dragging");
+        document.body.style.cursor = "col-resize";
+        document.body.style.userSelect = "none";
+      });
+      document.addEventListener("mousemove", (e) => {
+        if (!draggingCode) return;
+        const ws = document.querySelector(".ngraph-workspace") as HTMLElement | null;
+        const pane = document.getElementById("ngraph-code-pane");
+        if (!ws || !pane) return;
+        const rect = ws.getBoundingClientRect();
+        const width = Math.max(260, Math.min(rect.width - 220, rect.right - e.clientX));
+        pane.style.width = `${width}px`;
+        cy?.resize();
+      });
+      document.addEventListener("mouseup", () => {
+        if (!draggingCode) return;
+        draggingCode = false;
+        codeSplitter.classList.remove("dragging");
+        document.body.style.cursor = "";
+        document.body.style.userSelect = "";
+      });
+    }
+
+    const inspEl = document.getElementById("ngraph-inspector");
+    if (inspEl) {
+      let draggingInsp = false;
+      let offsetX = 0;
+      let offsetY = 0;
+      inspEl.addEventListener("mousedown", (e) => {
+        const target = e.target as HTMLElement | null;
+        if (!target?.closest?.(".ngraph-insp-head") || target.closest("button")) return;
+        e.preventDefault();
+        const wrap = inspEl.parentElement;
+        if (!wrap) return;
+        const wrapRect = wrap.getBoundingClientRect();
+        const inspRect = inspEl.getBoundingClientRect();
+        inspEl.style.bottom = "auto";
+        inspEl.style.left = `${inspRect.left - wrapRect.left}px`;
+        inspEl.style.top = `${inspRect.top - wrapRect.top}px`;
+        inspEl.style.height = `${inspRect.height}px`;
+        offsetX = e.clientX - inspRect.left;
+        offsetY = e.clientY - inspRect.top;
+        draggingInsp = true;
+        inspEl.classList.add("is-dragging");
+      });
+      document.addEventListener("mousemove", (e) => {
+        if (!draggingInsp) return;
+        const wrap = inspEl.parentElement;
+        if (!wrap) return;
+        const wrapRect = wrap.getBoundingClientRect();
+        const maxLeft = Math.max(0, wrapRect.width - inspEl.offsetWidth);
+        const maxTop = Math.max(0, wrapRect.height - inspEl.offsetHeight);
+        const nextLeft = Math.max(0, Math.min(maxLeft, e.clientX - wrapRect.left - offsetX));
+        const nextTop = Math.max(0, Math.min(maxTop, e.clientY - wrapRect.top - offsetY));
+        inspEl.style.left = `${nextLeft}px`;
+        inspEl.style.top = `${nextTop}px`;
+      });
+      document.addEventListener("mouseup", () => {
+        if (!draggingInsp) return;
+        draggingInsp = false;
+        inspEl.classList.remove("is-dragging");
+      });
+    }
 
     graphCodeHost = createTabbedCodeHost({
       tbody: document.getElementById("ngraph-code-tbody"),
@@ -206,11 +275,18 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
     });
   }
 
+  function setCodePaneVisible(visible: boolean): void {
+    const pane = document.getElementById("ngraph-code-pane");
+    const splitter = document.getElementById("ngraph-code-splitter");
+    if (pane) pane.style.display = visible ? "flex" : "none";
+    if (splitter) splitter.style.display = visible ? "block" : "none";
+    cy?.resize();
+  }
+
   function toggleCodePane(): void {
     const pane = document.getElementById("ngraph-code-pane");
     if (!pane) return;
-    pane.style.display = pane.style.display === "none" ? "flex" : "none";
-    cy?.resize();
+    setCodePaneVisible(pane.style.display === "none");
   }
 
   function getCytoStyle(): Record<string, unknown>[] {
@@ -429,9 +505,7 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
         btn.addEventListener("click", () => {
           const fieldName = (btn as HTMLElement).dataset.field;
           if (!fieldName) return;
-          const pane = document.getElementById("ngraph-code-pane");
-          if (pane) pane.style.display = "flex";
-          cy?.resize();
+          setCodePaneVisible(true);
           if (graphCodeHost) {
             graphCodeHost.switchTab("__MAIN__", {
               startLine: d.start_line,
@@ -443,9 +517,7 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
         });
       });
       document.getElementById("ngraph-insp-code")?.addEventListener("click", () => {
-        const pane = document.getElementById("ngraph-code-pane");
-        if (pane) pane.style.display = "flex";
-        cy?.resize();
+        setCodePaneVisible(true);
         if (graphCodeHost && d.start_line) {
           graphCodeHost.switchTab("__MAIN__", {
             startLine: d.start_line,
