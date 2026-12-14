@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts import parser_source
+from scripts import parser_build, parser_source
 from scripts.parser_source import remove_checkout, resolve
 
 
@@ -27,7 +27,12 @@ def local_origin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path,
     git(origin, "config", "user.email", "parser-test@example.invalid")
     git(origin, "config", "core.autocrlf", "false")
     (origin / "Cargo.lock").write_bytes(b"version = 3\n")
-    git(origin, "add", "Cargo.lock")
+    config = origin / ".cargo" / "config.toml"
+    config.parent.mkdir()
+    config.write_bytes(
+        b'[target.wasm32-unknown-unknown]\nrustflags = ["-C", "link-arg=-zstack-size=8388608"]\n'
+    )
+    git(origin, "add", "Cargo.lock", ".cargo/config.toml")
     git(origin, "commit", "-m", "Pinned commit")
     sha = git(origin, "rev-parse", "HEAD")
     git(origin, "rm", "Cargo.lock")
@@ -43,6 +48,31 @@ def test_default_ignores_sibling(tmp_path, local_origin):
     (tmp_path / "cobol-rs").mkdir()
     result = resolve(pin, tmp_path / "build", None, True)
     assert (result.sha, result.override, result.dirty) == (sha, False, False)
+
+
+def test_strict_build_directory_accepts_pinned_wasm_stack_config(tmp_path, local_origin):
+    pin, sha = local_origin
+    with parser_build.build_directory(pin, tmp_path / "build", None, True) as (source, _):
+        assert source.sha == sha
+        assert b"link-arg=-zstack-size=8388608" in (source.path / ".cargo" / "config.toml").read_bytes()
+
+
+def test_strict_build_directory_rejects_ignored_checkout_config(tmp_path, local_origin, monkeypatch):
+    pin, _ = local_origin
+
+    def resolve_with_ignored_config(*args):
+        source = resolve(*args)
+        info = source.path / ".git" / "info"
+        info.mkdir(exist_ok=True)
+        (info / "exclude").write_bytes(b".cargo/config\n")
+        (source.path / ".cargo" / "config").write_bytes(b'[profile.release]\nopt-level = 0\n')
+        assert git(source.path, "status", "--porcelain") == ""
+        return source
+
+    monkeypatch.setattr(parser_build, "resolve", resolve_with_ignored_config)
+    with pytest.raises(ValueError, match="Cargo configuration"):
+        with parser_build.build_directory(pin, tmp_path / "build", None, True):
+            pytest.fail("Cargo would prefer the untracked legacy config file")
 
 
 def test_reject_override(tmp_path, local_origin):

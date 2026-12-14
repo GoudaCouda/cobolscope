@@ -12,9 +12,9 @@ from pathlib import Path
 from typing import Iterator
 
 if __package__:
-    from .parser_source import Source, remove_checkout, resolve
+    from .parser_source import Source, matches_pinned_file, remove_checkout, resolve
 else:
-    from parser_source import Source, remove_checkout, resolve
+    from parser_source import Source, matches_pinned_file, remove_checkout, resolve
 
 
 def extract_wasm_bindgen_version(cargo_lock_text: str) -> str:
@@ -38,7 +38,7 @@ _CARGO_CODEGEN_OVERRIDES = {
 }
 
 
-def check_cargo_environment(directory: Path) -> None:
+def check_cargo_environment(directory: Path, *, pinned_source: Source | None = None) -> None:
     """Reject settings outside the pinned Cargo build inputs."""
     overrides = sorted(
         name for name, value in os.environ.items()
@@ -59,8 +59,16 @@ def check_cargo_environment(directory: Path) -> None:
     for config_dir in config_dirs:
         for name in ("config", "config.toml"):
             config = config_dir / name
-            if config.exists() or config.is_symlink():
-                raise ValueError(f"Strict parser builds forbid inherited Cargo configuration: {config}")
+            if not (config.exists() or config.is_symlink()):
+                continue
+            if (
+                pinned_source is not None
+                and config_dir != home
+                and config_dir == pinned_source.path / ".cargo"
+                and matches_pinned_file(pinned_source, config)
+            ):
+                continue
+            raise ValueError(f"Strict parser builds forbid inherited Cargo configuration: {config}")
 
 
 def cargo_environment(*, strict: bool = False) -> tuple[str, dict[str, str]]:
@@ -102,7 +110,7 @@ def build_directory(
     resolved = resolve(pin, work, source, strict)
     try:
         if strict:
-            check_cargo_environment(resolved.path)
+            check_cargo_environment(resolved.path, pinned_source=resolved)
         work.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="target-", dir=work) as target_dir:
             yield resolved, Path(target_dir)

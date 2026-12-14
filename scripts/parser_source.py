@@ -54,6 +54,19 @@ def _git(path: Path, *args: str, env: dict[str, str]) -> str:
     return result.stdout.strip()
 
 
+def matches_pinned_file(source: Source, path: Path) -> bool:
+    """Check that a regular checkout file has the exact bytes in the pinned tree."""
+    if source.dirty or source.override or not path.is_file() or path.resolve() != path:
+        return False
+    relative = path.relative_to(source.path).as_posix()
+    env = git_environment()
+    entry = _git(source.path, "ls-tree", source.sha, "--", relative, env=env)
+    match = re.fullmatch(r"100(?:644|755) blob ([0-9a-f]{40})\t" + re.escape(relative), entry)
+    if match is None:
+        return False
+    return _git(source.path, "hash-object", "--no-filters", "--", relative, env=env) == match[1]
+
+
 def _inspect(path: Path, *, override: bool, env: dict[str, str]) -> Source:
     sha = _git(path, "rev-parse", "HEAD", env=env)
     dirty = bool(_git(path, "status", "--porcelain", "--untracked-files=all", env=env))
