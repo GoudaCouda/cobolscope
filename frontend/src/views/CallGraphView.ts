@@ -402,10 +402,10 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
           ${hasFlowData ? '<button type="button" class="btn-primary" id="ngraph-insp-flow" style="padding:3px 8px;font-size:11px;">Logic Flowchart</button>' : ""}
           ${callButtons}
         </div>
-        <div class="ngraph-insp-sec"><span class="ngraph-insp-lbl">Invoked By:</span> ${callerTags}</div>
-        <div class="ngraph-insp-sec"><span class="ngraph-insp-lbl">Calls:</span> ${succTags}</div>
-        <div class="ngraph-insp-sec"><span class="ngraph-insp-lbl">Reads:</span> ${formatFieldChips(d.source_field_ids, "None")}</div>
-        <div class="ngraph-insp-sec"><span class="ngraph-insp-lbl">Writes:</span> ${formatFieldChips(d.target_field_ids, "None")}</div>
+        <div class="ngraph-insp-sec"><span class="ngraph-insp-lbl">Invoked By</span><div class="ngraph-insp-tags">${callerTags}</div></div>
+        <div class="ngraph-insp-sec"><span class="ngraph-insp-lbl">Calls</span><div class="ngraph-insp-tags">${succTags}</div></div>
+        <div class="ngraph-insp-sec"><span class="ngraph-insp-lbl">Reads</span><div class="ngraph-insp-tags">${formatFieldChips(d.source_field_ids, "None")}</div></div>
+        <div class="ngraph-insp-sec"><span class="ngraph-insp-lbl">Writes</span><div class="ngraph-insp-tags">${formatFieldChips(d.target_field_ids, "None")}</div></div>
       `;
       insp.style.display = "block";
       document.getElementById("ngraph-insp-close")?.addEventListener("click", () => {
