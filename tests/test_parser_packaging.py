@@ -1,6 +1,7 @@
 """Verify source distributions, wheel bytes, and strict build behavior."""
 
 import io
+import json
 import os
 import shutil
 import subprocess
@@ -20,17 +21,17 @@ from scripts.verify_package import check_package
 ROOT = Path(__file__).resolve().parents[1]
 PIN = ROOT / "scripts" / "cobol-rs.rev"
 NATIVE_MEMBER = "cobolscope/bin/cobol-rs"
-SDIST_INPUTS = ("build_native.py", "parser_source.py", "parser_receipt.py", "cobol-rs.rev")
+SDIST_INPUTS = ("build_native.py", "parser_source.py", "parser_receipt.py", "cobol-rs.rev", "verify_package.py")
 
 
 @pytest.fixture
 def make_sdist(tmp_path):
-    def make(missing):
+    def make(missing=None, pin=None):
         path = tmp_path / "cobolscope-test.tar.gz"
         with tarfile.open(path, "w:gz") as archive:
             for filename in SDIST_INPUTS:
                 if filename != missing:
-                    contents = PIN.read_bytes() if filename == PIN.name else b"# helper"
+                    contents = (pin if pin is not None else PIN.read_bytes()) if filename == PIN.name else b"# helper"
                     member = tarfile.TarInfo(f"cobolscope-test/scripts/{filename}")
                     member.size = len(contents)
                     archive.addfile(member, io.BytesIO(contents))
@@ -58,8 +59,8 @@ def native_receipt(tmp_path, monkeypatch):
 
 @pytest.fixture
 def make_wheel(tmp_path):
-    def make(members):
-        path = tmp_path / "cobolscope-test.whl"
+    def make(members, platform="manylinux_2_17_x86_64"):
+        path = tmp_path / f"cobolscope-0.1.0-py3-none-{platform}.whl"
         with ZipFile(path, "w") as archive:
             for name, contents in members:
                 archive.writestr(name, contents)
@@ -78,14 +79,44 @@ def test_sdist_missing_pin(incomplete_sdist):
         check_package(incomplete_sdist, None)
 
 
-def test_sdist_missing_helper(make_sdist):
-    with pytest.raises(ValueError, match="parser_receipt.py"):
-        check_package(make_sdist("parser_receipt.py"), None)
+@pytest.mark.parametrize("helper", ["parser_receipt.py", "verify_package.py"])
+def test_sdist_missing_helper(make_sdist, helper):
+    with pytest.raises(ValueError, match=helper):
+        check_package(make_sdist(helper), None)
+
+
+def test_sdist_pin_must_match_checkout(make_sdist):
+    unpinned = b"f" * 40 + b"\n"
+    with pytest.raises(ValueError, match="cobol-rs.rev"):
+        check_package(make_sdist(pin=unpinned), None)
+
+
+@pytest.mark.parametrize("newline", [b"\n", b"\r\n"])
+def test_sdist_accepts_checkout_pin(make_sdist, newline):
+    check_package(make_sdist(pin=PIN.read_bytes().rstrip(b"\r\n") + newline), None)
 
 
 def test_stale_wheel(stale_wheel, native_receipt):
     with pytest.raises(ValueError, match="hash"):
         check_package(stale_wheel, native_receipt)
+
+
+@pytest.mark.parametrize("platform", ["musllinux_1_1_x86_64", "manylinux_2_17_aarch64", "win_amd64", "any"])
+def test_wheel_rejects_tag_mismatched_to_native_target(make_wheel, native_receipt, platform):
+    wheel = make_wheel([(NATIVE_MEMBER, b"verified parser")], platform)
+    with pytest.raises(ValueError, match="platform tag"):
+        check_package(wheel, native_receipt)
+
+
+def test_wheel_accepts_release_musl_tags(make_wheel, native_receipt):
+    receipt = json.loads(native_receipt.read_text())
+    receipt["target"] = "x86_64-unknown-linux-musl"
+    native_receipt.write_text(json.dumps(receipt))
+    wheel = make_wheel(
+        [(NATIVE_MEMBER, b"verified parser")],
+        "manylinux_2_17_x86_64.manylinux2014_x86_64.musllinux_1_1_x86_64",
+    )
+    check_package(wheel, native_receipt)
 
 
 @pytest.mark.parametrize("members", [[], [(NATIVE_MEMBER, b"x"), (NATIVE_MEMBER + ".exe", b"x")]])
