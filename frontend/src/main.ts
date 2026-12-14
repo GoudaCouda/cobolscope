@@ -18,11 +18,10 @@ import { createConnectionsBar } from "./views/ConnectionsBar";
 import { createDataDictionaryView } from "./views/DataDictionaryView";
 import { createJclPipelineView } from "./views/JclPipelineView";
 import { createLiveWorkspace, type LiveWorkspaceController } from "./views/LiveWorkspace";
+import { createPortalShell } from "./views/PortalShell";
 import { createTabbedCodeHost } from "./views/TabbedCodeHost";
 import { mountSidebar } from "./views/Sidebar";
 import { createWasmWorkerPool } from "./wasm/workerPool";
-
-const MAX_CACHED_FRAMES = 6;
 
 export function bootstrapPortal(): void {
   const manifestEl = document.getElementById("cobolscope-manifest");
@@ -38,6 +37,7 @@ export function bootstrapPortal(): void {
   const unitLoader = createUnitLoader(document);
   const store = createPortalStore(manifestData);
   let liveWorkspace: LiveWorkspaceController | null = null;
+
   const sidebar = mountSidebar(store, {
     onProgramClick: (pid) => {
       if (store.getState().activeArtifactType === "workspace" && liveWorkspace?.isSandboxMode()) {
@@ -53,20 +53,9 @@ export function bootstrapPortal(): void {
 
   const portalSidebar = document.getElementById("portal-sidebar");
   const sidebarSplitter = document.getElementById("sidebar-splitter");
-  const singlePaneView = document.getElementById("single-pane-view");
-  const blankStateEl = document.getElementById("blank-state-container");
-  const contentFrame = document.getElementById("content-frame") as HTMLIFrameElement | null;
-  const nativeGraphEl = document.getElementById("native-graph-view");
-  const nativeDictEl = document.getElementById("native-dict-view");
-  const nativeJclEl = document.getElementById("native-jcl-view");
-  const sourceContainer = document.getElementById("source-container");
   const portalSourceTbody = document.getElementById("portal-source-tbody");
   const portalSourceSearch = document.getElementById("portal-source-search") as HTMLInputElement | null;
   const sourceProgTitle = document.getElementById("sourceProgTitle");
-  const messageContainer = document.getElementById("message-container");
-  const messageTitle = document.getElementById("message-title");
-  const messageText = document.getElementById("message-text");
-  const messageTrace = document.getElementById("message-trace");
   const openTabBtn = document.getElementById("open-tab-btn") as HTMLAnchorElement | null;
   const tabGraph = document.getElementById("tab-graph") as HTMLButtonElement | null;
   const tabSource = document.getElementById("tab-source") as HTMLButtonElement | null;
@@ -78,8 +67,15 @@ export function bootstrapPortal(): void {
   const demoControlsEl = document.getElementById("portal-demo-controls");
   const liveDrawerEl = document.getElementById("live-workspace-drawer");
 
-  const framePool = new Map<string, HTMLIFrameElement>();
-  let activeFrame: HTMLIFrameElement | null = contentFrame;
+  const shell = createPortalShell({
+    unitLoader,
+    isSandboxMode: () => Boolean(liveWorkspace?.isSandboxMode()),
+    onRetryProgram: (pid) => {
+      store.switchArtifact("workspace");
+      liveWorkspace?.openProgramInEditor(pid);
+    },
+  });
+
   let activeCallBindingsOverride: CallBinding[] | null = null;
   let datasetGeneration = 0;
 
@@ -134,96 +130,6 @@ export function bootstrapPortal(): void {
     },
   });
 
-  function hideAllViews(): void {
-    if (contentFrame) contentFrame.style.display = "none";
-    if (nativeGraphEl) nativeGraphEl.style.display = "none";
-    if (nativeDictEl) nativeDictEl.style.display = "none";
-    if (nativeJclEl) nativeJclEl.style.display = "none";
-    if (sourceContainer) sourceContainer.style.display = "none";
-    if (messageContainer) messageContainer.style.display = "none";
-    if (liveDrawerEl) liveDrawerEl.style.display = "none";
-    framePool.forEach((f) => {
-      f.style.display = "none";
-    });
-  }
-
-  function showCachedFrame(targetUrl: string): HTMLIFrameElement | null {
-    hideAllViews();
-    const existing = framePool.get(targetUrl);
-    if (existing) {
-      framePool.delete(targetUrl);
-      framePool.set(targetUrl, existing);
-      existing.style.display = "block";
-      activeFrame = existing;
-      return existing;
-    }
-
-    if (framePool.size >= MAX_CACHED_FRAMES) {
-      const oldestKey = framePool.keys().next().value;
-      if (oldestKey !== undefined) {
-        const oldestFrame = framePool.get(oldestKey);
-        framePool.delete(oldestKey);
-        if (oldestFrame && oldestFrame !== contentFrame && oldestFrame.parentNode) {
-          oldestFrame.parentNode.removeChild(oldestFrame);
-        } else if (oldestFrame === contentFrame && contentFrame) {
-          delete contentFrame.dataset.poolUrl;
-          contentFrame.src = "about:blank";
-        }
-      }
-    }
-
-    let frame: HTMLIFrameElement;
-    if (contentFrame && !contentFrame.dataset.poolUrl) {
-      frame = contentFrame;
-    } else {
-      frame = document.createElement("iframe");
-      frame.className = "portal-pooled-frame";
-      singlePaneView?.appendChild(frame);
-    }
-    frame.dataset.poolUrl = targetUrl;
-    frame.style.display = "block";
-    frame.src = targetUrl;
-    framePool.set(targetUrl, frame);
-    activeFrame = frame;
-    return frame;
-  }
-
-  function showErrorMessage(
-    title: string,
-    text: string,
-    trace: string | null,
-    retryProgramId?: string,
-  ): void {
-    hideAllViews();
-    if (messageContainer) messageContainer.style.display = "flex";
-    if (messageTitle) messageTitle.textContent = title;
-    if (messageText) messageText.textContent = text;
-    if (messageTrace) {
-      if (trace) {
-        messageTrace.style.display = "block";
-        messageTrace.textContent = trace;
-      } else {
-        messageTrace.style.display = "none";
-      }
-    }
-    const card = document.getElementById("message-card");
-    const existingBtn = document.getElementById("message-retry-btn");
-    if (existingBtn) existingBtn.remove();
-    if (card && retryProgramId && liveWorkspace?.isSandboxMode()) {
-      const btn = document.createElement("button");
-      btn.id = "message-retry-btn";
-      btn.type = "button";
-      btn.className = "btn-primary";
-      btn.style.marginTop = "14px";
-      btn.textContent = "Fix in Manage Files →";
-      btn.onclick = () => {
-        store.switchArtifact("workspace");
-        liveWorkspace?.openProgramInEditor(retryProgramId);
-      };
-      card.appendChild(btn);
-    }
-  }
-
   function applySourcePayload(label: string, payload: UnitPayload): void {
     portalCodeHost.setSources({
       mainLabel: label,
@@ -244,7 +150,7 @@ export function bootstrapPortal(): void {
         portalCodeHost.setSources({ mainLabel: label, mainSource: text });
       })
       .catch(() => {
-        showCachedFrame(url);
+        shell.showCachedFrame(url);
       });
   }
 
@@ -252,10 +158,9 @@ export function bootstrapPortal(): void {
     url: string,
     unitKey?: string,
     unitDataUrl?: string,
-    label = "PROGRAM.cbl"
+    label = "PROGRAM.cbl",
   ): void {
-    hideAllViews();
-    if (sourceContainer) sourceContainer.style.display = "flex";
+    shell.showSourceView();
 
     const cachedPayload = unitKey ? unitLoader.getCachedUnit(unitKey) : undefined;
     if (cachedPayload && typeof cachedPayload.source === "string") {
@@ -289,20 +194,6 @@ export function bootstrapPortal(): void {
     fetchSourceFallback(url, label);
   }
 
-  function mountNativeArtifact(
-    unitKey: string,
-    unitDataUrl: string,
-    tryMount: (payload: UnitPayload) => boolean,
-    fallbackUrl: string
-  ): void {
-    const isStillActive = store.captureSelectionGuard();
-    unitLoader.loadUnit(unitKey, unitDataUrl).then((payload) => {
-      if (!isStillActive()) return;
-      if (payload && tryMount(payload)) return;
-      showCachedFrame(fallbackUrl);
-    });
-  }
-
   function renderActiveJob(job: JobEntry): void {
     if (tabGraph) tabGraph.textContent = "Pipeline Graph";
     if (tabDict) tabDict.textContent = "Steps & Datasets";
@@ -329,7 +220,7 @@ export function bootstrapPortal(): void {
     else if (art === "source") targetUrl = artifacts.source;
 
     if (!targetUrl) {
-      showErrorMessage("Artifact Not Generated", `No artifact available for job ${job.job_name}.`, null);
+      shell.showErrorMessage("Artifact Not Generated", `No artifact available for job ${job.job_name}.`, null);
       if (openTabBtn) openTabBtn.style.display = "none";
       return;
     }
@@ -346,21 +237,23 @@ export function bootstrapPortal(): void {
 
     if ((art === "jcl_graph" || art === "jcl_steps") && artifacts.unit_data) {
       const requestedMode = art as JobArtifactType;
-      mountNativeArtifact(
+      shell.mountNativeArtifact(
         `job:${job.job_name}`,
         artifacts.unit_data,
+        store.captureSelectionGuard(),
         (payload) => {
-          if (!(payload.jcl_graph || payload.jcl_model) || !nativeJclEl) return false;
-          hideAllViews();
-          nativeJclEl.style.display = "flex";
-          return jclView.mount(nativeJclEl, payload, requestedMode);
+          const jclEl = shell.getNativeJclEl();
+          if (!(payload.jcl_graph || payload.jcl_model) || !jclEl) return false;
+          const mounted = jclView.mount(jclEl, payload, requestedMode);
+          if (mounted) shell.showNativeJcl();
+          return mounted;
         },
-        targetUrl
+        targetUrl,
       );
       return;
     }
 
-    showCachedFrame(targetUrl);
+    shell.showCachedFrame(targetUrl);
   }
 
   function renderActiveProgram(prog: ProgramEntry): void {
@@ -394,7 +287,7 @@ export function bootstrapPortal(): void {
         prog.error && prog.error !== "null" && prog.error !== "None"
           ? prog.error
           : "No specific error details reported by parser. Check copybook search paths (-I) or dialect syntax.";
-      showErrorMessage(
+      shell.showErrorMessage(
         `Compilation / Parse Failure: ${prog.program_id}`,
         liveWorkspace?.isSandboxMode()
           ? `Could not parse ${prog.program_id}. Open Manage Files to inspect the source, add any missing copybooks, and retry.`
@@ -414,10 +307,10 @@ export function bootstrapPortal(): void {
     }
 
     if (!targetUrl) {
-      showErrorMessage(
+      shell.showErrorMessage(
         "Artifact Not Generated",
         `No ${art.replace("_", " ")} artifact was produced for ${prog.program_id}.`,
-        null
+        null,
       );
       if (openTabBtn) openTabBtn.style.display = "none";
       return;
@@ -434,51 +327,55 @@ export function bootstrapPortal(): void {
     }
 
     if (art === "call_graph" && artifacts.unit_data && callGraphView.isAvailable()) {
-      mountNativeArtifact(
+      shell.mountNativeArtifact(
         `program:${prog.program_id}`,
         artifacts.unit_data,
+        store.captureSelectionGuard(),
         (payload) => {
-          if (!payload.call_graph || !nativeGraphEl) return false;
-          hideAllViews();
-          nativeGraphEl.style.display = "flex";
-          return callGraphView.mount(
-            nativeGraphEl,
+          const graphEl = shell.getNativeGraphEl();
+          if (!payload.call_graph || !graphEl) return false;
+          shell.showNativeGraph();
+          const ok = callGraphView.mount(
+            graphEl,
             payload.call_graph,
             payload.source || "",
-            payload.copybook_sources || {}
+            payload.copybook_sources || {},
           );
+          if (!ok) shell.hideAllViews();
+          return ok;
         },
-        targetUrl
+        targetUrl,
       );
       return;
     }
 
     if (art === "data_dictionary" && artifacts.unit_data) {
-      mountNativeArtifact(
+      shell.mountNativeArtifact(
         `program:${prog.program_id}`,
         artifacts.unit_data,
+        store.captureSelectionGuard(),
         (payload) => {
-          if (!payload.data_dictionary || !nativeDictEl) return false;
-          hideAllViews();
-          nativeDictEl.style.display = "flex";
+          const dictEl = shell.getNativeDictEl();
+          if (!payload.data_dictionary || !dictEl) return false;
+          shell.showNativeDict();
           dataDictView.mount(
-            nativeDictEl,
+            dictEl,
             payload.data_dictionary,
             payload.source || "",
-            payload.copybook_sources || {}
+            payload.copybook_sources || {},
           );
           return true;
         },
-        targetUrl
+        targetUrl,
       );
       return;
     }
 
-    showCachedFrame(targetUrl);
+    shell.showCachedFrame(targetUrl);
   }
 
   function showBlankState(): void {
-    hideAllViews();
+    shell.showBlankState();
     connectionsBar.clear();
     if (tabGraph) {
       tabGraph.disabled = true;
@@ -493,7 +390,6 @@ export function bootstrapPortal(): void {
       tabDict.classList.remove("active");
     }
     if (openTabBtn) openTabBtn.style.display = "none";
-    if (blankStateEl) blankStateEl.style.display = "flex";
   }
 
   let lastRenderedKey = "";
@@ -510,14 +406,10 @@ export function bootstrapPortal(): void {
     tabWorkspace?.classList.remove("active");
     if (st.currentScope === "jobs" && st.selectedJobName) {
       const job = store.getSelectedJob();
-      if (job) {
-        if (blankStateEl) blankStateEl.style.display = "none";
-        renderActiveJob(job);
-      }
+      if (job) renderActiveJob(job);
     } else if (st.activeArtifactType === "workspace") {
-      hideAllViews();
+      shell.showLiveDrawer();
       connectionsBar.clear();
-      if (blankStateEl) blankStateEl.style.display = "none";
       if (openTabBtn) openTabBtn.style.display = "none";
       const selectedProg = store.getSelectedProgram();
       const artifacts = selectedProg?.artifacts || {};
@@ -537,13 +429,9 @@ export function bootstrapPortal(): void {
         tabWorkspace.hidden = false;
         tabWorkspace.classList.add("active");
       }
-      if (liveDrawerEl) liveDrawerEl.style.display = "flex";
     } else if (st.selectedProgramId) {
       const prog = store.getSelectedProgram();
-      if (prog) {
-        if (blankStateEl) blankStateEl.style.display = "none";
-        renderActiveProgram(prog);
-      }
+      if (prog) renderActiveProgram(prog);
     } else {
       showBlankState();
     }
@@ -567,21 +455,13 @@ export function bootstrapPortal(): void {
       }, 60);
     }
     const sendSelection = () => {
-      try {
-        activeFrame?.contentWindow?.postMessage(
-          { type: "COBOLSCOPE_SELECT_ROUTINE", routine, section },
-          "*"
-        );
-      } catch {
-        // Ignore cross-origin frame post errors
-      }
+      shell.postToActiveFrame({ type: "COBOLSCOPE_SELECT_ROUTINE", routine, section });
     };
     sendSelection();
     window.setTimeout(sendSelection, 100);
-    activeFrame?.addEventListener("load", sendSelection, { once: true });
+    shell.addActiveFrameLoadListener(sendSelection);
   }
 
-  // Sidebar splitter resize
   if (sidebarSplitter && portalSidebar) {
     let isDragging = false;
     sidebarSplitter.addEventListener("mousedown", () => {
@@ -605,7 +485,6 @@ export function bootstrapPortal(): void {
     });
   }
 
-  // Keyboard shortcuts
   document.addEventListener("keydown", (e) => {
     if (e.altKey && e.key.toLowerCase() === "c") {
       e.preventDefault();
@@ -633,7 +512,6 @@ export function bootstrapPortal(): void {
     store.applyUrlHash(window.location.hash);
   });
 
-  // Expose compatibility globals for template inline handlers & unit tests
   const win = window as unknown as Record<string, unknown>;
   win.CobolScopeCodeViewer = { createCodeViewer, formatCodeLineHtml, escapeHtml };
   win.toggleSidebar = (forceOpen?: boolean) => sidebar.toggle(forceOpen);
@@ -714,7 +592,6 @@ export function bootstrapPortal(): void {
     });
   }
 
-  // Initial route selection
   const st = store.getState();
   if (window.location.hash && store.applyUrlHash(window.location.hash)) {
     sidebar.collapse();
@@ -728,10 +605,10 @@ export function bootstrapPortal(): void {
   } else if (st.programs.length > 0) {
     showBlankState();
   } else {
-    showErrorMessage(
+    shell.showErrorMessage(
       "No Programs Found",
       "The batch manifest does not contain any COBOL programs.",
-      null
+      null,
     );
   }
   if (manifestData.batch_summary?.demo_mode) {

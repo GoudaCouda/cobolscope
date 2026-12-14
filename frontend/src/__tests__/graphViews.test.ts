@@ -74,6 +74,20 @@ describe("CallGraphView & JclPipelineView", () => {
     expect(mock.removeFn).toHaveBeenCalledTimes(2);
     expect(mock.addFn).toHaveBeenCalledTimes(2);
     expect(document.getElementById("ngraph-stats")?.textContent).toContain("2 routines");
+
+    // Also handles legacy/dict-keyed graph.nodes and "cytoscape" engine preference
+    const payloadDict = {
+      graph: {
+        program_id: "PGMC",
+        nodes: { C1: { id: "C1", label: "MAIN-PARA", start_line: 10, end_line: 12 } },
+        edges: [],
+      },
+      cytoElements: [{ data: { id: "C1", label: "MAIN-PARA" } }],
+      initialEnginePreference: "cytoscape",
+    } as unknown as CallGraphPayload;
+    expect(cg.mount(container, payloadDict, "000000 MAIN-PARA.")).toBe(true);
+    expect(document.getElementById("ngraph-stats")?.textContent).toContain("1 routines");
+    expect((document.getElementById("ngraph-engine") as HTMLSelectElement)?.value).toBe("dagre");
   });
 
   it("renders JCL steps table and triggers onSelectProgram for known COBOL programs", () => {

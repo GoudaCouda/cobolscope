@@ -535,8 +535,12 @@ class AnalysisPipeline:
                             )
                             if cpy_sources:
                                 unit_payload["copybook_sources"] = cpy_sources
-                        except Exception:
-                            pass
+                        except Exception as exc:
+                            logger.warning(
+                                "Data dictionary unit payload failed for %s: %s",
+                                p_res.program_id,
+                                exc,
+                            )
                     if gen_graph:
                         try:
                             from cobolscope.graph.builder import CallGraphBuilder
@@ -567,8 +571,12 @@ class AnalysisPipeline:
                             unit_payload["call_graph"] = build_call_graph_portal_payload(
                                 cg_model, config=g_cfg
                             )
-                        except Exception:
-                            pass
+                        except Exception as exc:
+                            logger.warning(
+                                "Call graph unit payload failed for %s: %s",
+                                p_res.program_id,
+                                exc,
+                            )
                     safe_unit_json = json.dumps(unit_payload, separators=(",", ":")).replace("</", "<\\/")
                     (data_dir / unit_filename).write_text(
                         f"window.__COBOLSCOPE_LOAD_UNIT__({json.dumps(unit_key)}, {safe_unit_json});\n",

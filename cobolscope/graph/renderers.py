@@ -585,6 +585,8 @@ def build_call_graph_portal_payload(
     cyto_elements = render_cytoscape_elements(graph, enable_clustering=cfg.enable_clustering)
     graph_dump = graph.model_dump()
     graph_dump.pop("source_code", None)
+    if isinstance(graph_dump.get("nodes"), dict):
+        graph_dump["nodes"] = list(graph_dump["nodes"].values())
     return {
         "graph": graph_dump,
         "cytoElements": cyto_elements,

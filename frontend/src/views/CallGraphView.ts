@@ -349,9 +349,15 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
     mount(container, payload, sourceText, copybookSources = {}) {
       if (!container || !payload || typeof window.cytoscape !== "function") return false;
       buildShell(container);
+      const g = payload.graph || {};
+      const rawNodes = g.nodes as unknown;
+      const normalizedNodes: CyNodeData[] = Array.isArray(rawNodes)
+        ? (rawNodes as CyNodeData[])
+        : rawNodes && typeof rawNodes === "object"
+          ? (Object.values(rawNodes as Record<string, CyNodeData>))
+          : [];
       const paraLocs: Record<string, ParagraphLocation> = {};
-      (payload.graph?.nodes || []).forEach((rawNode) => {
-        const n = rawNode as CyNodeData;
+      normalizedNodes.forEach((n) => {
         const name = String(n.label || n.id || "").toUpperCase();
         if (name && typeof n.start_line === "number" && n.start_line > 0) {
           paraLocs[name] = { start_line: n.start_line, end_line: n.end_line || n.start_line };
@@ -365,21 +371,24 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
         }
       });
       graphCodeHost?.setSources({
-        mainLabel: `${payload.graph?.program_id || "PROGRAM"}.cbl`,
+        mainLabel: `${g.program_id || "PROGRAM"}.cbl`,
         mainSource: sourceText || "",
         copybooks: copybookSources,
         paragraphLocations: paraLocs,
       });
 
-      const g = payload.graph || {};
       const statsEl = document.getElementById("ngraph-stats");
       if (statsEl) {
-        const nodeCount = (g.nodes || []).length;
-        const edgeCount = (g.edges || []).length;
+        const nodeCount = normalizedNodes.length;
+        const edgeCount = Array.isArray(g.edges) ? g.edges.length : 0;
         statsEl.innerHTML = `<span><b>${nodeCount}</b> routines</span><span><b>${edgeCount}</b> edges</span>`;
       }
 
-      const eng = payload.initialEnginePreference || "dagre";
+      const rawEng = payload.initialEnginePreference || "dagre";
+      const eng =
+        rawEng === "elk" || rawEng === "breadthfirst" || rawEng === "dagre"
+          ? rawEng
+          : "dagre";
       currentEngine = eng;
       const engSel = document.getElementById("ngraph-engine") as HTMLSelectElement | null;
       if (engSel) engSel.value = eng;

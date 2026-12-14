@@ -199,6 +199,22 @@ def test_demo_portal_lazy_wasm_load_and_sandbox_toggle(tmp_path: Path) -> None:
             assert restored_program_ids == initial_program_ids
             assert "DEMOPLAY" not in restored_program_ids
 
+            # Verify Bank of Z preserves active tab (Data Dictionary) and updates Call Graph cleanly
+            page.locator('#program-list .program-item[data-id="INQACC"]').click()
+            dict_view.wait_for(state="visible", timeout=10000)
+            page.locator("#tab-graph").click()
+            graph_view.wait_for(state="visible", timeout=10000)
+            inqacc_stats = (page.locator("#ngraph-stats").text_content() or "").strip()
+            assert "routines" in inqacc_stats
+
+            page.locator("#btn-toggle-sidebar").click()
+            page.locator('#program-list .program-item[data-id="GETSCODE"]').click()
+            page.wait_for_function(
+                f"() => {{ const el = document.querySelector('#ngraph-stats'); "
+                f"return el && el.textContent && el.textContent.trim() !== {inqacc_stats!r}; }}",
+                timeout=10000,
+            )
+
             assert page_errors == []
             assert console_errors == []
         finally:
