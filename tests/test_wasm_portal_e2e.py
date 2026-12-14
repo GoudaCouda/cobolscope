@@ -139,6 +139,9 @@ def test_demo_portal_lazy_wasm_load_and_sandbox_toggle(tmp_path: Path) -> None:
             )
             assert "is-error" not in (status_pill.get_attribute("class") or "")
 
+            # Continue to Portal Results to view full-screen Call Graph & Data Dictionary
+            page.get_by_role("button", name="View Portal Results →").click()
+
             # Sidebar updates to sandbox dataset
             page.locator('#program-list .program-item[data-id="DEMOPLAY"]').wait_for(
                 state="visible", timeout=10000

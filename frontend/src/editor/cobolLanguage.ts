@@ -81,7 +81,7 @@ export const cobolStreamLanguage = StreamLanguage.define<CobolStreamState>({
       state.inPicClause = false;
       state.expectPicValue = false;
       const line = stream.string;
-      state.fixedFormatLine = /^\d{6}/.test(line) || /^ {6}[*\/Dd\- A-Za-z0-9]/.test(line);
+      state.fixedFormatLine = /^\d{6}/.test(line) || /^ {6}[*/Dd A-Za-z0-9-]/.test(line);
 
       if (/^\s*\*>/i.test(line) || isFixedCommentLine(line)) {
         stream.skipToEnd();
@@ -93,7 +93,7 @@ export const cobolStreamLanguage = StreamLanguage.define<CobolStreamState>({
           for (let i = 0; i < 6; i++) stream.next();
           return "meta";
         }
-        if (/^ {6}[Dd\-]/.test(line)) {
+        if (/^ {6}[Dd-]/.test(line)) {
           for (let i = 0; i < 7; i++) stream.next();
           return "meta";
         }

@@ -20,6 +20,7 @@ export interface WorkspaceDataset {
   callBindings: CallBinding[];
   activeProgramId?: string;
   isSandbox: boolean;
+  openPortal?: boolean;
 }
 
 export interface LiveWorkspaceOptions {
@@ -196,6 +197,7 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
   let jclNoticeEl: HTMLElement | null = null;
   let downloadZipBtn: HTMLButtonElement | null = null;
   let runAllBtn: HTMLButtonElement | null = null;
+  let continueBtn: HTMLButtonElement | null = null;
   let filesBarEl: HTMLElement | null = null;
   let editorPaneEl: HTMLElement | null = null;
   let toggleEditorBtn: HTMLButtonElement | null = null;
@@ -255,15 +257,22 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
     statusEl.classList.toggle("is-error", isError);
   }
 
+  function getBaseCopybooks(): Record<string, string> {
+    return demoMode ? {} : unitLoader.getCopybooks();
+  }
+
   function updateDownloadZipState(): void {
     const hasPrograms = sandboxPrograms.length > 0;
     if (downloadZipBtn) {
       downloadZipBtn.disabled = !hasPrograms;
     }
+    if (continueBtn) {
+      continueBtn.disabled = !hasPrograms;
+      continueBtn.hidden = !hasPrograms;
+    }
     if (runAllBtn) {
       runAllBtn.hidden = sandboxCobolSources.size === 0;
     }
-    drawerHostEl.classList.toggle("is-fullscreen", sandboxActive && !hasPrograms);
     renderFilesBar();
   }
 
@@ -396,7 +405,7 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
   async function parseSingleEditorSource(source: string, sourceName: string): Promise<void> {
     const gen = ++parseGeneration;
     setStatus(`Parsing ${sourceName}...`);
-    const effectiveCopybooks = mergeCopybooks(unitLoader.getCopybooks(), sandboxCopybooks);
+    const effectiveCopybooks = mergeCopybooks(getBaseCopybooks(), sandboxCopybooks);
     try {
       const irJson = await workerPool.parseProgram({
         source,
@@ -513,7 +522,7 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
       jclNoticeEl.textContent = "";
     }
 
-    const mergedExistingCopybooks = mergeCopybooks(unitLoader.getCopybooks(), sandboxCopybooks);
+    const mergedExistingCopybooks = mergeCopybooks(getBaseCopybooks(), sandboxCopybooks);
     const batchResult = await workerPool.parseBatch(
       batchInput,
       editorFormat,
@@ -527,7 +536,7 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
     );
 
     for (const [key, val] of Object.entries(batchResult.copybooks)) {
-      if (!(key in unitLoader.getCopybooks()) || key in sandboxCopybooks || !batchInput.has(key)) {
+      if (!(key in getBaseCopybooks()) || key in sandboxCopybooks || !batchInput.has(key)) {
         sandboxCopybooks[key] = val;
       }
     }
@@ -549,7 +558,7 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
       jclNoticeEl.textContent = `Skipped ${batchResult.skippedJclFiles.length} JCL file(s) (${batchResult.skippedJclFiles.join(", ")}) — browser WASM parses COBOL & copybooks only.`;
     }
 
-    const effectiveCopybooks = mergeCopybooks(unitLoader.getCopybooks(), sandboxCopybooks);
+    const effectiveCopybooks = mergeCopybooks(getBaseCopybooks(), sandboxCopybooks);
     let firstParsedProgramId: string | undefined;
     for (const [fileName, irJson] of batchResult.results.entries()) {
       const ir = JSON.parse(irJson) as CobolRsIr;
@@ -610,7 +619,6 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
   function renderDrawerDom(): void {
     drawerHostEl.replaceChildren();
     drawerHostEl.className = "live-workspace-drawer";
-    drawerHostEl.classList.toggle("is-fullscreen", sandboxActive && sandboxPrograms.length === 0);
 
     const header = document.createElement("div");
     header.className = "live-drawer-header";
@@ -618,7 +626,7 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
     const titleWrap = document.createElement("div");
     titleWrap.className = "live-drawer-title-wrap";
     const title = document.createElement("strong");
-    title.textContent = "Live WASM Sandbox";
+    title.textContent = "Workspace Files";
     statusEl = document.createElement("span");
     statusEl.className = "live-status-pill";
     statusEl.textContent = "Ready";
@@ -708,7 +716,24 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
       triggerBlobDownload("cobolscope-portal.zip", zipBytes, "application/zip");
     };
 
-    actions.append(formatSelect, tolerantLabel, runAllBtn, downloadZipBtn);
+    continueBtn = document.createElement("button");
+    continueBtn.type = "button";
+    continueBtn.className = "live-try-cta live-continue-btn";
+    continueBtn.textContent = "View Portal Results →";
+    continueBtn.hidden = true;
+    continueBtn.disabled = true;
+    continueBtn.onclick = () => {
+      if (!sandboxActive || sandboxPrograms.length === 0) return;
+      applyWorkspaceDataset({
+        programs: [...sandboxPrograms],
+        callBindings: [...sandboxCallBindings],
+        activeProgramId: lastSandboxProgramId,
+        isSandbox: true,
+        openPortal: true,
+      });
+    };
+
+    actions.append(formatSelect, tolerantLabel, runAllBtn, downloadZipBtn, continueBtn);
     header.append(titleWrap, actions);
 
     filesBarEl = document.createElement("div");
@@ -891,7 +916,6 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
 
     if (!initialized) {
       initialized = true;
-      drawerHostEl.classList.toggle("is-fullscreen", sandboxPrograms.length === 0);
       setStatus("Ready — upload files or paste COBOL");
       applyWorkspaceDataset({
         programs: [],
@@ -902,7 +926,6 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
       return;
     }
 
-    drawerHostEl.classList.toggle("is-fullscreen", sandboxPrograms.length === 0);
     setStatus(lastSandboxProgramId ? `Ready (${lastSandboxProgramId})` : "Ready");
     applySandboxUnitsToLoader();
     applyWorkspaceDataset({
@@ -910,6 +933,7 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
       callBindings: [...sandboxCallBindings],
       activeProgramId: lastSandboxProgramId,
       isSandbox: true,
+      openPortal: sandboxPrograms.length > 0,
     });
   }
 
@@ -921,7 +945,6 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
       debounceTimer = null;
     }
     updateToggleState();
-    drawerHostEl.classList.remove("is-fullscreen");
     drawerHostEl.style.display = "none";
 
     restoreBaseUnitsInLoader();

@@ -59,6 +59,7 @@ export function bootstrapPortal(): void {
   const tabGraph = document.getElementById("tab-graph") as HTMLButtonElement | null;
   const tabSource = document.getElementById("tab-source") as HTMLButtonElement | null;
   const tabDict = document.getElementById("tab-dict") as HTMLButtonElement | null;
+  const tabWorkspace = document.getElementById("tab-workspace") as HTMLButtonElement | null;
   const btnNavBack = document.getElementById("btn-nav-back") as HTMLButtonElement | null;
   const btnNavForward = document.getElementById("btn-nav-forward") as HTMLButtonElement | null;
   const connectionsBarEl = document.getElementById("program-connections-bar");
@@ -128,6 +129,7 @@ export function bootstrapPortal(): void {
     if (nativeJclEl) nativeJclEl.style.display = "none";
     if (sourceContainer) sourceContainer.style.display = "none";
     if (messageContainer) messageContainer.style.display = "none";
+    if (liveDrawerEl) liveDrawerEl.style.display = "none";
     framePool.forEach((f) => {
       f.style.display = "none";
     });
@@ -469,12 +471,37 @@ export function bootstrapPortal(): void {
     if (renderKey === lastRenderedKey) return;
     lastRenderedKey = renderKey;
 
+    tabWorkspace?.classList.remove("active");
     if (st.currentScope === "jobs" && st.selectedJobName) {
       const job = store.getSelectedJob();
       if (job) {
         if (blankStateEl) blankStateEl.style.display = "none";
         renderActiveJob(job);
       }
+    } else if (st.activeArtifactType === "workspace") {
+      hideAllViews();
+      connectionsBar.clear();
+      if (blankStateEl) blankStateEl.style.display = "none";
+      if (openTabBtn) openTabBtn.style.display = "none";
+      const selectedProg = store.getSelectedProgram();
+      const artifacts = selectedProg?.artifacts || {};
+      if (tabGraph) {
+        tabGraph.disabled = !artifacts.call_graph;
+        tabGraph.classList.remove("active");
+      }
+      if (tabSource) {
+        tabSource.disabled = !artifacts.source;
+        tabSource.classList.remove("active");
+      }
+      if (tabDict) {
+        tabDict.disabled = !(artifacts.data_dictionary_html || artifacts.data_dictionary);
+        tabDict.classList.remove("active");
+      }
+      if (tabWorkspace) {
+        tabWorkspace.hidden = false;
+        tabWorkspace.classList.add("active");
+      }
+      if (liveDrawerEl) liveDrawerEl.style.display = "flex";
     } else if (st.selectedProgramId) {
       const prog = store.getSelectedProgram();
       if (prog) {
@@ -616,13 +643,23 @@ export function bootstrapPortal(): void {
         datasetGeneration += 1;
         lastRenderedKey = "";
         activeCallBindingsOverride = dataset.isSandbox ? dataset.callBindings : null;
+        if (tabWorkspace) tabWorkspace.hidden = !dataset.isSandbox;
         const nextJobs = dataset.isSandbox ? [] : (manifestData.jobs || []);
         const curArt = store.getState().activeArtifactType;
-        const preferredArt =
-          dataset.isSandbox &&
-          (curArt === "call_graph" || curArt === "source" || curArt === "data_dictionary")
-            ? curArt
-            : null;
+        let preferredArt: ProgramArtifactType | null = null;
+        if (dataset.isSandbox) {
+          if (dataset.openPortal) {
+            preferredArt = "call_graph";
+          } else if (dataset.programs.length === 0 || curArt === "workspace") {
+            preferredArt = "workspace";
+          } else if (
+            curArt === "call_graph" ||
+            curArt === "source" ||
+            curArt === "data_dictionary"
+          ) {
+            preferredArt = curArt;
+          }
+        }
         store.setDataset(dataset.programs, nextJobs, dataset.activeProgramId, preferredArt);
         sidebar.render();
       },

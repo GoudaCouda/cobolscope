@@ -8,6 +8,7 @@
     "dev": "vite build --watch",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
+    "lint": "oxlint src",
     "test": "vitest run",
     "legacy-bundle": "node build.js"
   },
@@ -22,6 +23,7 @@
   "license": "Apache-2.0",
   "devDependencies": {
     "jsdom": "^26.1.0",
+    "oxlint": "^1.98.0",
     "typescript": "^5.8.2",
     "vite": "^6.2.0",
     "vitest": "^3.0.8"

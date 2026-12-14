@@ -148,7 +148,7 @@ export function buildStaticManifest(
   });
 
   const portfolio: PortfolioSummary = {
-    ...(baseManifest.portfolio ?? {}),
+    ...baseManifest.portfolio,
     call_bindings: [...callBindings],
   };
 

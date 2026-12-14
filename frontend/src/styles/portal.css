@@ -1405,12 +1405,17 @@ tr:hover .tree-guide-col.line::before {
 }
 
 .live-try-cta[hidden],
-.live-back-btn[hidden] {
+.live-back-btn[hidden],
+#tab-workspace[hidden] {
   display: none;
 }
 
 .live-back-btn {
   font-weight: 600;
+}
+
+.live-continue-btn {
+  padding: 4px 12px;
 }
 
 .live-files-bar {
@@ -1473,13 +1478,16 @@ tr:hover .tree-guide-col.line::before {
 }
 
 .live-workspace-drawer {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 10px 14px;
+  gap: 12px;
+  padding: 18px 22px;
   background: var(--bg-surface, #ffffff);
-  border-bottom: 1px solid var(--border-color, #d3d9e0);
-  max-height: 280px;
+  overflow: auto;
 }
 
 .live-drawer-header {
@@ -1545,9 +1553,11 @@ tr:hover .tree-guide-col.line::before {
 }
 
 .live-drawer-body {
+  flex: 1;
   display: flex;
-  gap: 12px;
+  gap: 14px;
   min-height: 0;
+  align-items: stretch;
 }
 
 .live-editor-pane {
@@ -1556,7 +1566,7 @@ tr:hover .tree-guide-col.line::before {
   border: 1px solid var(--border-color, #d3d9e0);
   border-radius: 6px;
   overflow: hidden;
-  height: 190px;
+  min-height: 260px;
   display: flex;
   flex-direction: column;
 }
@@ -1590,16 +1600,18 @@ tr:hover .tree-guide-col.line::before {
 }
 
 .live-dropzone {
+  flex: 1;
+  min-height: 220px;
   border: 1.5px dashed var(--border-color, #d3d9e0);
   border-radius: 6px;
-  padding: 12px;
+  padding: 18px;
   text-align: center;
   background: var(--bg-primary, #f4f6f8);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: 10px;
   transition: border-color 0.15s ease, background 0.15s ease;
 }
 
@@ -1644,31 +1656,4 @@ tr:hover .tree-guide-col.line::before {
   cursor: pointer;
   user-select: none;
   padding: 2px 6px;
-}
-
-.live-workspace-drawer.is-fullscreen {
-  flex: 1;
-  max-height: none;
-  border-bottom: none;
-  padding: 20px 24px;
-}
-
-.live-workspace-drawer.is-fullscreen .live-drawer-body {
-  flex: 1;
-  align-items: stretch;
-}
-
-.live-workspace-drawer.is-fullscreen .live-dropzone {
-  flex: 1;
-  min-height: 240px;
-}
-
-.live-workspace-drawer.is-fullscreen .live-editor-pane {
-  height: auto;
-  min-height: 280px;
-}
-
-.live-workspace-drawer.is-fullscreen ~ .viewer-frame-container,
-.live-workspace-drawer.is-fullscreen ~ .connections-bar {
-  display: none !important;
 }

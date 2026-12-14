@@ -102,7 +102,8 @@ export function createPortalStore(manifest: ManifestData): PortalStore {
       preferredArtifact &&
       ((preferredArtifact === "call_graph" && hasGraph) ||
         (preferredArtifact === "source" && hasSource) ||
-        (preferredArtifact === "data_dictionary" && hasDict))
+        (preferredArtifact === "data_dictionary" && hasDict) ||
+        preferredArtifact === "workspace")
     ) {
       state.activeArtifactType = preferredArtifact;
     } else if (hasGraph) {
@@ -246,6 +247,9 @@ export function createPortalStore(manifest: ManifestData): PortalStore {
       if (programs.length === 1 && jobs.length === 0) {
         selectProgram(programs[0].program_id, preferredArtifact);
         return;
+      }
+      if (preferredArtifact === "workspace") {
+        state.activeArtifactType = "workspace";
       }
       notify();
     },

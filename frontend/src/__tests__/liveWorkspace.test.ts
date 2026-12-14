@@ -76,7 +76,7 @@ function makeMockWorkerPool(): {
       const results = new Map<string, string>();
       const errors = new Map<string, string>();
       const skippedJclFiles: string[] = [];
-      const copybooks: Record<string, string> = { ...(existingCopybooks ?? {}) };
+      const copybooks: Record<string, string> = { ...existingCopybooks };
       const cobolEntries: Array<[string, string]> = [];
 
       for (const [name, content] of files.entries()) {
@@ -218,7 +218,6 @@ describe("LiveWorkspace Sandbox & UnitLoader hooks", () => {
     expect(tryBtn).toBeDefined();
     expect(mockPool.ensureReady).not.toHaveBeenCalled();
     expect(drawerHostEl.style.display).toBe("none");
-    expect(drawerHostEl.classList.contains("is-fullscreen")).toBe(false);
 
     tryBtn!.click();
     await vi.waitFor(() => {
@@ -228,7 +227,6 @@ describe("LiveWorkspace Sandbox & UnitLoader hooks", () => {
 
     expect(controller.isSandboxMode()).toBe(true);
     expect(drawerHostEl.style.display).not.toBe("none");
-    expect(drawerHostEl.classList.contains("is-fullscreen")).toBe(true);
     expect(mockPool.parseProgram).not.toHaveBeenCalled();
     expect(drawerHostEl.querySelector<HTMLElement>(".live-editor-pane")?.hidden).toBe(true);
     const lastDataset = datasets[datasets.length - 1];
@@ -248,7 +246,6 @@ describe("LiveWorkspace Sandbox & UnitLoader hooks", () => {
     await vi.waitFor(() => {
       expect(mockPool.parseProgram).toHaveBeenCalledTimes(1);
     });
-    expect(drawerHostEl.classList.contains("is-fullscreen")).toBe(false);
     expect(datasets[datasets.length - 1].programs.length).toBeGreaterThanOrEqual(1);
   });
 
@@ -334,7 +331,7 @@ describe("LiveWorkspace Sandbox & UnitLoader hooks", () => {
     });
   });
 
-  it("merges bundled unitLoader.getCopybooks() into parseProgram and parseBatch with case-insensitive sandbox shadowing", async () => {
+  it("merges bundled unitLoader.getCopybooks() when wasm_enabled without demo_mode, and isolates demo_mode", async () => {
     const unitLoader = createUnitLoader(document);
     window.__COBOLSCOPE_LOAD_COPYBOOKS__?.({
       "BUNDLED.cpy": "       01  BUNDLED-REC PIC X(5).",
@@ -348,7 +345,7 @@ describe("LiveWorkspace Sandbox & UnitLoader hooks", () => {
       drawerHostEl,
       unitLoader,
       workerPool: mockPool.pool,
-      getBaseManifest: () => createBaseManifest({ demo_mode: true, wasm_enabled: true }),
+      getBaseManifest: () => createBaseManifest({ demo_mode: false, wasm_enabled: true }),
       applyWorkspaceDataset: (ds) => datasets.push(ds),
     });
 

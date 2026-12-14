@@ -1,5 +1,5 @@
 export type UnitScope = "programs" | "jobs";
-export type ProgramArtifactType = "call_graph" | "source" | "data_dictionary";
+export type ProgramArtifactType = "call_graph" | "source" | "data_dictionary" | "workspace";
 export type JobArtifactType = "jcl_graph" | "jcl_steps" | "source";
 export type ArtifactType = ProgramArtifactType | JobArtifactType;
 

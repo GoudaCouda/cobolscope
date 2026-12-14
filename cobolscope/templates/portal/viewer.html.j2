@@ -16,6 +16,7 @@
               <button type="button" id="tab-graph" class="tab-btn active" onclick="switchArtifact('call_graph')">Call Graph</button>
               <button type="button" id="tab-source" class="tab-btn" onclick="switchArtifact('source')">Source Code</button>
               <button type="button" id="tab-dict" class="tab-btn" onclick="switchArtifact('data_dictionary')">Data Dictionary</button>
+              <button type="button" id="tab-workspace" class="tab-btn" onclick="switchArtifact('workspace')" hidden>Manage Files</button>
             </div>
           </div>
 
@@ -28,8 +29,7 @@
           </div>
         </div>
 
-        <div id="live-workspace-drawer" style="display:none;"></div>
-        <div class="connections-bar" id="program-connections-bar" style="display:none;"></div>
+          <div class="connections-bar" id="program-connections-bar" style="display:none;"></div>
 
         <div class="viewer-frame-container" id="viewer-frame-container">
 
@@ -64,6 +64,7 @@
             <div id="native-graph-view" class="native-graph-view" style="display:none;"></div>
             <div id="native-dict-view" class="native-dict-view" style="display:none;"></div>
             <div id="native-jcl-view" class="native-graph-view" style="display:none;"></div>
+            <div id="live-workspace-drawer" class="live-workspace-drawer" style="display:none;"></div>
 
             <div class="source-container" id="source-container" style="display:none;">
               <div class="source-toolbar">

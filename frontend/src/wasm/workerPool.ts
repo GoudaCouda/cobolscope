@@ -301,7 +301,7 @@ export function createWasmWorkerPool(options: WasmWorkerPoolOptions = {}): WasmW
     const results = new Map<string, string>();
     const errors = new Map<string, string>();
     const skippedJclFiles: string[] = [];
-    const copybooks: Record<string, string> = { ...(existingCopybooks ?? {}) };
+    const copybooks: Record<string, string> = { ...existingCopybooks };
     const cobolFiles: Array<[string, string]> = [];
 
     for (const [fileName, content] of files.entries()) {
