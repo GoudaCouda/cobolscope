@@ -11,6 +11,7 @@ import type {
   ProgramEntry,
   UnitPayload,
 } from "../types/portal";
+import { classifyRoutine } from "./routineClassifier";
 
 export interface AdaptedIrResult {
   programEntry: ProgramEntry;
@@ -215,14 +216,23 @@ function buildCallGraphAndBindings(
     let cc = 1;
     let hasTerminal = Boolean(para.isTerminal);
     const externalCalls: string[] = [];
+    const sourceFields = new Set<string>();
+    const targetFields = new Set<string>();
+    const successorsList: string[] = [];
     const refLabel = secName ? `${secName} > ${paraName}` : paraName;
 
     for (const stmt of allStmts) {
       if (isBranchingStatement(stmt)) cc += 1;
       if (isTerminalStatement(stmt)) hasTerminal = true;
 
-      for (const fid of stmt.sourceFieldIds || []) addFieldRef(fid, refLabel);
-      for (const fid of stmt.targetFieldIds || []) addFieldRef(fid, refLabel);
+      for (const fid of stmt.sourceFieldIds || []) {
+        addFieldRef(fid, refLabel);
+        sourceFields.add(fid);
+      }
+      for (const fid of stmt.targetFieldIds || []) {
+        addFieldRef(fid, refLabel);
+        targetFields.add(fid);
+      }
 
       const callee = extractStaticCallTarget(stmt);
       if (callee) {
@@ -234,6 +244,7 @@ function buildCallGraphAndBindings(
       if ((stmtType === "PERFORM" || stmtType === "GO_TO") && stmt.target) {
         const targetUpper = stmt.target.toUpperCase();
         if (paraNameSet.has(targetUpper)) {
+          if (!successorsList.includes(targetUpper)) successorsList.push(targetUpper);
           const targetId = `${programId}:${targetUpper}`;
           const edgeType = stmtType === "GO_TO" ? "GOTO" : "PERFORM";
           const edgeKey = `${nodeId}->${targetId}:${edgeType}`;
@@ -277,15 +288,21 @@ function buildCallGraphAndBindings(
     }
 
     const isEntry = idx === 0;
-    const fillColor = isEntry ? "#f0fdf4" : hasTerminal ? "#fffbeb" : "#ebf4ff";
-    const borderColor = isEntry ? "#16a34a" : hasTerminal ? "#d97706" : "#1A365D";
-    const textColor = isEntry ? "#14532d" : hasTerminal ? "#78350f" : "#1A365D";
+    const classified = classifyRoutine(paraName, topStmts, allStmts, {
+      isEntry,
+      hasTerminal,
+      cc,
+    });
+    const linesStr = startLine > 0 ? `L${startLine}-${endLine}` : "";
     const nodeData: Record<string, unknown> = {
       id: nodeId,
       label: paraName,
       name: paraName,
       section: secName,
-      node_type: isEntry ? "entry" : "routine",
+      node_type: classified.nodeType,
+      type_label: classified.typeLabel,
+      lines: linesStr,
+      io_badge: classified.ioBadge,
       start_line: startLine,
       end_line: endLine,
       statement_count: topStmts.length,
@@ -294,21 +311,42 @@ function buildCallGraphAndBindings(
       is_entry_point: isEntry,
       is_exit: hasTerminal,
       is_terminal: hasTerminal,
-      fill_color: fillColor,
-      color: borderColor,
-      text_color: textColor,
       external_calls: externalCalls,
+      successors: successorsList,
+      called_by: [],
+      source_field_ids: Array.from(sourceFields),
+      target_field_ids: Array.from(targetFields),
+      is_cfg_eligible: classified.isCfgEligible,
+      cfg_elements: classified.cfgElements,
+      cfg_linear_statements: classified.linearStatements,
     };
     if (secName && activeSections.has(secName)) {
       nodeData.parent = `${programId}:SEC:${secName}`;
     }
 
     nodeDataList.push(nodeData);
+    const clsList = ["routine-node", classified.cssClass];
+    if (isEntry) clsList.push("entry-point");
+    if (hasTerminal) clsList.push("terminal-node");
     cytoElements.push({
       data: nodeData,
-      classes: isEntry ? "routine-node entry-point" : "routine-node",
+      classes: clsList.join(" "),
     });
   });
+
+  // Populate called_by reverse links across all nodes
+  const callersMap = new Map<string, string[]>();
+  for (const n of nodeDataList) {
+    const fromName = String(n.name || "");
+    for (const succ of (n.successors as string[]) || []) {
+      const arr = callersMap.get(succ) || [];
+      if (!arr.includes(fromName)) arr.push(fromName);
+      callersMap.set(succ, arr);
+    }
+  }
+  for (const n of nodeDataList) {
+    n.called_by = callersMap.get(String(n.name || "")) || [];
+  }
 
   // Also scan section-level statements (if any) for field references and external calls
   for (const sec of ir.sections || []) {
