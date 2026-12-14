@@ -707,6 +707,9 @@ export function bootstrapPortal(): void {
         }
         store.setDataset(dataset.programs, nextJobs, dataset.activeProgramId, preferredArt);
         sidebar.render();
+        if (!dataset.isSandbox && manifestData.batch_summary?.demo_mode) {
+          sidebar.toggle(true);
+        }
       },
     });
   }
@@ -730,6 +733,9 @@ export function bootstrapPortal(): void {
       "The batch manifest does not contain any COBOL programs.",
       null
     );
+  }
+  if (manifestData.batch_summary?.demo_mode) {
+    sidebar.toggle(true);
   }
 }
 

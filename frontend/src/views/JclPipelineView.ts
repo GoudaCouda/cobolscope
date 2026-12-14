@@ -184,9 +184,9 @@ export function createJclPipelineView(options: JclPipelineViewOptions): JclPipel
 
   function fitGraph(): void {
     if (!cy) return;
-    cy.fit(undefined, 48);
-    if (typeof cy.zoom === "function" && cy.zoom() > 0.9) {
-      cy.zoom(0.9);
+    cy.fit(undefined, 36);
+    if (typeof cy.zoom === "function" && cy.zoom() > 1.1) {
+      cy.zoom(1.1);
       cy.center?.();
     }
   }

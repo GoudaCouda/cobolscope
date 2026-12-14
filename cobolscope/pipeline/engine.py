@@ -562,8 +562,8 @@ class AnalysisPipeline:
                                 dynamic_heuristics=self.config.dynamic_heuristics,
                             )
                             cg_model = CallGraphBuilder(
-                                m, config=g_cfg, rules=self.config.rules
-                            ).build()
+                                config=g_cfg, rules=self.config.rules
+                            ).build(m)
                             unit_payload["call_graph"] = build_call_graph_portal_payload(
                                 cg_model, config=g_cfg
                             )
