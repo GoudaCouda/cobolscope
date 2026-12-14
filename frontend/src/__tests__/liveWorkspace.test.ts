@@ -227,6 +227,7 @@ describe("LiveWorkspace Sandbox & UnitLoader hooks", () => {
 
     expect(controller.isSandboxMode()).toBe(true);
     expect(drawerHostEl.style.display).not.toBe("none");
+    expect(drawerHostEl.classList.contains("is-fullscreen")).toBe(true);
     expect(mockPool.parseProgram).not.toHaveBeenCalled();
     expect(drawerHostEl.querySelector<HTMLElement>(".live-editor-pane")?.hidden).toBe(true);
     const lastDataset = datasets[datasets.length - 1];
@@ -246,6 +247,7 @@ describe("LiveWorkspace Sandbox & UnitLoader hooks", () => {
     await vi.waitFor(() => {
       expect(mockPool.parseProgram).toHaveBeenCalledTimes(1);
     });
+    expect(drawerHostEl.classList.contains("is-fullscreen")).toBe(false);
     expect(datasets[datasets.length - 1].programs.length).toBeGreaterThanOrEqual(1);
   });
 

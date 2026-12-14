@@ -1564,3 +1564,29 @@ tr:hover .tree-guide-col.line::before {
   user-select: none;
   padding: 2px 6px;
 }
+
+.live-workspace-drawer.is-fullscreen {
+  flex: 1;
+  border-bottom: none;
+  padding: 20px 24px;
+}
+
+.live-workspace-drawer.is-fullscreen .live-drawer-body {
+  flex: 1;
+  align-items: stretch;
+}
+
+.live-workspace-drawer.is-fullscreen .live-dropzone {
+  flex: 1;
+  min-height: 240px;
+}
+
+.live-workspace-drawer.is-fullscreen .live-editor-pane {
+  height: auto;
+  min-height: 280px;
+}
+
+.live-workspace-drawer.is-fullscreen ~ .viewer-frame-container,
+.live-workspace-drawer.is-fullscreen ~ .connections-bar {
+  display: none !important;
+}

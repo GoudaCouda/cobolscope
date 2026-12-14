@@ -254,8 +254,11 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
   }
 
   function updateDownloadZipState(): void {
-    if (!downloadZipBtn) return;
-    downloadZipBtn.disabled = sandboxPrograms.length === 0;
+    const hasPrograms = sandboxPrograms.length > 0;
+    if (downloadZipBtn) {
+      downloadZipBtn.disabled = !hasPrograms;
+    }
+    drawerHostEl.classList.toggle("is-fullscreen", !hasPrograms);
   }
 
   function backupBaseUnitIfNeeded(unitKey: string): void {
@@ -497,6 +500,7 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
   function renderDrawerDom(): void {
     drawerHostEl.replaceChildren();
     drawerHostEl.className = "live-workspace-drawer";
+    drawerHostEl.classList.toggle("is-fullscreen", sandboxPrograms.length === 0);
 
     const header = document.createElement("div");
     header.className = "live-drawer-header";
