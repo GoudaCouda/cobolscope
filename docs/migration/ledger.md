@@ -10,13 +10,13 @@
 | Proposed change | Require the same full parser SHA for both builds, make development overrides explicit and verify staged artifact receipts. Treat the old WASM SHA as a provisional candidate. |
 | Reason | Native and browser comparisons require attributable parser inputs and staged bytes. |
 | Alternatives | Keep separate defaults and compare after staging, or vendor the parser in this repository. |
-| Trade-offs | Locked builds and receipt verification add build work and make local overrides explicit. |
-| Independent evidence | [Native builder](../../scripts/build_native.py) and [WASM builder](../../scripts/build_wasm.py) show current selection. Required independent build and runtime evidence is pending. |
+| Trade-offs | Fresh locked checkouts add build work and avoid changing existing checkouts. An optional bare Git mirror at `<work>/offline.git` supplies the pinned object without network access. A present mirror that lacks the object causes resolution to fail. |
+| Independent evidence | [Source resolution tests](../../tests/test_parser_source.py) use a two-commit Git origin and verify that the resolver fetches the older pinned commit. The candidate pin also resolved cleanly from a local mirror. Independent build and runtime evidence is pending. |
 | Affected targets | Local native and WASM builds, wheel and source packaging, CI, Pages and releases |
-| Tests | Add clean checkout, conflicting sibling, stale executable, mismatched revision, modified loader and real native/WASM equivalence checks in the owning tasks. |
+| Tests | Source resolution covers a conflicting sibling, a reused work directory, malformed pins, a missing lock file, a failed fetch, a dirty development override and offline mirror selection. Stale executable, modified loader and real native/WASM equivalence checks belong to later tasks. |
 | Before/after metrics | Unmeasured. Performance baseline after qualification. |
-| Review status | Open. Current selection traced and replacement pending qualification. |
-| Follow-up | Resolve the common source, bind receipts to staged bytes and run qualification from a clean checkout. Link qualification reports and checksums when available. |
+| Review status | Open. Locked source resolution verified by resolver tests. Builder integration and qualification pending. |
+| Follow-up | Wire both builders to the resolver, bind receipts to staged bytes and run qualification from a clean checkout. Link qualification reports and checksums when available. |
 
 ## STAGE1A-002 · Private TT35522 graph coverage
 

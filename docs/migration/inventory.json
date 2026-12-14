@@ -1117,6 +1117,15 @@
   },
   {
     "kind": "module",
+    "key": "scripts/parser_source.py",
+    "owner": "CobolScope build and release",
+    "consumer": "Builders resolving the native and WASM parser revision",
+    "disposition": "Preserve locked source verification until it moves to the Cargo workspace.",
+    "evidence": "scripts/cobol-rs.rev, tests/test_parser_source.py",
+    "status": "retirement candidate"
+  },
+  {
+    "kind": "module",
     "key": "setup.py",
     "owner": "CobolScope build and release",
     "consumer": "Source distributions and wheel installers",
@@ -1482,6 +1491,15 @@
     "consumer": "Reference verification of parser sll fallback",
     "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
     "evidence": "tests/test_parser_sll_fallback.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_parser_source.py",
+    "owner": "CobolScope verification",
+    "consumer": "Parser source provenance",
+    "disposition": "Preserve locked source and explicit override checks through the build migration.",
+    "evidence": "scripts/parser_source.py, tests/test_parser_source.py",
     "status": "verification"
   },
   {

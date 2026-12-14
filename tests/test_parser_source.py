@@ -1,0 +1,128 @@
+"""Tests for pinning parser source with temporary Git repositories."""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from scripts import parser_source
+from scripts.parser_source import resolve
+
+
+def git(repo: Path, *args: str) -> str:
+    return subprocess.check_output(
+        ["git", "-C", str(repo), *args], text=True
+    ).strip()
+
+
+@pytest.fixture
+def local_origin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, str]:
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    git(origin, "init")
+    git(origin, "config", "user.name", "Parser Test")
+    git(origin, "config", "user.email", "parser-test@example.invalid")
+    (origin / "Cargo.lock").write_text("version = 3\n", encoding="utf-8")
+    git(origin, "add", "Cargo.lock")
+    git(origin, "commit", "-m", "Pinned commit")
+    sha = git(origin, "rev-parse", "HEAD")
+    git(origin, "rm", "Cargo.lock")
+    git(origin, "commit", "-m", "Newer commit without a lock file")
+    pin = tmp_path / "cobol-rs.rev"
+    pin.write_text(sha + "\n", encoding="ascii")
+    monkeypatch.setattr(parser_source, "REPO_URL", str(origin))
+    return pin, sha
+
+
+def test_default_ignores_sibling(tmp_path, local_origin):
+    pin, sha = local_origin
+    (tmp_path / "cobol-rs").mkdir()
+    result = resolve(pin, tmp_path / "build", None, True)
+    assert (result.sha, result.override, result.dirty) == (sha, False, False)
+
+
+def test_reject_override(tmp_path, local_origin):
+    with pytest.raises(ValueError, match="override"):
+        resolve(local_origin[0], tmp_path, tmp_path, True)
+
+
+@pytest.mark.parametrize(
+    "content",
+    (b"", b"a" * 39, b"A" * 40, b"a" * 40 + b"\n\n", b" " + b"a" * 40),
+)
+def test_reject_malformed_pin(tmp_path, local_origin, content):
+    pin, _ = local_origin
+    pin.write_bytes(content)
+    with pytest.raises(ValueError, match="lowercase 40-hex SHA"):
+        resolve(pin, tmp_path / "build", None, True)
+
+
+def test_reject_pinned_tree_without_cargo_lock(tmp_path, local_origin):
+    pin, _ = local_origin
+    latest = git(tmp_path / "origin", "rev-parse", "HEAD")
+    pin.write_text(latest + "\n", encoding="ascii")
+    with pytest.raises(RuntimeError, match="missing Cargo.lock"):
+        resolve(pin, tmp_path / "build", None, True)
+
+
+def test_failed_fetch_does_not_use_branch_tip(tmp_path, local_origin):
+    pin, _ = local_origin
+    pin.write_text("a" * 40 + "\n", encoding="ascii")
+    with pytest.raises(RuntimeError, match="git fetch failed"):
+        resolve(pin, tmp_path / "build", None, True)
+
+
+def test_explicit_dirty_checkout_records_actual_head(tmp_path, local_origin):
+    pin, pinned = local_origin
+    origin = tmp_path / "origin"
+    latest = git(origin, "rev-parse", "HEAD")
+    (origin / "Cargo.lock").write_text("version = 3\n", encoding="utf-8")
+    result = resolve(pin, tmp_path / "build", origin, False)
+    assert latest != pinned
+    assert (result.path, result.sha, result.dirty, result.override) == (
+        origin, latest, True, True
+    )
+
+
+def test_preserves_existing_checkout(tmp_path, local_origin):
+    pin, pinned = local_origin
+    work = tmp_path / "build"
+    work.mkdir()
+    old_checkout = work / "cobol-rs"
+    git(work, "clone", str(tmp_path / "origin"), str(old_checkout))
+    latest = git(old_checkout, "rev-parse", "HEAD")
+    (old_checkout / "local-edit.txt").write_text("Keep me", encoding="utf-8")
+
+    first = resolve(pin, work, None, True)
+    second = resolve(pin, work, None, True)
+    assert first.path.parent == second.path.parent == work
+    assert first.path != second.path
+    assert first.sha == second.sha == pinned
+    assert git(old_checkout, "rev-parse", "HEAD") == latest != pinned
+    assert (old_checkout / "local-edit.txt").read_text(encoding="utf-8") == "Keep me"
+
+
+def test_offline_mirror_materializes_only_the_pin(tmp_path, local_origin, monkeypatch):
+    pin, pinned = local_origin
+    work = tmp_path / "build"
+    work.mkdir()
+    git(work, "clone", "--bare", str(tmp_path / "origin"), "offline.git")
+    monkeypatch.setattr(parser_source, "REPO_URL", str(tmp_path / "unavailable"))
+
+    result = resolve(pin, work, None, True)
+
+    assert (result.sha, result.override, result.dirty) == (pinned, False, False)
+    assert (result.path / "Cargo.lock").read_text(encoding="utf-8") == "version = 3\n"
+    assert git(result.path, "for-each-ref") == ""
+    assert git(result.path, "rev-list", "--count", "HEAD") == "1"
+
+
+def test_offline_mirror_without_pin_fails_closed(tmp_path, local_origin):
+    pin, _ = local_origin
+    work = tmp_path / "build"
+    work.mkdir()
+    git(work, "init", "--bare", "offline.git")
+    with pytest.raises(RuntimeError, match="git fetch failed"):
+        resolve(pin, work, None, True)
