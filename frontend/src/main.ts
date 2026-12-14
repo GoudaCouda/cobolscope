@@ -37,7 +37,19 @@ export function bootstrapPortal(): void {
 
   const unitLoader = createUnitLoader(document);
   const store = createPortalStore(manifestData);
-  const sidebar = mountSidebar(store);
+  let liveWorkspace: LiveWorkspaceController | null = null;
+  const sidebar = mountSidebar(store, {
+    onProgramClick: (pid) => {
+      if (store.getState().activeArtifactType === "workspace" && liveWorkspace?.isSandboxMode()) {
+        store.selectProgram(pid, "workspace");
+        liveWorkspace.openProgramInEditor(pid);
+        sidebar.collapse();
+        return;
+      }
+      store.selectProgram(pid);
+      sidebar.collapse();
+    },
+  });
 
   const portalSidebar = document.getElementById("portal-sidebar");
   const sidebarSplitter = document.getElementById("sidebar-splitter");
@@ -70,7 +82,6 @@ export function bootstrapPortal(): void {
   let activeFrame: HTMLIFrameElement | null = contentFrame;
   let activeCallBindingsOverride: CallBinding[] | null = null;
   let datasetGeneration = 0;
-  let liveWorkspace: LiveWorkspaceController | null = null;
 
   const getProgramIds = () => new Set(store.getState().programs.map((p) => p.program_id));
 
@@ -204,7 +215,7 @@ export function bootstrapPortal(): void {
       btn.type = "button";
       btn.className = "btn-primary";
       btn.style.marginTop = "14px";
-      btn.textContent = "Back to Manage Files to Fix & Retry →";
+      btn.textContent = "Fix in Manage Files →";
       btn.onclick = () => {
         store.switchArtifact("workspace");
         liveWorkspace?.openProgramInEditor(retryProgramId);

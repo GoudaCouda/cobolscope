@@ -99,7 +99,16 @@ export function createPortalStore(manifest: ManifestData): PortalStore {
     const hasDict = Boolean(artifacts.data_dictionary_html || artifacts.data_dictionary);
 
     const targetArt = preferredArtifact ?? state.activeArtifactType;
-    if (
+    if (prog.status !== "SUCCESS") {
+      if (
+        targetArt === "call_graph" ||
+        targetArt === "source" ||
+        targetArt === "data_dictionary" ||
+        targetArt === "workspace"
+      ) {
+        state.activeArtifactType = targetArt;
+      }
+    } else if (
       (targetArt === "call_graph" && hasGraph) ||
       (targetArt === "source" && hasSource) ||
       (targetArt === "data_dictionary" && hasDict) ||

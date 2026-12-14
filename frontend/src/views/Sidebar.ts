@@ -10,7 +10,11 @@ export interface SidebarController {
 
 const SIDEBAR_RENDER_LIMIT = 250;
 
-export function mountSidebar(store: PortalStore): SidebarController {
+export interface SidebarOptions {
+  onProgramClick?: (programId: string) => void;
+}
+
+export function mountSidebar(store: PortalStore, options?: SidebarOptions): SidebarController {
   const portalSidebar = document.getElementById("portal-sidebar");
   const sidebarSplitter = document.getElementById("sidebar-splitter");
   const sidebarTitle = document.getElementById("sidebar-title");
@@ -30,8 +34,12 @@ export function mountSidebar(store: PortalStore): SidebarController {
     item.className = "program-item" + (p.program_id === selectedId ? " active" : "");
     item.dataset.id = p.program_id;
     item.onclick = () => {
-      store.selectProgram(p.program_id);
-      collapse();
+      if (options?.onProgramClick) {
+        options.onProgramClick(p.program_id);
+      } else {
+        store.selectProgram(p.program_id);
+        collapse();
+      }
     };
 
     const hasGraph = Boolean(p.artifacts?.call_graph);
