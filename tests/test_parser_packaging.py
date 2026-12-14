@@ -119,6 +119,53 @@ def test_wheel_accepts_release_musl_tags(make_wheel, native_receipt):
     check_package(wheel, native_receipt)
 
 
+@pytest.mark.parametrize(
+    ("target", "override", "expected"),
+    [
+        ("aarch64-apple-darwin", "", "macosx_11_0_arm64"),
+        ("x86_64-apple-darwin", "", "macosx_10_9_x86_64"),
+        ("aarch64-apple-darwin", "macosx_10_9_universal2", None),
+    ],
+)
+def test_wheel_narrows_macos_universal2_default(tmp_path, native_receipt, target, override, expected):
+    for filename in ("setup.py", "pyproject.toml", "README.md"):
+        shutil.copy2(ROOT / filename, tmp_path)
+    shutil.copytree(ROOT / "scripts", tmp_path / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
+    package = tmp_path / "cobolscope"
+    bin_dir = package / "bin"
+    bin_dir.mkdir(parents=True)
+    (package / "__init__.py").touch()
+    (bin_dir / "cobol-rs").write_bytes(b"verified parser")
+    receipt = json.loads(native_receipt.read_text())
+    receipt["target"] = target
+    provenance = tmp_path / "build" / "provenance"
+    provenance.mkdir(parents=True)
+    (provenance / "native.json").write_text(json.dumps(receipt))
+    env = dict(
+        os.environ,
+        COBOLSCOPE_STRICT_BUILD="1",
+        COBOLSCOPE_RUST_TARGET=target,
+        COBOLSCOPE_SKIP_NATIVE_BUILD="",
+        COBOLSCOPE_WHEEL_PLAT=override,
+    )
+    # Emulate the tag produced by a universal2 Python while exercising the real build command.
+    launcher = """
+import runpy
+import sys
+from setuptools.command.bdist_wheel import bdist_wheel
+bdist_wheel.get_tag = lambda self: ("cp313", "cp313", "macosx_10_9_universal2")
+sys.argv = ["setup.py", "bdist_wheel"]
+runpy.run_path("setup.py", run_name="__main__")
+"""
+    result = subprocess.run([sys.executable, "-c", launcher], cwd=tmp_path, env=env, capture_output=True, text=True)
+    if expected is None:
+        assert result.returncode != 0
+        assert "Wheel platform tags" in result.stderr
+    else:
+        assert result.returncode == 0, result.stderr
+        assert [wheel.name for wheel in (tmp_path / "dist").glob("*.whl")] == [f"cobolscope-0.1.0-py3-none-{expected}.whl"]
+
+
 @pytest.mark.parametrize("members", [[], [(NATIVE_MEMBER, b"x"), (NATIVE_MEMBER + ".exe", b"x")]])
 def test_wheel_requires_exactly_one_parser(make_wheel, native_receipt, members):
     with pytest.raises(ValueError, match="exactly one"):

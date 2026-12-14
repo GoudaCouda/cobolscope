@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -91,6 +92,21 @@ if _bdist_wheel is not None:
             override = os.environ.get("COBOLSCOPE_WHEEL_PLAT", "").strip()
             if override:
                 plat = override
+            elif (
+                plat.startswith("macosx_")
+                and plat.endswith("_universal2")
+                and not self.plat_name_supplied
+                and not _skip_native_build()
+            ):
+                # The build verifies the receipt before setuptools selects the tag.
+                target = json.loads(NATIVE_RECEIPT.read_text(encoding="utf-8"))["target"]
+                _, major, minor, _ = plat.split("_")
+                if target == "aarch64-apple-darwin":
+                    if (int(major), int(minor)) < (11, 0):
+                        major, minor = "11", "0"
+                    plat = f"macosx_{major}_{minor}_arm64"
+                elif target == "x86_64-apple-darwin":
+                    plat = f"macosx_{major}_{minor}_x86_64"
             elif plat == "linux_x86_64":
                 plat = "manylinux_2_17_x86_64.manylinux2014_x86_64"
             elif plat == "linux_aarch64":
