@@ -54,7 +54,7 @@ def summarize(rows):
     summary = {"attempts": len(rows), "verified": sum(r["verified"] for r in rows)}
     if summary["verified"] != len(rows):
         return summary
-    for key in ("wall_ms", "cpu_ms", "rss_bytes", "artifact_bytes", "gzip_bytes", "programs_s"):
+    for key in ("wall_ms", "sampled_cpu_ms", "rss_bytes", "artifact_bytes", "gzip_bytes", "programs_s"):
         values = [r[key] for r in rows]
         med = statistics.median(values)
         summary[key] = {"median": med, "mad": statistics.median(abs(x - med) for x in values), "max": max(values)}
@@ -79,15 +79,32 @@ def report(path: Path, mode: str):
         group = list(records)
         if [r["index"] for r in group] != list(range(len(group))):
             raise ValueError("Duplicate or missing sample index")
+        expected_count = 1 if mode == "smoke" else 5 if key == "generated-10000" else 30
+        if len(group) != expected_count or not all(r["verified"] for r in group):
+            raise ValueError("Missing or unverified samples")
         if mode == "paired":
             budgets = json.loads(Path("docs/migration/budgets.json").read_text())
             if not budgets["approved"]:
                 raise ValueError("No approved limits")
+            for r in group:
+                if any(r[field] != budgets[field] for field in ("host", "manifest", "policy", "reference_commit")):
+                    raise ValueError("Run does not match registered conditions")
+                if r["order"] != (["candidate", "reference"] if r["index"] % 2 else ["reference", "candidate"]):
+                    raise ValueError("Invalid paired order")
+                for side in ("candidate", "reference"):
+                    if (
+                        not r[side]["verified"]
+                        or r[side]["status"] != "ok"
+                        or r[side]["facts"] != budgets["expected_facts"][key]
+                    ):
+                        raise ValueError("Incorrect result in pair")
             output[key] = {}
             for metric, gate in budgets["limits"][key].items():
                 samples = [dict(r, reference=r["reference"][metric], candidate=r["candidate"][metric]) for r in group]
                 output[key][metric] = evaluate(samples, dict(gate, metric=metric))
         else:
+            if any(r["status"] != "ok" or r["facts"] != group[0]["facts"] for r in group):
+                raise ValueError("Inconsistent baseline facts")
             output[key] = summarize(group)
     return output
 

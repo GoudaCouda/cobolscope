@@ -10,6 +10,8 @@ import subprocess
 import sys
 import time
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -27,45 +29,66 @@ LAYOUT = FIXTURES / "TEST-COMPLEX-LAYOUT.cbl"
 
 def measure(argv, cwd, timeout, *, memory_cap=None, sampling_ms=10):
     """Report sampled tree maxima and last-seen CPU per process, never extrapolate."""
-    start = time.perf_counter_ns()
-    peak = 0
+    stop = Event()
     cpu = {}
+    peak = 0
     status = "ok"
+
+    def terminate_tree():
+        try:
+            for process in reversed(child.children(recursive=True)):
+                try:
+                    process.kill()
+                except psutil.NoSuchProcess:
+                    pass
+            child.kill()
+        except psutil.NoSuchProcess:
+            pass
+
+    def sample():
+        nonlocal peak, status
+        while not stop.is_set():
+            try:
+                tree = [child, *child.children(recursive=True)]
+            except psutil.NoSuchProcess:
+                return
+            rss = 0
+            for proc in tree:
+                try:
+                    with proc.oneshot():
+                        rss += proc.memory_info().rss
+                        values = proc.cpu_times()
+                        cpu[proc.pid] = values.user + values.system
+                except psutil.NoSuchProcess:
+                    pass
+            peak = max(peak, rss)
+            if memory_cap and peak > memory_cap:
+                status = "memory_limit"
+                terminate_tree()
+                return
+            stop.wait(sampling_ms / 1000)
+
     with TemporaryDirectory() as tmp:
         log = Path(tmp) / "cli.log"
-        with log.open("wb") as stream:
+        with log.open("wb") as stream, ThreadPoolExecutor(max_workers=1) as monitor:
+            start = time.perf_counter_ns()
             child = psutil.Popen(argv, cwd=cwd, stdout=stream, stderr=subprocess.STDOUT)
-            while child.poll() is None:
-                try:
-                    tree = [child, *child.children(recursive=True)]
-                    rss = 0
-                    for proc in tree:
-                        with proc.oneshot():
-                            rss += proc.memory_info().rss
-                            values = proc.cpu_times()
-                            cpu[proc.pid] = values.user + values.system
-                    peak = max(peak, rss)
-                except psutil.NoSuchProcess:
-                    continue
-                if time.perf_counter_ns() - start > timeout * 1e9:
-                    status = "timeout"
-                elif memory_cap and peak > memory_cap:
-                    status = "memory_limit"
-                if status != "ok":
-                    for proc in reversed(tree):
-                        try:
-                            proc.kill()
-                        except psutil.NoSuchProcess:
-                            pass
-                    child.wait()
-                    break
-                time.sleep(sampling_ms / 1000)
-        elapsed = (time.perf_counter_ns() - start) / 1e6
+            sampling = monitor.submit(sample)
+            try:
+                child.wait(timeout=timeout)
+            except psutil.TimeoutExpired:
+                status = "timeout"
+                terminate_tree()
+                child.wait()
+            finally:
+                elapsed = (time.perf_counter_ns() - start) / 1e6
+                stop.set()
+            sampling.result()
         if status == "ok" and child.returncode:
             status = "failed"
         return dict(
             wall_ms=elapsed,
-            cpu_ms=sum(cpu.values()) * 1000,
+            sampled_cpu_ms=sum(cpu.values()) * 1000,
             rss_bytes=peak,
             status=status,
             verified=False,

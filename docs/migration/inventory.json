@@ -1762,5 +1762,14 @@
     "disposition": "Test-only. Keep independent of product logic.",
     "evidence": "tests/test_migration_runner.py",
     "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/harness/migration_browser.py",
+    "owner": "CobolScope verification",
+    "consumer": "Offline portal and browser export smoke checks",
+    "disposition": "Test-only. Keep independent of product logic.",
+    "evidence": "tests/harness/migration_browser.py",
+    "status": "verification"
   }
 ]
