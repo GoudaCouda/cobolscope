@@ -178,7 +178,7 @@ def test_clean_revision_rejects_ignored_root_inputs(clean_checkout, filename):
         clean_revision()
 
 def test_qualification_holds_both_artifact_locks(tmp_path, monkeypatch):
-    from concurrent.futures import ThreadPoolExecutor
+    from concurrent.futures import ThreadPoolExecutor, TimeoutError
     from threading import Event
 
     from scripts import qualify_parser
@@ -222,3 +222,18 @@ def test_qualification_holds_both_artifact_locks(tmp_path, monkeypatch):
         for future in publications:
             future.result(timeout=5)
     assert native.read_bytes() == wasm.read_bytes() == b"replacement"
+
+def test_clean_revision_allows_ignored_build_and_package_outputs(clean_checkout):
+    from scripts.qualify_parser import clean_revision
+
+    expected = clean_revision()
+    info = clean_checkout / ".git" / "info"
+    info.mkdir()
+    (info / "exclude").write_text("/build/\n/*.egg-info/\n", encoding="utf-8")
+    build = clean_checkout / "build"
+    build.mkdir()
+    (build / "setup.py").touch()
+    metadata = clean_checkout / "cobolscope.egg-info"
+    metadata.mkdir()
+    (metadata / "PKG-INFO").touch()
+    assert clean_revision() == expected

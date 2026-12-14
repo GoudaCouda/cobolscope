@@ -36,6 +36,9 @@ SUITES = (
     "tests/test_wasm_portal_e2e.py",
 )
 PRODUCT_INPUTS = ("cobolscope", "frontend", "scripts", "setup.py", "pyproject.toml", "poetry.lock")
+ROOT_PYTEST_CONFIG = {
+    "pytest.ini", ".pytest.ini", "pytest.toml", ".pytest.toml", "pyproject.toml", "setup.cfg", "tox.ini",
+}
 GENERATED_DIRS = (
     "cobolscope/bin/", "cobolscope/templates/assets/wasm/",
     "frontend/node_modules/", "tests/.cache/",
@@ -83,12 +86,25 @@ def _git(*args: str, data: bytes | None = None) -> bytes:
     )
 
 
+def _untracked_root_inputs() -> list[str]:
+    # Enumerate only direct children. A glob combined with Git's --directory
+    # can report entire ignored trees even when their names do not match.
+    candidates = {
+        path.name for path in ROOT.iterdir()
+        if path.suffix.lower() == ".py" or path.name.lower() in ROOT_PYTEST_CONFIG
+    }
+    if not candidates:
+        return []
+    tracked = _git(
+        "ls-files", "--cached", "-z", "--", *(f":(top,literal){name}" for name in sorted(candidates)),
+    )
+    return sorted(candidates - set(os.fsdecode(tracked).split("\0")))
+
+
 def _ignored_inputs() -> list[str]:
     ignored = _git(
         "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z",
         "--", "cobolscope/", "frontend/", "scripts/", "tests/",
-        ":(top,glob)*.py", "pytest.ini", ".pytest.ini", "pytest.toml", ".pytest.toml",
-        "pyproject.toml", "setup.cfg", "tox.ini",
     ).split(b"\0")
     paths = [os.fsdecode(entry) for entry in ignored if entry]
     return [
@@ -106,7 +122,7 @@ def clean_revision() -> str:
     status = _git("status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none")
     if status:
         raise ValueError(f"Qualification requires a clean checkout: {os.fsdecode(status).replace(chr(0), ', ')}")
-    ignored = _ignored_inputs()
+    ignored = _ignored_inputs() + _untracked_root_inputs()
     if ignored:
         raise ValueError(f"Qualification forbids ignored inputs: {', '.join(ignored)}")
     index = _git("ls-files", "-v", "-z").split(b"\0")
