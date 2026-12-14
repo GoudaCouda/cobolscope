@@ -1387,8 +1387,15 @@ tr:hover .tree-guide-col.line::before {
 }
 
 .live-mode-toggle .live-try-btn:not(.active) {
-  color: var(--primary, #0056b3);
-  font-weight: 600;
+  background: var(--primary, #2563eb);
+  color: #ffffff;
+  border-color: #1d4ed8;
+  font-weight: 700;
+  box-shadow: 0 1px 4px rgba(37, 99, 235, 0.35);
+}
+
+.live-mode-toggle .live-try-btn:not(.active):hover {
+  background: #1d4ed8;
 }
 
 .live-workspace-drawer {
@@ -1567,6 +1574,7 @@ tr:hover .tree-guide-col.line::before {
 
 .live-workspace-drawer.is-fullscreen {
   flex: 1;
+  max-height: none;
   border-bottom: none;
   padding: 20px 24px;
 }

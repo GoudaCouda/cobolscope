@@ -490,4 +490,46 @@ describe("LiveWorkspace Sandbox & UnitLoader hooks", () => {
       );
     });
   });
+
+  it("automatically re-parses cached uploaded .cbl files when missing copybooks are uploaded later", async () => {
+    const unitLoader = createUnitLoader(document);
+    const mockPool = makeMockWorkerPool();
+
+    const controller = createLiveWorkspace({
+      toggleHostEl,
+      drawerHostEl,
+      unitLoader,
+      workerPool: mockPool.pool,
+      getBaseManifest: () => createBaseManifest({ demo_mode: true, wasm_enabled: true }),
+      applyWorkspaceDataset: vi.fn(),
+    });
+
+    await controller.enterSandbox();
+
+    const fileInput = drawerHostEl.querySelector<HTMLInputElement>('input[type="file"]:not([webkitdirectory])')!;
+    const progFile = {
+      name: "WAITCOPY.cbl",
+      text: async () => "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. WAITCOPY.",
+    } as unknown as File;
+    Object.defineProperty(fileInput, "files", { configurable: true, value: [progFile] });
+    fileInput.dispatchEvent(new Event("change"));
+
+    await vi.waitFor(() => {
+      expect(mockPool.parseBatch).toHaveBeenCalledTimes(1);
+    });
+
+    const copyFile = {
+      name: "LATECOPY.cpy",
+      text: async () => "       01  LATE-REC PIC X(4).",
+    } as unknown as File;
+    Object.defineProperty(fileInput, "files", { configurable: true, value: [copyFile] });
+    fileInput.dispatchEvent(new Event("change"));
+
+    await vi.waitFor(() => {
+      expect(mockPool.parseBatch).toHaveBeenCalledTimes(2);
+    });
+    const secondBatchMap = mockPool.parseBatch.mock.calls[1][0] as Map<string, string>;
+    expect(secondBatchMap.has("WAITCOPY.cbl")).toBe(true);
+    expect(secondBatchMap.has("LATECOPY.cpy")).toBe(true);
+  });
 });

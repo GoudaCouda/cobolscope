@@ -182,6 +182,7 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
   let sandboxCallBindings: CallBinding[] = [];
   let lastSandboxProgramId: string | undefined;
   const sandboxUnits = new Map<string, UnitPayload>();
+  const sandboxCobolSources = new Map<string, string>();
   const sandboxCopybooks: Record<string, string> = {};
   const baseUnitBackup = new Map<string, UnitPayload>();
 
@@ -219,6 +220,7 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
       tryBtn.className = "segmented-btn live-try-btn";
       tryBtn.dataset.liveMode = "sandbox";
       tryBtn.textContent = "Try Your Own Code";
+      tryBtn.title = "Run CobolScope on your own COBOL & copybooks in-browser via WASM";
       tryBtn.onclick = () => {
         void enterSandbox();
       };
@@ -401,8 +403,32 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
       }),
     );
 
+    let hasNewCopybook = false;
+    for (const [name, content] of fileMap.entries()) {
+      const lower = name.toLowerCase();
+      if (/\.(cbl|cob|cobol|pco|sqb)$/i.test(lower)) {
+        sandboxCobolSources.set(name, content);
+      } else if (/\.(cpy|copy)$/i.test(lower)) {
+        hasNewCopybook = true;
+      }
+    }
+
+    const batchInput = new Map<string, string>(fileMap);
+    if (hasNewCopybook && sandboxCobolSources.size > 0) {
+      for (const [cachedName, cachedSrc] of sandboxCobolSources.entries()) {
+        if (!batchInput.has(cachedName)) {
+          batchInput.set(cachedName, cachedSrc);
+        }
+      }
+    }
+
+    await runBatchOverMap(batchInput);
+  }
+
+  async function runBatchOverMap(batchInput: Map<string, string>): Promise<void> {
+    if (batchInput.size === 0) return;
     if (progressEl) {
-      progressEl.textContent = `0 / ${fileMap.size} files queued...`;
+      progressEl.textContent = `0 / ${batchInput.size} files queued...`;
     }
     if (jclNoticeEl) {
       jclNoticeEl.style.display = "none";
@@ -411,7 +437,7 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
 
     const mergedExistingCopybooks = mergeCopybooks(unitLoader.getCopybooks(), sandboxCopybooks);
     const batchResult = await workerPool.parseBatch(
-      fileMap,
+      batchInput,
       editorFormat,
       (done, total, currentFile) => {
         if (progressEl) {
@@ -423,12 +449,12 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
     );
 
     for (const [key, val] of Object.entries(batchResult.copybooks)) {
-      if (!(key in unitLoader.getCopybooks()) || key in sandboxCopybooks || !fileMap.has(key)) {
+      if (!(key in unitLoader.getCopybooks()) || key in sandboxCopybooks || !batchInput.has(key)) {
         sandboxCopybooks[key] = val;
       }
     }
-    // Ensure any newly uploaded copybook from fileMap is tracked in sandboxCopybooks
-    for (const [name, content] of fileMap.entries()) {
+    // Ensure any newly uploaded copybook from batchInput is tracked in sandboxCopybooks
+    for (const [name, content] of batchInput.entries()) {
       const base = name.replace(/\\/g, "/").split("/").pop() || name;
       if (/\.(cpy|copy)$/i.test(base)) {
         for (const existingKey of Object.keys(sandboxCopybooks)) {
@@ -449,7 +475,7 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
     let firstParsedProgramId: string | undefined;
     for (const [fileName, irJson] of batchResult.results.entries()) {
       const ir = JSON.parse(irJson) as CobolRsIr;
-      const src = fileMap.get(fileName) || "";
+      const src = batchInput.get(fileName) || sandboxCobolSources.get(fileName) || "";
       const adapted = adaptIrToUnitPayload(ir, src, fileName);
       if (Object.keys(effectiveCopybooks).length > 0) {
         adapted.unitPayload.copybook_sources = { ...effectiveCopybooks };
@@ -478,12 +504,18 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
     }
 
     if (batchResult.results.size === 0 && batchResult.errors.size === 0 && progressEl) {
-      progressEl.textContent = "0 / 0 COBOL programs found in selection.";
+      const copyCount = Object.keys(sandboxCopybooks).length;
+      progressEl.textContent =
+        copyCount > 0
+          ? `Copybook(s) saved (${copyCount} total). Drop or select a .cbl file to parse.`
+          : "0 / 0 COBOL programs found in selection.";
     }
 
     updateDownloadZipState();
     setStatus(
-      `Batch complete: ${batchResult.results.size} parsed, ${batchResult.errors.size} failed`,
+      batchResult.results.size === 0 && batchResult.errors.size === 0
+        ? `Saved ${Object.keys(sandboxCopybooks).length} copybook(s)`
+        : `Batch complete: ${batchResult.results.size} parsed, ${batchResult.errors.size} failed`,
       batchResult.errors.size > 0,
     );
 
@@ -528,7 +560,10 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
     formatSelect.onchange = () => {
       const val = formatSelect.value;
       editorFormat = val === "variable" || val === "tandem" ? val : "fixed";
-      if (sandboxActive && editorViewer) {
+      if (!sandboxActive) return;
+      if (sandboxCobolSources.size > 0) {
+        void runBatchOverMap(sandboxCobolSources);
+      } else if (editorViewer && editorViewer.getSource().trim().length > 0) {
         void parseSingleEditorSource(editorViewer.getSource(), activeEditorSourceName);
       }
     };
@@ -541,7 +576,10 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
     tolerantCheckbox.checked = ignoreSyntaxErrors;
     tolerantCheckbox.onchange = () => {
       ignoreSyntaxErrors = tolerantCheckbox.checked;
-      if (sandboxActive && editorViewer) {
+      if (!sandboxActive) return;
+      if (sandboxCobolSources.size > 0) {
+        void runBatchOverMap(sandboxCobolSources);
+      } else if (editorViewer && editorViewer.getSource().trim().length > 0) {
         void parseSingleEditorSource(editorViewer.getSource(), activeEditorSourceName);
       }
     };
@@ -645,6 +683,7 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
     fileInputEl.hidden = true;
     fileInputEl.onchange = () => {
       const files = fileInputEl?.files ? Array.from(fileInputEl.files) : [];
+      if (fileInputEl) fileInputEl.value = "";
       void handleUploadedFiles(files);
     };
 
@@ -654,6 +693,7 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
     folderInputEl.hidden = true;
     folderInputEl.onchange = () => {
       const files = folderInputEl?.files ? Array.from(folderInputEl.files) : [];
+      if (folderInputEl) folderInputEl.value = "";
       void handleUploadedFiles(files);
     };
 
