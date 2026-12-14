@@ -235,7 +235,7 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
         },
       },
       {
-        selector: "node.cluster-node, node[is_cluster]",
+        selector: "node.cluster-node, node[?is_cluster]",
         style: {
           label: "data(label)",
           "background-color": "#f8fafc",
@@ -260,10 +260,10 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
       { selector: "node.type-table_lookup", style: { "border-color": "#334155", "background-color": "#F1F5F9", color: "#0F172A" } },
       { selector: "node.type-initialization", style: { "border-color": "#2C5282", "background-color": "#EBF8FF", color: "#0F172A" } },
       { selector: "node.type-termination, node.terminal-node", style: { "border-color": "#4A5568", "background-color": "#F4F6F8", color: "#1E293B" } },
-      { selector: "node.type-error_handling, node[is_dead]", style: { "border-color": "#DC2626", "border-width": 2.5, "background-color": "#FEF2F2", color: "#991B1B" } },
+      { selector: "node.type-error_handling, node[?is_dead]", style: { "border-color": "#DC2626", "border-width": 2.5, "background-color": "#FEF2F2", color: "#991B1B" } },
       {
-        selector: "node.entry-point, node[is_entry], node[is_entry_point]",
-        style: { "border-width": 3.5 },
+        selector: "node.entry-point, node[?is_entry], node[?is_entry_point]",
+        style: { "border-width": 3.5, "border-color": "#0056B3", "background-color": "#EBF3FC", color: "#003875" },
       },
       {
         selector: "node:selected",
