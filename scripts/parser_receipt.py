@@ -37,8 +37,26 @@ def tool_version(command: list[str], cwd: Path | None = None) -> str:
     return subprocess.check_output(command, cwd=cwd, text=True).strip()
 
 
-def host_target(cwd: Path | None = None) -> str:
-    for line in tool_version(["rustc", "-vV"], cwd).splitlines():
+def cargo_environment() -> tuple[str, dict[str, str]]:
+    cargo = shutil.which("cargo")
+    rustc = shutil.which("rustc")
+    if cargo is None or rustc is None:
+        raise SystemExit("The Rust toolchain ('cargo' and 'rustc') must be on PATH.")
+    compiler = os.path.abspath(rustc)
+    # Use the same compiler for Cargo and the receipt, regardless of inherited
+    # Cargo settings. Empty wrapper settings explicitly disable Cargo wrappers.
+    env = dict(
+        os.environ,
+        RUSTC=compiler,
+        CARGO_BUILD_RUSTC=compiler,
+        RUSTC_WRAPPER="",
+        RUSTC_WORKSPACE_WRAPPER="",
+    )
+    return os.path.abspath(cargo), env
+
+
+def host_target(cwd: Path | None = None, *, rustc: str = "rustc") -> str:
+    for line in tool_version([rustc, "-vV"], cwd).splitlines():
         if line.startswith("host: "):
             return line.removeprefix("host: ")
     raise ValueError("rustc -vV did not report a host target")
@@ -92,10 +110,19 @@ def _file_hashes(files: list[Path]) -> dict[str, str]:
     return hashes
 
 
-def write_receipt(path: Path, source: Source, target: str, features: list[str], files: list[Path]) -> None:
+def write_receipt(
+    path: Path,
+    source: Source,
+    target: str,
+    features: list[str],
+    files: list[Path],
+    *,
+    rustc: str = "rustc",
+    cargo: str = "cargo",
+    optimizer_version: str | None = None,
+) -> None:
     """Atomically publish a receipt for the bytes in the final artifact paths."""
     lock = (source.path / "Cargo.lock").read_bytes()
-    optimizer = shutil.which("wasm-opt") if target == WASM_TARGET else None
     receipt = {
         "schema_version": SCHEMA_VERSION,
         "source": {
@@ -105,13 +132,13 @@ def write_receipt(path: Path, source: Source, target: str, features: list[str], 
             "override": source.override,
         },
         "lock_sha256": hashlib.sha256(lock).hexdigest(),
-        "rustc": tool_version(["rustc", "-vV"], source.path),
-        "cargo": tool_version(["cargo", "--version"], source.path),
+        "rustc": tool_version([rustc, "-vV"], source.path),
+        "cargo": tool_version([cargo, "--version"], source.path),
         "profile": "release",
         "target": target,
         "features": features,
         "wasm_bindgen": extract_wasm_bindgen_version(lock.decode("utf-8")) if target == WASM_TARGET else None,
-        "wasm_opt": tool_version([optimizer, "--version"]) if optimizer else None,
+        "wasm_opt": optimizer_version,
         "files": _file_hashes(files),
     }
     path.parent.mkdir(parents=True, exist_ok=True)

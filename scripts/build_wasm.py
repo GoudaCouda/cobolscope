@@ -12,9 +12,15 @@ import tarfile
 from pathlib import Path
 
 if __package__:
-    from .parser_receipt import WASM_TARGET, build_directory, extract_wasm_bindgen_version, publish_artifacts, write_receipt
+    from .parser_receipt import (
+        WASM_TARGET, build_directory, cargo_environment, extract_wasm_bindgen_version,
+        publish_artifacts, tool_version, write_receipt,
+    )
 else:
-    from parser_receipt import WASM_TARGET, build_directory, extract_wasm_bindgen_version, publish_artifacts, write_receipt
+    from parser_receipt import (
+        WASM_TARGET, build_directory, cargo_environment, extract_wasm_bindgen_version,
+        publish_artifacts, tool_version, write_receipt,
+    )
 
 ROOT = Path(__file__).resolve().parent.parent
 WASM_OUT_DIR = ROOT / "cobolscope" / "templates" / "assets" / "wasm"
@@ -67,7 +73,7 @@ def _installed_wasm_bindgen_version(exe_path: str) -> str | None:
     return match.group(1) if match else None
 
 
-def ensure_wasm_bindgen_cli(cargo: str, expected_version: str, install_root: Path) -> str:
+def ensure_wasm_bindgen_cli(cargo: str, expected_version: str, install_root: Path, env: dict[str, str]) -> str:
     """Ensure wasm-bindgen CLI matches expected_version from Cargo.lock."""
     exe = _find_wasm_bindgen_exe()
     installed_version = _installed_wasm_bindgen_version(exe) if exe else None
@@ -90,7 +96,7 @@ def ensure_wasm_bindgen_cli(cargo: str, expected_version: str, install_root: Pat
         "--target-dir",
         str(install_root / "target"),
     ]
-    subprocess.run(cmd, check=True)
+    subprocess.run(cmd, check=True, env=env)
 
     exe_name = "wasm-bindgen.exe" if os.name == "nt" else "wasm-bindgen"
     installed = install_root / "bin" / exe_name
@@ -112,12 +118,10 @@ def build_wasm(
     with build_directory(ROOT / "scripts" / "cobol-rs.rev", ROOT / "build" / "parser", source_dir, strict) as (
         source, target_dir
     ):
-        cargo = shutil.which("cargo")
-        if cargo is None:
-            raise SystemExit("Rust toolchain ('cargo') was not found on PATH.")
+        cargo, env = cargo_environment()
         lock = source.path / "Cargo.lock"
         bindgen_version = extract_wasm_bindgen_version(lock.read_text(encoding="utf-8"))
-        bindgen = ensure_wasm_bindgen_cli(cargo, bindgen_version, target_dir / "bindgen-cli")
+        bindgen = ensure_wasm_bindgen_cli(cargo, bindgen_version, target_dir / "bindgen-cli", env)
 
         print(f"Building cobol-rs WASM library from {source.path}...")
         subprocess.run(
@@ -126,6 +130,7 @@ def build_wasm(
                 "--target-dir", str(target_dir), "--features", "wasm", "--lib",
             ],
             cwd=source.path,
+            env=env,
             check=True,
         )
         wasm_bin = target_dir / WASM_TARGET / "release" / "cobol_rs.wasm"
@@ -145,7 +150,9 @@ def build_wasm(
                 raise SystemExit(f"Expected wasm-bindgen output at {output / name}")
         wasm_out_file = output / "cobol_rs_bg.wasm"
         wasm_opt = shutil.which("wasm-opt")
+        optimizer_version = None
         if wasm_opt:
+            optimizer_version = tool_version([wasm_opt, "--version"])
             print(f"Optimizing {wasm_out_file.name} with wasm-opt -Os...")
             subprocess.run(
                 [wasm_opt, "-Os", str(wasm_out_file), "-o", str(wasm_out_file)],
@@ -162,7 +169,10 @@ def build_wasm(
             if archive_path is not None:
                 created = package_wasm_archive(out_dir, archive_path)
                 print(f"Packaged WASM archive: {created} ({created.stat().st_size:,} bytes)")
-            write_receipt(receipt, source, WASM_TARGET, ["wasm"], staged)
+            write_receipt(
+                receipt, source, WASM_TARGET, ["wasm"], staged,
+                rustc=env["RUSTC"], cargo=cargo, optimizer_version=optimizer_version,
+            )
     return out_dir
 
 

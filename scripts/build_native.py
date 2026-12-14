@@ -10,9 +10,9 @@ import sys
 from pathlib import Path
 
 if __package__:
-    from .parser_receipt import build_directory, host_target, publish_artifacts, write_receipt
+    from .parser_receipt import build_directory, cargo_environment, host_target, publish_artifacts, write_receipt
 else:
-    from parser_receipt import build_directory, host_target, publish_artifacts, write_receipt
+    from parser_receipt import build_directory, cargo_environment, host_target, publish_artifacts, write_receipt
 
 ROOT = Path(__file__).resolve().parent.parent
 BIN_DIR = ROOT / "cobolscope" / "bin"
@@ -35,14 +35,16 @@ def stage_from_checkout(
     with build_directory(ROOT / "scripts" / "cobol-rs.rev", ROOT / "build" / "parser", source_dir, strict) as (
         source, target_dir
     ):
-        target = rust_target or os.environ.get("COBOLSCOPE_RUST_TARGET", "").strip() or host_target(source.path)
-        cargo = shutil.which("cargo")
-        if cargo is None:
-            raise SystemExit("Rust toolchain ('cargo') was not found on PATH.")
+        cargo, env = cargo_environment()
+        rustc = env["RUSTC"]
+        target = (
+            rust_target or os.environ.get("COBOLSCOPE_RUST_TARGET", "").strip() or host_target(source.path, rustc=rustc)
+        )
         print(f"Building cobol-rs release binary from {source.path} for {target}...")
         subprocess.run(
             [cargo, "build", "--release", "--locked", "--target", target, "--target-dir", str(target_dir)],
             cwd=source.path,
+            env=env,
             check=True,
         )
         release_bin = target_dir / target / "release" / exe_name(target)
@@ -54,7 +56,7 @@ def stage_from_checkout(
             shutil.copy2(release_bin, dest)
             if dest.suffix != ".exe":
                 dest.chmod(0o755)
-            write_receipt(receipt, source, target, [], [dest])
+            write_receipt(receipt, source, target, [], [dest], rustc=rustc, cargo=cargo)
     print(f"Staged native parser: {dest} ({dest.stat().st_size:,} bytes)")
     return dest
 

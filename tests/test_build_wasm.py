@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 import tarfile
 from pathlib import Path
@@ -62,9 +63,9 @@ def build_env(tmp_path, monkeypatch):
     monkeypatch.setattr(
         parser_receipt, "resolve", lambda pin, work, override, strict: Source(override, "a" * 40, True, True)
     )
-    monkeypatch.setattr(parser_receipt.shutil, "which", lambda tool: "cargo" if tool == "cargo" else None)
+    monkeypatch.setattr(parser_receipt.shutil, "which", {"cargo": "cargo", "rustc": "rustc"}.get)
     monkeypatch.setattr(parser_receipt, "tool_version", lambda command, cwd=None: "test tool 1.2.3")
-    monkeypatch.setattr(build_wasm, "ensure_wasm_bindgen_cli", lambda cargo, version, root: "wasm-bindgen")
+    monkeypatch.setattr(build_wasm, "ensure_wasm_bindgen_cli", lambda cargo, version, root, env: "wasm-bindgen")
     return source
 
 
@@ -77,10 +78,28 @@ def test_builds_use_fresh_locked_target_directories(kind, build_env, tmp_path, m
     stale.write_bytes(b"stale executable for another target")
     target_dirs = []
     monkeypatch.setenv("COBOLSCOPE_RUST_TARGET", target)
+    monkeypatch.setenv("RUSTC", "alternate-rustc")
+    monkeypatch.setenv("CARGO_BUILD_RUSTC", "cargo-configured-rustc")
+    tools = {"cargo": "cargo", "rustc": "selected-rustc"}
+    if kind == "wasm":
+        tools["wasm-opt"] = "selected-wasm-opt"
+    monkeypatch.setattr(parser_receipt.shutil, "which", tools.get)
 
-    def run(argv, *, cwd=None, check):
+    def version(argv, cwd=None):
+        return {
+            "cargo": "cargo 1.2.3",
+            "selected-rustc": "rustc 1.2.3",
+            "selected-wasm-opt": "wasm-opt version 7",
+        }[Path(argv[0]).name]
+
+    monkeypatch.setattr(parser_receipt, "tool_version", version)
+    monkeypatch.setattr(build_wasm, "tool_version", version)
+
+    def run(argv, *, cwd=None, check, env=None):
         assert check
-        if argv[0] == "cargo":
+        if Path(argv[0]).name == "cargo":
+            assert env["RUSTC"] == env["CARGO_BUILD_RUSTC"]
+            assert Path(env["RUSTC"]).name == "selected-rustc"
             assert cwd == build_env
             assert argv[1] == "build"
             assert "--locked" in argv and "--release" in argv
@@ -94,11 +113,15 @@ def test_builds_use_fresh_locked_target_directories(kind, build_env, tmp_path, m
             if kind == "wasm":
                 assert argv[argv.index("--features") + 1] == "wasm"
                 assert "--lib" in argv
-        else:
-            assert argv[0] == "wasm-bindgen"
+        elif argv[0] == "wasm-bindgen":
             out_dir = Path(argv[argv.index("--out-dir") + 1])
             (out_dir / "cobol_rs.js").write_bytes(b"new loader")
             (out_dir / "cobol_rs_bg.wasm").write_bytes(Path(argv[-1]).read_bytes())
+        else:
+            assert argv[0] == "selected-wasm-opt"
+            Path(argv[-1]).write_bytes(b"optimized module")
+            # Receipt metadata must describe the optimizer that actually ran.
+            del tools["wasm-opt"]
 
     monkeypatch.setattr(subprocess, "run", run)
     for _ in range(2):
@@ -106,11 +129,15 @@ def test_builds_use_fresh_locked_target_directories(kind, build_env, tmp_path, m
             staged = build_native.stage_from_checkout(build_env)
             assert staged.name == "cobol-rs"
         else:
+            tools["wasm-opt"] = "selected-wasm-opt"
             archive = tmp_path / "parser.tar.gz"
             out_dir = build_wasm.build_wasm(build_env, tmp_path / "wasm", archive)
             staged = out_dir / "cobol_rs_bg.wasm"
             assert (out_dir / "cobol_rs.js").read_bytes() == b"new loader"
-        assert staged.read_bytes() == b"new artifact"
+        receipt = json.loads((tmp_path / "build" / "provenance" / f"{kind}.json").read_text())
+        assert receipt["rustc"] == "rustc 1.2.3"
+        assert receipt["wasm_opt"] == ("wasm-opt version 7" if kind == "wasm" else None)
+        assert staged.read_bytes() == (b"optimized module" if kind == "wasm" else b"new artifact")
     assert len(set(target_dirs)) == 2
     assert all(not directory.exists() for directory in target_dirs)
     assert stale.read_bytes() == b"stale executable for another target"
