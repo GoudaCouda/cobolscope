@@ -1,17 +1,39 @@
 import type { CallGraphPayload, ParagraphLocation } from "../types/portal";
 import { escapeHtml } from "../utils/html";
+import { openLevel3FlowchartModal, type LinearStatement } from "./Level3FlowchartModal";
 import { createTabbedCodeHost, type TabbedCodeHost } from "./TabbedCodeHost";
 
 interface CyNodeData {
   id?: string;
   label?: string;
+  name?: string;
   is_cluster?: boolean;
+  is_clone?: boolean;
+  clone_index?: number;
+  clone_total?: number;
   section?: string;
+  type_label?: string;
+  lines?: string;
+  io_badge?: string;
+  node_type?: string;
+  is_entry?: boolean;
+  is_entry_point?: boolean;
+  is_terminal?: boolean;
+  is_exit?: boolean;
+  is_dead?: boolean;
   start_line?: number;
   end_line?: number;
   statement_count?: number;
   cyclomatic_complexity?: number;
   external_calls?: string[];
+  called_by?: string[];
+  successors?: string[];
+  source_field_ids?: string[];
+  target_field_ids?: string[];
+  is_cfg_eligible?: boolean;
+  cfg_eligibility_reason?: string;
+  cfg_elements?: Array<{ data?: Record<string, unknown>; classes?: string }>;
+  cfg_linear_statements?: LinearStatement[];
   [key: string]: unknown;
 }
 
@@ -64,6 +86,38 @@ export interface CallGraphView {
   toggleCodePane: () => void;
 }
 
+function formatRoutineLabel(ele: { data: () => CyNodeData }): string {
+  const d = ele.data() || {};
+  const lines: string[] = [];
+  const base = String(d.label || d.name || d.id || "");
+  if (d.is_clone) {
+    const totalStr = d.clone_total && d.clone_total > 1 ? `/${d.clone_total}` : "";
+    lines.push(`${base} [CLONE ${d.clone_index ?? 1}${totalStr}]`);
+  } else {
+    lines.push(base);
+  }
+  if (d.type_label) {
+    lines.push(`[${d.type_label}]`);
+  }
+  if (d.lines || d.cyclomatic_complexity !== undefined) {
+    lines.push(`${d.lines || ""} | CC:${d.cyclomatic_complexity ?? 1}`.replace(/^\s*\|\s*/, ""));
+  }
+  if (d.io_badge) {
+    lines.push(d.io_badge);
+  }
+  return lines.join("\n");
+}
+
+function formatFieldChips(ids: string[] | undefined, emptyText: string): string {
+  if (!Array.isArray(ids) || ids.length === 0) {
+    return `<span class="ngraph-empty-tag">${emptyText}</span>`;
+  }
+  return ids
+    .slice(0, 12)
+    .map((id) => `<span class="ngraph-dfg-tag">${escapeHtml(id.replace(/^[^_]+_L\d+_/, ""))}</span>`)
+    .join(" ") + (ids.length > 12 ? ` <span class="ngraph-empty-tag">+${ids.length - 12} more</span>` : "");
+}
+
 export function createCallGraphView(options: CallGraphViewOptions): CallGraphView {
   let cy: CyInstance | null = null;
   let graphCodeHost: TabbedCodeHost | null = null;
@@ -81,7 +135,10 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
             <option value="elk">ELK (Layered)</option>
             <option value="breadthfirst">Breadthfirst</option>
           </select>
+          <button type="button" id="ngraph-zoom-out" class="btn-secondary" style="padding:4px 8px;font-size:12px;" title="Zoom Out">−</button>
+          <button type="button" id="ngraph-zoom-in" class="btn-secondary" style="padding:4px 8px;font-size:12px;" title="Zoom In">+</button>
           <button type="button" id="ngraph-fit" class="btn-secondary" style="padding:4px 10px;font-size:12px;">Fit</button>
+          <button type="button" id="ngraph-zoom-reset" class="btn-secondary" style="padding:4px 8px;font-size:12px;" title="Reset 1:1">1:1</button>
           <button type="button" id="ngraph-toggle-code" class="btn-secondary" style="padding:4px 10px;font-size:12px;">Split Code (Alt+C)</button>
         </div>
       </div>
@@ -90,10 +147,12 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
           <div id="ngraph-cy" class="ngraph-cy"></div>
           <div id="ngraph-inspector" class="ngraph-inspector" style="display:none;"></div>
           <div id="ngraph-legend" class="ngraph-legend" aria-label="Call graph legend">
-            <span class="ngraph-legend-item"><span class="ngraph-legend-swatch is-entry"></span>Entry</span>
-            <span class="ngraph-legend-item"><span class="ngraph-legend-swatch is-routine"></span>Routine</span>
-            <span class="ngraph-legend-item"><span class="ngraph-legend-swatch is-exit"></span>Exit / Terminal</span>
-            <span class="ngraph-legend-item"><span class="ngraph-legend-swatch is-dead"></span>Unreachable</span>
+            <span class="ngraph-legend-item"><span class="ngraph-legend-swatch" style="background:#107C41;border-color:#107C41;"></span>File I/O</span>
+            <span class="ngraph-legend-item"><span class="ngraph-legend-swatch" style="background:#008272;border-color:#008272;"></span>DB / Subsystem</span>
+            <span class="ngraph-legend-item"><span class="ngraph-legend-swatch" style="background:#0056B3;border-color:#0056B3;"></span>Business Logic</span>
+            <span class="ngraph-legend-item"><span class="ngraph-legend-swatch" style="background:#1A365D;border-color:#1A365D;"></span>Main Driver</span>
+            <span class="ngraph-legend-item"><span class="ngraph-legend-swatch" style="background:#334155;border-color:#334155;"></span>Table Lookup</span>
+            <span class="ngraph-legend-item"><span class="ngraph-legend-swatch" style="background:#DC2626;border-color:#DC2626;"></span>Error Handling</span>
           </div>
         </div>
         <div class="ngraph-code-pane" id="ngraph-code-pane" style="display:none;">
@@ -109,8 +168,18 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
       </div>
     `;
 
-    document.getElementById("ngraph-fit")?.addEventListener("click", () => {
-      fitGraph();
+    document.getElementById("ngraph-fit")?.addEventListener("click", fitGraph);
+    document.getElementById("ngraph-zoom-in")?.addEventListener("click", () => {
+      if (cy && typeof cy.zoom === "function") cy.zoom(Math.min(3, cy.zoom() * 1.2));
+    });
+    document.getElementById("ngraph-zoom-out")?.addEventListener("click", () => {
+      if (cy && typeof cy.zoom === "function") cy.zoom(Math.max(0.08, cy.zoom() / 1.2));
+    });
+    document.getElementById("ngraph-zoom-reset")?.addEventListener("click", () => {
+      if (cy && typeof cy.zoom === "function") {
+        cy.zoom(1);
+        cy.center();
+      }
     });
     document.getElementById("ngraph-engine")?.addEventListener("change", (e) => {
       currentEngine = (e.target as HTMLSelectElement).value || "dagre";
@@ -148,98 +217,80 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
         style: {
           "background-color": "#ffffff",
           "border-color": "#94a3b8",
-          "border-width": 1.5,
+          "border-width": 2,
           color: "#0f172a",
-          label: "data(label)",
+          label: formatRoutineLabel,
           "font-size": 11,
-          "font-family": "ui-monospace, SFMono-Regular, Menlo, monospace",
+          "font-weight": "600",
+          "font-family": "-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif",
           "text-valign": "center",
           "text-halign": "center",
           shape: "round-rectangle",
           width: "label",
-          height: 28,
-          padding: "10px",
+          height: "label",
+          padding: "14px",
           "text-wrap": "wrap",
-          "text-max-width": 160,
+          "text-max-width": 200,
+          "z-index": 10,
         },
       },
       {
-        selector: "node[is_cluster]",
+        selector: "node.cluster-node, node[is_cluster]",
         style: {
+          label: "data(label)",
           "background-color": "#f8fafc",
+          "background-opacity": 0.45,
           "border-color": "#cbd5e1",
           "border-style": "dashed",
           "text-valign": "top",
-          "text-margin-y": -6,
-          "font-weight": 700,
-          "font-size": 11,
+          "text-margin-y": 8,
+          "font-weight": "700",
+          "font-size": 12,
           padding: "18px",
+          "z-index": 1,
         },
       },
+      { selector: "node.type-file_io", style: { "border-color": "#107C41", "background-color": "#F2F9F4" } },
+      { selector: "node.type-database_io", style: { "border-color": "#008272", "background-color": "#F0FDFB" } },
+      { selector: "node.type-business_logic", style: { "border-color": "#0056B3", "background-color": "#EBF3FC" } },
+      { selector: "node.type-main_driver", style: { "border-color": "#1A365D", "background-color": "#EBF4FF" } },
+      { selector: "node.type-table_lookup", style: { "border-color": "#334155", "background-color": "#F1F5F9" } },
+      { selector: "node.type-initialization", style: { "border-color": "#2C5282", "background-color": "#EBF8FF" } },
+      { selector: "node.type-termination, node.terminal-node", style: { "border-color": "#4A5568", "background-color": "#F4F6F8" } },
+      { selector: "node.type-error_handling, node[is_dead]", style: { "border-color": "#DC2626", "border-width": 2.5, "background-color": "#FEF2F2", color: "#991B1B" } },
+      { selector: "node[fill_color]", style: { "background-color": "data(fill_color)" } },
+      { selector: "node[color]", style: { "border-color": "data(color)" } },
+      { selector: "node[text_color]", style: { color: "data(text_color)" } },
       {
-        selector: "node[is_exit], node[is_error_trap], node[is_terminal]",
-        style: { "border-color": "#d97706", "background-color": "#fffbeb" },
-      },
-      {
-        selector: "node[node_type = 'entry'], node[is_entry], node[is_entry_point]",
-        style: { "border-color": "#16a34a", "border-width": 2.5, "background-color": "#f0fdf4" },
-      },
-      {
-        selector: "node[is_dead]",
-        style: { "border-color": "#dc2626", "border-style": "dotted", "background-color": "#fef2f2" },
-      },
-      {
-        selector: "node[fill_color]",
-        style: {
-          "background-color": "data(fill_color)",
-        },
-      },
-      {
-        selector: "node[color]",
-        style: {
-          "border-color": "data(color)",
-        },
-      },
-      {
-        selector: "node[text_color]",
-        style: {
-          color: "data(text_color)",
-        },
+        selector: "node.entry-point, node[is_entry], node[is_entry_point]",
+        style: { "border-color": "#0056B3", "border-width": 3, "background-color": "#EBF3FC", color: "#003875" },
       },
       {
         selector: "node:selected",
-        style: { "border-color": "#0056b3", "border-width": 3, "background-color": "#ebf3fc" },
+        style: { "border-color": "#F59E0B", "border-width": 3.5, "z-index": 50 },
       },
       {
         selector: "edge",
         style: {
-          width: 1.6,
+          width: 1.8,
           "line-color": "#94a3b8",
           "target-arrow-color": "#94a3b8",
           "target-arrow-shape": "triangle",
           "curve-style": "bezier",
-          "arrow-scale": 0.85,
+          "arrow-scale": 0.9,
         },
       },
       {
         selector: "edge[edge_type = 'FALLTHROUGH']",
-        style: {
-          "line-style": "dashed",
-          "line-color": "#cbd5e1",
-          "target-arrow-color": "#cbd5e1",
-        },
+        style: { "line-style": "dashed", "line-color": "#cbd5e1", "target-arrow-color": "#cbd5e1" },
       },
       {
         selector: "edge[edge_type = 'DYNAMIC']",
-        style: {
-          "line-style": "dashed",
-          "line-color": "#6366f1",
-          "target-arrow-color": "#6366f1",
-        },
+        style: { "line-style": "dashed", "line-color": "#6366f1", "target-arrow-color": "#6366f1" },
       },
       {
         selector: "edge.highlighted",
-        style: { width: 2.6, "line-color": "#0056b3", "target-arrow-color": "#0056b3", "z-index": 20 },
+        style: { width: 2.8, "line-color": "#0056b3", "target-arrow-color": "#0056b3", "z-index": 35 },
       },
       {
         selector: ".dimmed",
@@ -281,6 +332,24 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
     return cy;
   }
 
+  function selectRoutine(routineName: string): boolean {
+    if (!cy || !routineName) return false;
+    const target = String(routineName).toUpperCase().trim();
+    const match = cy
+      .nodes()
+      .filter((n) => {
+        const lbl = String(n.data("label") || n.data("name") || n.id() || "").toUpperCase().trim();
+        return lbl === target || String(n.id()).toUpperCase().endsWith(`:${target}`);
+      })
+      .first();
+    if (match && (match.length === undefined || match.length > 0)) {
+      focusNode(match);
+      cy.center(match);
+      return true;
+    }
+    return false;
+  }
+
   function focusNode(node: CyNode): void {
     if (!cy || !node) return;
     cy.elements().addClass("dimmed").removeClass("highlighted");
@@ -296,22 +365,45 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
         .filter((c) => progIds.has(c))
         .map((c) => `<button type="button" class="conn-pill ngraph-ext-call" data-prog="${escapeHtml(c)}">Open ${escapeHtml(c)}</button>`)
         .join(" ");
+      const callers = Array.isArray(d.called_by) ? d.called_by : [];
+      const successors = Array.isArray(d.successors) ? d.successors : [];
+      const callerTags = callers.length
+        ? callers.map((c) => `<button type="button" class="conn-pill ngraph-jump-routine" data-routine="${escapeHtml(c)}">${escapeHtml(c)}</button>`).join(" ")
+        : '<span class="ngraph-empty-tag">None</span>';
+      const succTags = successors.length
+        ? successors.map((s) => `<button type="button" class="conn-pill ngraph-jump-routine" data-routine="${escapeHtml(s)}">${escapeHtml(s)}</button>`).join(" ")
+        : '<span class="ngraph-empty-tag">None</span>';
+      const hasFlowData = Boolean(
+        (d.is_cfg_eligible && Array.isArray(d.cfg_elements) && d.cfg_elements.length > 0) ||
+          (Array.isArray(d.cfg_linear_statements) && d.cfg_linear_statements.length > 0),
+      );
 
       insp.innerHTML = `
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
-          <strong style="font-family:monospace;font-size:13px;">${escapeHtml(d.label || d.id)}</strong>
+        <div class="ngraph-insp-head">
+          <div>
+            <strong style="font-family:monospace;font-size:13px;">${escapeHtml(d.label || d.id)}</strong>
+            <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px;">
+              ${d.is_entry_point || d.is_entry ? '<span class="ngraph-badge-entry">Program Entry</span>' : ""}
+              ${d.type_label ? `<span class="ngraph-badge-type">${escapeHtml(d.type_label)}</span>` : ""}
+            </div>
+          </div>
           <button type="button" id="ngraph-insp-close" class="btn-secondary" style="padding:2px 6px;font-size:11px;">×</button>
         </div>
-        <div style="font-size:11px;color:var(--text-secondary);display:flex;gap:10px;flex-wrap:wrap;margin-bottom:6px;">
+        <div class="ngraph-insp-meta">
           ${d.section ? `<span>Section: <b>${escapeHtml(d.section)}</b></span>` : ""}
           ${d.start_line ? `<span>Lines: <b>${d.start_line}-${d.end_line || d.start_line}</b></span>` : ""}
           ${d.statement_count !== undefined ? `<span>Stmts: <b>${d.statement_count}</b></span>` : ""}
           ${d.cyclomatic_complexity !== undefined ? `<span>CC: <b>${d.cyclomatic_complexity}</b></span>` : ""}
         </div>
-        <div style="display:flex;gap:6px;flex-wrap:wrap;">
-          ${d.start_line ? '<button type="button" class="btn-secondary" id="ngraph-insp-code" style="padding:3px 8px;font-size:11px;">View Routine Code</button>' : ""}
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
+          ${d.start_line ? '<button type="button" class="btn-secondary" id="ngraph-insp-code" style="padding:3px 8px;font-size:11px;">Source Code</button>' : ""}
+          ${hasFlowData ? '<button type="button" class="btn-primary" id="ngraph-insp-flow" style="padding:3px 8px;font-size:11px;">Logic Flowchart</button>' : ""}
           ${callButtons}
         </div>
+        <div class="ngraph-insp-sec"><span class="ngraph-insp-lbl">Invoked By:</span> ${callerTags}</div>
+        <div class="ngraph-insp-sec"><span class="ngraph-insp-lbl">Calls:</span> ${succTags}</div>
+        <div class="ngraph-insp-sec"><span class="ngraph-insp-lbl">Reads:</span> ${formatFieldChips(d.source_field_ids, "None")}</div>
+        <div class="ngraph-insp-sec"><span class="ngraph-insp-lbl">Writes:</span> ${formatFieldChips(d.target_field_ids, "None")}</div>
       `;
       insp.style.display = "block";
       document.getElementById("ngraph-insp-close")?.addEventListener("click", () => {
@@ -321,6 +413,12 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
         btn.addEventListener("click", () => {
           const target = (btn as HTMLElement).dataset.prog;
           if (target) options.onSelectProgram(target);
+        });
+      });
+      insp.querySelectorAll(".ngraph-jump-routine").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const routine = (btn as HTMLElement).dataset.routine;
+          if (routine) selectRoutine(routine);
         });
       });
       document.getElementById("ngraph-insp-code")?.addEventListener("click", () => {
@@ -334,6 +432,9 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
             badgeText: `[ROUTINE] ${d.label || d.id || ""}`,
           });
         }
+      });
+      document.getElementById("ngraph-insp-flow")?.addEventListener("click", () => {
+        openLevel3FlowchartModal(d);
       });
     }
 
@@ -394,7 +495,7 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
       const normalizedNodes: CyNodeData[] = Array.isArray(rawNodes)
         ? (rawNodes as CyNodeData[])
         : rawNodes && typeof rawNodes === "object"
-          ? (Object.values(rawNodes as Record<string, CyNodeData>))
+          ? Object.values(rawNodes as Record<string, CyNodeData>)
           : [];
       const paraLocs: Record<string, ParagraphLocation> = {};
       normalizedNodes.forEach((n) => {
@@ -446,22 +547,6 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
       runLayout();
       return true;
     },
-    selectRoutine(routineName) {
-      if (!cy || !routineName) return false;
-      const target = String(routineName).toUpperCase().trim();
-      const match = cy
-        .nodes()
-        .filter((n) => {
-          const lbl = String(n.data("label") || n.id() || "").toUpperCase().trim();
-          return lbl === target || String(n.id()).toUpperCase().endsWith(`:${target}`);
-        })
-        .first();
-      if (match && (match.length === undefined || match.length > 0)) {
-        focusNode(match);
-        cy.center(match);
-        return true;
-      }
-      return false;
-    },
+    selectRoutine,
   };
 }

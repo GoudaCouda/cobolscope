@@ -1,6 +1,7 @@
 import type { DataDictionaryPayload, DictionaryRow } from "../types/portal";
 import { escapeHtml } from "../utils/html";
 import { createTabbedCodeHost, type TabbedCodeHost } from "./TabbedCodeHost";
+import { decodeSampleFieldValue } from "./SampleRecordDecoder";
 
 export interface DataDictionaryViewOptions {
   onJumpToRoutine?: (routine: string, section: string) => void;
@@ -70,6 +71,7 @@ export function createDataDictionaryView(
           <input type="search" id="ndict-search" class="ndict-input" placeholder="Filter fields, paths, routines..." autocomplete="off" />
           <select id="ndict-section" class="ndict-select"><option value="ALL">All Sections</option></select>
           <select id="ndict-type" class="ndict-select"><option value="ALL">All Types</option></select>
+          <button type="button" id="ndict-sample-toggle" class="btn-secondary" title="Paste a raw record line (e.g. from SDSF) to decode fields live">Sample Decoder</button>
           <div class="ndict-export-wrap" id="ndict-export-wrap">
             <button type="button" id="ndict-export-btn" class="btn-secondary ndict-export-btn" aria-haspopup="true" aria-expanded="false">Export &#9662;</button>
             <div class="ndict-export-menu" id="ndict-export-menu" hidden>
@@ -79,6 +81,15 @@ export function createDataDictionaryView(
             </div>
           </div>
         </div>
+      </div>
+      <div class="ndict-record-bar" id="ndict-record-bar" hidden>
+        <span class="ndict-record-title" id="ndict-record-title"></span>
+        <span class="ndict-record-meta" id="ndict-record-meta"></span>
+      </div>
+      <div class="ndict-sample-bar" id="ndict-sample-bar" hidden>
+        <input type="text" id="ndict-sample-input" class="ndict-sample-input" placeholder="Paste raw record line (e.g. from SDSF) to decode fields live..." autocomplete="off" spellcheck="false" />
+        <span class="ndict-sample-len" id="ndict-sample-len">0 B</span>
+        <button type="button" id="ndict-sample-clear" class="btn-secondary" style="padding:3px 8px;font-size:11px;">Clear</button>
       </div>
       <div class="ndict-workspace">
         <div class="ndict-table-wrap" id="ndict-table-wrap">
@@ -92,6 +103,7 @@ export function createDataDictionaryView(
                 <th class="ndict-zone-gap" style="width:136px;text-align:center;">Type</th>
                 <th style="width:120px;">Picture</th>
                 <th style="width:90px;">Usage</th>
+                <th class="ndict-zone-gap" id="ndict-th-sample" hidden>Sample Value</th>
                 <th class="ndict-zone-gap">Where-Used</th>
               </tr>
             </thead>
@@ -149,6 +161,27 @@ export function createDataDictionaryView(
       }
     });
 
+    document.getElementById("ndict-sample-toggle")?.addEventListener("click", () => {
+      const bar = document.getElementById("ndict-sample-bar");
+      if (!bar) return;
+      bar.hidden = !bar.hidden;
+      if (!bar.hidden) {
+        (document.getElementById("ndict-sample-input") as HTMLInputElement | null)?.focus();
+      }
+    });
+    document.getElementById("ndict-sample-input")?.addEventListener("input", () => {
+      const inp = document.getElementById("ndict-sample-input") as HTMLInputElement | null;
+      const badge = document.getElementById("ndict-sample-len");
+      if (badge) badge.textContent = `${inp?.value.length || 0} B`;
+      renderRows();
+    });
+    document.getElementById("ndict-sample-clear")?.addEventListener("click", () => {
+      const inp = document.getElementById("ndict-sample-input") as HTMLInputElement | null;
+      const badge = document.getElementById("ndict-sample-len");
+      if (inp) inp.value = "";
+      if (badge) badge.textContent = "0 B";
+      renderRows();
+    });
     document.getElementById("ndict-export-xlsx")?.addEventListener("click", exportXlsx);
     document.getElementById("ndict-export-cpy")?.addEventListener("click", exportCopybook);
     document.getElementById("ndict-export-csv")?.addEventListener("click", exportCsv);
@@ -264,6 +297,20 @@ export function createDataDictionaryView(
       const hay = `${r.name || ""} ${r.qualified_name || ""} ${(r.references || []).join(" ")}`.toUpperCase();
       return hay.includes(q);
     });
+
+    const recBar = document.getElementById("ndict-record-bar");
+    const recTitle = document.getElementById("ndict-record-title");
+    const recMeta = document.getElementById("ndict-record-meta");
+    if (recBar) {
+      if (sec !== "ALL" && filteredRows.length > 0) {
+        const maxEnd = filteredRows.reduce((acc, r) => Math.max(acc, Number(r.end_pos) || 0), 0);
+        recBar.hidden = false;
+        if (recTitle) recTitle.textContent = sec;
+        if (recMeta) recMeta.textContent = `${filteredRows.length} fields${maxEnd > 0 ? ` · ${maxEnd} bytes max span` : ""}`;
+      } else {
+        recBar.hidden = true;
+      }
+    }
     renderRows();
   }
 
@@ -333,6 +380,16 @@ export function createDataDictionaryView(
           .join("") + (refs.length > 6 ? `<span class="ndict-more">+${refs.length - 6}</span>` : "")
       : '<span style="color:var(--text-muted)">—</span>';
 
+    const sampleRaw = (document.getElementById("ndict-sample-input") as HTMLInputElement | null)?.value || "";
+    const thSample = document.getElementById("ndict-th-sample");
+    if (thSample) thSample.hidden = sampleRaw.length === 0;
+    let sampleCellHtml = "";
+    if (sampleRaw.length > 0) {
+      const dec = decodeSampleFieldValue(r, sampleRaw);
+      const badge88 = dec.matched88 ? ` <span class="ndict-badge badge-value">${escapeHtml(dec.matched88)}</span>` : "";
+      sampleCellHtml = `<td class="ndict-zone-gap ndict-sample-cell"><code>${escapeHtml(dec.display)}</code>${badge88}</td>`;
+    }
+
     tr.innerHTML = `
       <td style="text-align:center;"><span class="ndict-lvl">${String(r.level || 0).padStart(2, "0")}</span></td>
       <td class="tree-cell-td">${buildTreeCellHtml(r, badges)}</td>
@@ -341,6 +398,7 @@ export function createDataDictionaryView(
       <td class="ndict-zone-gap" style="text-align:center;">${typeHtml}</td>
       <td style="font-family:monospace;font-size:11px;">${escapeHtml(r.pic || "—")}</td>
       <td style="font-family:monospace;font-size:11px;color:var(--text-muted);">${escapeHtml(r.usage || "")}</td>
+      ${sampleCellHtml}
       <td class="ndict-zone-gap"><div class="ndict-refs">${refsHtml}</div></td>
     `;
 
