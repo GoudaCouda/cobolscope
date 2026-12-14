@@ -1,0 +1,1613 @@
+[
+  {
+    "kind": "artifact",
+    "key": "cache",
+    "owner": "CobolScope native adapters",
+    "consumer": "Cold, warm and incremental generation",
+    "disposition": "Retain cache correctness. Reassess cache index and cached parser IR or artifacts.",
+    "evidence": "cobolscope/cache/manager.py, tests/test_cache.py, tests/test_batch_caching.py",
+    "status": "established"
+  },
+  {
+    "kind": "artifact",
+    "key": "cfg",
+    "owner": "CobolScope analysis",
+    "consumer": "CLI procedure flow analysis",
+    "disposition": "Retain procedure flow facts. Review JSON and Cytoscape stdout, Cytoscape direct file output and the per-paragraph JSON map from all-procedure mode.",
+    "evidence": "cobolscope/cli.py::main, cobolscope/pipeline/engine.py::_generate_artifacts, tests/test_cfg.py",
+    "status": "established"
+  },
+  {
+    "kind": "artifact",
+    "key": "demo-seo",
+    "owner": "CobolScope TypeScript portal",
+    "consumer": "Public demo crawlers",
+    "disposition": "Review robots.txt, sitemap.xml and llms.txt with the public demo workflow.",
+    "evidence": "cobolscope/pipeline/engine.py::_write_demo_seo_files, tests/test_wasm_staging.py",
+    "status": "experimental"
+  },
+  {
+    "kind": "artifact",
+    "key": "dictionary",
+    "owner": "CobolScope analysis and native exports",
+    "consumer": "Dictionary readers, spreadsheets and portal",
+    "disposition": "Review Markdown (markdown/md), HTML, field CSV, record CSV, reconstructed copybook, XLSX and JSON individually. File mappings come from experimental portfolio linkage.",
+    "evidence": "cobolscope/pipeline/engine.py::_generate_artifacts, tests/test_data_dictionary.py, tests/test_candidate2_portfolio_lineage.py",
+    "status": "established"
+  },
+  {
+    "kind": "artifact",
+    "key": "graph",
+    "owner": "CobolScope analysis and portal",
+    "consumer": "Graph readers and visualization tools",
+    "disposition": "Retain graph facts. Review HTML, Cytoscape, SVG, DOT and JSON exports and the rules that alter them.",
+    "evidence": "cobolscope/pipeline/engine.py::_generate_artifacts, tests/test_call_graph.py",
+    "status": "established"
+  },
+  {
+    "kind": "artifact",
+    "key": "ir",
+    "owner": "cobol-rs language facts and CobolScope product projections",
+    "consumer": "Model hydration and CLI JSON consumers",
+    "disposition": "Use typed parser results in-process and review raw IR files, batch per-program IR and hydrated JSON printed to stdout.",
+    "evidence": "cobolscope/pipeline/engine.py::execute, cobolscope/cli.py::main, tests/test_pipeline_engine.py",
+    "status": "established"
+  },
+  {
+    "kind": "artifact",
+    "key": "jcl",
+    "owner": "CobolScope JCL capability review",
+    "consumer": "Job viewers and portfolio linking",
+    "disposition": "Review parsed job IR, job graph JSON, source snapshots and job units.",
+    "evidence": "cobolscope/pipeline/engine.py::execute, tests/test_jcl_batch_portal.py",
+    "status": "experimental"
+  },
+  {
+    "kind": "artifact",
+    "key": "native-parser",
+    "owner": "CobolScope build and release",
+    "consumer": "Python CLI parser bridge and packaged installs",
+    "disposition": "Verify the bundled executable and replace it with the qualified native build path.",
+    "evidence": "scripts/build_native.py, setup.py, tests/test_parser_runner_native.py",
+    "status": "retirement candidate"
+  },
+  {
+    "kind": "artifact",
+    "key": "portal",
+    "owner": "CobolScope native adapters and TypeScript portal",
+    "consumer": "Offline portal recipients",
+    "disposition": "Retain index.html, manifest.json, local assets and script-loaded unit data. Review experimental job, portfolio and subsystem sections.",
+    "evidence": "cobolscope/pipeline/engine.py::execute, cobolscope/portal.py::generate_portal, tests/test_portal.py, tests/test_jcl_batch_portal.py",
+    "status": "established"
+  },
+  {
+    "kind": "artifact",
+    "key": "portfolio",
+    "owner": "CobolScope portfolio capability review",
+    "consumer": "Portal lineage, blast radius and dictionary file mappings",
+    "disposition": "Review manifest lineage and compact portfolio_graph.json and portfolio_graph.js exports.",
+    "evidence": "cobolscope/pipeline/engine.py::execute, tests/test_candidate4_blast_radius_and_store.py",
+    "status": "experimental"
+  },
+  {
+    "kind": "artifact",
+    "key": "python-distribution",
+    "owner": "CobolScope build and release",
+    "consumer": "Wheel and source distribution installers",
+    "disposition": "Archive reproducible reference packages and replace product distributions.",
+    "evidence": "setup.py, MANIFEST.in",
+    "status": "retirement candidate"
+  },
+  {
+    "kind": "artifact",
+    "key": "reachability",
+    "owner": "CobolScope analysis",
+    "consumer": "CLI reachability users and transition consumers",
+    "disposition": "Retain pushdown results. Review JSON export and optional transition output.",
+    "evidence": "cobolscope/pipeline/engine.py::_generate_artifacts, tests/test_reachability.py",
+    "status": "established"
+  },
+  {
+    "kind": "artifact",
+    "key": "rules",
+    "owner": "CobolScope configuration capability review",
+    "consumer": "CLI users configuring analysis",
+    "disposition": "Review generated cobolscope-rules.yaml templates and inferred overrides.",
+    "evidence": "cobolscope/cli.py::main, tests/test_rules.py",
+    "status": "experimental"
+  },
+  {
+    "kind": "artifact",
+    "key": "source",
+    "owner": "CobolScope native adapters and TypeScript portal",
+    "consumer": "Source and copybook inspection",
+    "disposition": "Preserve local source snapshots and copybook inspection. Review source text copies and copybooks.js representation.",
+    "evidence": "cobolscope/pipeline/engine.py::_generate_artifacts, cobolscope/pipeline/engine.py::execute, tests/test_candidate5_pic_and_code_viewer.py",
+    "status": "established"
+  },
+  {
+    "kind": "artifact",
+    "key": "wasm",
+    "owner": "CobolScope WASM adapter",
+    "consumer": "Optional portal worker and live workspace",
+    "disposition": "Qualify matching cobol_rs.js and cobol_rs_bg.wasm, staged assets and the distributable archive.",
+    "evidence": "scripts/build_wasm.py, cobolscope/wasm_assets.py, tests/test_build_wasm.py, tests/test_wasm_portal_e2e.py",
+    "status": "established"
+  },
+  {
+    "kind": "flag",
+    "key": "--asset-mode",
+    "owner": "CobolScope native CLI",
+    "consumer": "Reference harnesses and advanced CLI users setting asset mode",
+    "disposition": "Review the underlying behavior independently of the hidden option spelling.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "retirement candidate"
+  },
+  {
+    "kind": "flag",
+    "key": "--cache-dir",
+    "owner": "CobolScope native CLI",
+    "consumer": "Local CLI users configuring cache dir",
+    "disposition": "Custom directory for AST and artifact cache (default: <output>/.cache). Review command spelling during the native CLI migration.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "established"
+  },
+  {
+    "kind": "flag",
+    "key": "--call-graph",
+    "owner": "CobolScope native CLI",
+    "consumer": "Local CLI users configuring generate graph",
+    "disposition": "Generate procedure call graph visualization. Review command spelling during the native CLI migration.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "established"
+  },
+  {
+    "kind": "flag",
+    "key": "--cfg",
+    "owner": "CobolScope native CLI",
+    "consumer": "Local CLI users configuring cfg target",
+    "disposition": "Generate intra-procedural CFG for a specific paragraph (or 'all'). Review command spelling during the native CLI migration.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "established"
+  },
+  {
+    "kind": "flag",
+    "key": "--cfg-format",
+    "owner": "CobolScope native CLI",
+    "consumer": "Reference harnesses and advanced CLI users setting cfg format",
+    "disposition": "Review the underlying behavior independently of the hidden option spelling.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "retirement candidate"
+  },
+  {
+    "kind": "flag",
+    "key": "--clear-cache",
+    "owner": "CobolScope native CLI",
+    "consumer": "Local CLI users configuring clear cache",
+    "disposition": "Purge cache before execution. Review command spelling during the native CLI migration.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "established"
+  },
+  {
+    "kind": "flag",
+    "key": "--clone-mode",
+    "owner": "CobolScope native CLI",
+    "consumer": "Reference harnesses and advanced CLI users setting clone mode",
+    "disposition": "Review the underlying behavior independently of the hidden option spelling.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "retirement candidate"
+  },
+  {
+    "kind": "flag",
+    "key": "--clone-threshold",
+    "owner": "CobolScope native CLI",
+    "consumer": "Reference harnesses and advanced CLI users setting clone threshold",
+    "disposition": "Review the underlying behavior independently of the hidden option spelling.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "retirement candidate"
+  },
+  {
+    "kind": "flag",
+    "key": "--cluster",
+    "owner": "CobolScope native CLI",
+    "consumer": "Reference harnesses and advanced CLI users setting enable clustering",
+    "disposition": "Review the underlying behavior independently of the hidden option spelling.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "retirement candidate"
+  },
+  {
+    "kind": "flag",
+    "key": "--cluster-mode",
+    "owner": "CobolScope native CLI",
+    "consumer": "Local CLI users configuring cluster mode",
+    "disposition": "Clustering hierarchy: none, auto, sections, semantic (default: none). Review command spelling during the native CLI migration.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "established"
+  },
+  {
+    "kind": "flag",
+    "key": "--copybook-dir",
+    "owner": "CobolScope native CLI",
+    "consumer": "Local CLI users configuring copybook dirs",
+    "disposition": "Directory containing copybooks to resolve (repeatable). Review command spelling during the native CLI migration.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "established"
+  },
+  {
+    "kind": "flag",
+    "key": "--copybook-ext",
+    "owner": "CobolScope native CLI",
+    "consumer": "Reference harnesses and advanced CLI users setting copybook exts",
+    "disposition": "Review the underlying behavior independently of the hidden option spelling.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "retirement candidate"
+  },
+  {
+    "kind": "flag",
+    "key": "--demo",
+    "owner": "CobolScope native CLI",
+    "consumer": "Opt-in browser preview and demo operators",
+    "disposition": "Enable interactive public demo toolbar in generated portals (implies --enable-wasm). Revalidate against the pinned browser parser.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "established"
+  },
+  {
+    "kind": "flag",
+    "key": "--detailed-nodes",
+    "owner": "CobolScope native CLI",
+    "consumer": "Reference harnesses and advanced CLI users setting detailed nodes",
+    "disposition": "Review the underlying behavior independently of the hidden option spelling.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "retirement candidate"
+  },
+  {
+    "kind": "flag",
+    "key": "--dict",
+    "owner": "CobolScope native CLI",
+    "consumer": "Local CLI users configuring generate dictionary",
+    "disposition": "Generate comprehensive data dictionary. Review command spelling during the native CLI migration.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "established"
+  },
+  {
+    "kind": "flag",
+    "key": "--dict-format",
+    "owner": "CobolScope native CLI",
+    "consumer": "Local CLI users configuring dict format",
+    "disposition": "Data dictionary format: markdown, html, csv, record_csv, copybook, xlsx, json (default: inferred from -o or markdown). Review command spelling during the native CLI migration.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "established"
+  },
+  {
+    "kind": "flag",
+    "key": "--dictionary",
+    "owner": "CobolScope native CLI",
+    "consumer": "Local CLI users configuring generate dictionary",
+    "disposition": "Generate comprehensive data dictionary. Review command spelling during the native CLI migration.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "established"
+  },
+  {
+    "kind": "flag",
+    "key": "--disentangle",
+    "owner": "CobolScope native CLI",
+    "consumer": "Local CLI users configuring disentangle",
+    "disposition": "Disentangle high-degree hubs using reference stubs (section, caller). Review command spelling during the native CLI migration.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "established"
+  },
+  {
+    "kind": "flag",
+    "key": "--enable-cloning",
+    "owner": "CobolScope native CLI",
+    "consumer": "Reference harnesses and advanced CLI users setting enable cloning",
+    "disposition": "Review the underlying behavior independently of the hidden option spelling.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "retirement candidate"
+  },
+  {
+    "kind": "flag",
+    "key": "--enable-wasm",
+    "owner": "CobolScope native CLI",
+    "consumer": "Opt-in browser preview and demo operators",
+    "disposition": "Bundle opt-in browser WASM live workspace assets into generated portals. Revalidate against the pinned browser parser.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "established"
+  },
+  {
+    "kind": "flag",
+    "key": "--format",
+    "owner": "CobolScope native CLI",
+    "consumer": "Local CLI users configuring format",
+    "disposition": "COBOL source format: FIXED, TANDEM, VARIABLE (default: FIXED). Review command spelling during the native CLI migration.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "established"
+  },
+  {
+    "kind": "flag",
+    "key": "--graph",
+    "owner": "CobolScope native CLI",
+    "consumer": "Local CLI users configuring generate graph",
+    "disposition": "Generate procedure call graph visualization. Review command spelling during the native CLI migration.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "established"
+  },
+  {
+    "kind": "flag",
+    "key": "--graph-engine",
+    "owner": "CobolScope native CLI",
+    "consumer": "Reference harnesses and advanced CLI users setting graph engine",
+    "disposition": "Review the underlying behavior independently of the hidden option spelling.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "retirement candidate"
+  },
+  {
+    "kind": "flag",
+    "key": "--graph-format",
+    "owner": "CobolScope native CLI",
+    "consumer": "Reference harnesses and advanced CLI users setting graph format",
+    "disposition": "Review the underlying behavior independently of the hidden option spelling.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "retirement candidate"
+  },
+  {
+    "kind": "flag",
+    "key": "--help",
+    "owner": "CobolScope native CLI",
+    "consumer": "Local CLI users configuring help",
+    "disposition": "show this help message and exit Review command spelling during the native CLI migration.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "established"
+  },
+  {
+    "kind": "flag",
+    "key": "--hide-fillers",
+    "owner": "CobolScope native CLI",
+    "consumer": "Local CLI users configuring hide fillers",
+    "disposition": "Hide FILLER variables in data dictionary output. Review command spelling during the native CLI migration.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "established"
+  },
+  {
+    "kind": "flag",
+    "key": "--ignore-errors",
+    "owner": "CobolScope native CLI",
+    "consumer": "Local CLI users configuring ignore syntax errors",
+    "disposition": "Ignore minor syntax errors during ASG construction. Review command spelling during the native CLI migration.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "established"
+  },
+  {
+    "kind": "flag",
+    "key": "--ignore-syntax-errors",
+    "owner": "CobolScope native CLI",
+    "consumer": "Local CLI users configuring ignore syntax errors",
+    "disposition": "Ignore minor syntax errors during ASG construction. Review command spelling during the native CLI migration.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "established"
+  },
+  {
+    "kind": "flag",
+    "key": "--init-rules",
+    "owner": "CobolScope native CLI",
+    "consumer": "CLI users configuring graph and reachability behavior",
+    "disposition": "Review YAML overrides and template generation alongside analysis dependencies.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "experimental"
+  },
+  {
+    "kind": "flag",
+    "key": "--native-parser",
+    "owner": "CobolScope native CLI",
+    "consumer": "Local CLI users configuring native parser",
+    "disposition": "Path to a custom cobol-rs native parser executable (defaults to bundled binary). Review command spelling during the native CLI migration.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "established"
+  },
+  {
+    "kind": "flag",
+    "key": "--no-cache",
+    "owner": "CobolScope native CLI",
+    "consumer": "Local CLI users configuring no cache",
+    "disposition": "Disable cache reading and writing, forcing fresh parsing. Review command spelling during the native CLI migration.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "established"
+  },
+  {
+    "kind": "flag",
+    "key": "--no-cluster",
+    "owner": "CobolScope native CLI",
+    "consumer": "Reference harnesses and advanced CLI users setting enable clustering",
+    "disposition": "Review the underlying behavior independently of the hidden option spelling.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "retirement candidate"
+  },
+  {
+    "kind": "flag",
+    "key": "--no-collapse-exits",
+    "owner": "CobolScope native CLI",
+    "consumer": "Reference harnesses and advanced CLI users setting collapse exits",
+    "disposition": "Review the underlying behavior independently of the hidden option spelling.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "retirement candidate"
+  },
+  {
+    "kind": "flag",
+    "key": "--no-concentrate",
+    "owner": "CobolScope native CLI",
+    "consumer": "Reference harnesses and advanced CLI users setting concentrate",
+    "disposition": "Review the underlying behavior independently of the hidden option spelling.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "retirement candidate"
+  },
+  {
+    "kind": "flag",
+    "key": "--no-dynamic-heuristics",
+    "owner": "CobolScope native CLI",
+    "consumer": "Reference harnesses and advanced CLI users setting dynamic heuristics",
+    "disposition": "Review the underlying behavior independently of the hidden option spelling.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "retirement candidate"
+  },
+  {
+    "kind": "flag",
+    "key": "--nodesep",
+    "owner": "CobolScope native CLI",
+    "consumer": "Reference harnesses and advanced CLI users setting nodesep",
+    "disposition": "Review the underlying behavior independently of the hidden option spelling.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "retirement candidate"
+  },
+  {
+    "kind": "flag",
+    "key": "--output",
+    "owner": "CobolScope native CLI",
+    "consumer": "Local CLI users configuring output",
+    "disposition": "Output destination path (portal directory, HTML, Markdown, CSV, or JSON). Review command spelling during the native CLI migration.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "established"
+  },
+  {
+    "kind": "flag",
+    "key": "--portal",
+    "owner": "CobolScope native CLI",
+    "consumer": "Local CLI users configuring portal target",
+    "disposition": "Generate or regenerate HTML documentation portal (index.html) from a batch output directory or manifest.json. Review command spelling during the native CLI migration.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "established"
+  },
+  {
+    "kind": "flag",
+    "key": "--ranker",
+    "owner": "CobolScope native CLI",
+    "consumer": "Reference harnesses and advanced CLI users setting ranker",
+    "disposition": "Review the underlying behavior independently of the hidden option spelling.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "retirement candidate"
+  },
+  {
+    "kind": "flag",
+    "key": "--ranksep",
+    "owner": "CobolScope native CLI",
+    "consumer": "Reference harnesses and advanced CLI users setting ranksep",
+    "disposition": "Review the underlying behavior independently of the hidden option spelling.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "retirement candidate"
+  },
+  {
+    "kind": "flag",
+    "key": "--reachability",
+    "owner": "CobolScope native CLI",
+    "consumer": "Local CLI users configuring generate reachability",
+    "disposition": "Run pushdown control-flow reachability analysis. Review command spelling during the native CLI migration.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "established"
+  },
+  {
+    "kind": "flag",
+    "key": "--rules",
+    "owner": "CobolScope native CLI",
+    "consumer": "CLI users configuring graph and reachability behavior",
+    "disposition": "Review YAML overrides and template generation alongside analysis dependencies.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "experimental"
+  },
+  {
+    "kind": "flag",
+    "key": "--save-transitions",
+    "owner": "CobolScope native CLI",
+    "consumer": "Reference harnesses and advanced CLI users setting save transitions",
+    "disposition": "Review the underlying behavior independently of the hidden option spelling.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "retirement candidate"
+  },
+  {
+    "kind": "flag",
+    "key": "--show-error-traps",
+    "owner": "CobolScope native CLI",
+    "consumer": "Local CLI users configuring show error traps",
+    "disposition": "Include abend / error trap handlers in call graph. Review command spelling during the native CLI migration.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "established"
+  },
+  {
+    "kind": "flag",
+    "key": "--show-fallthrough",
+    "owner": "CobolScope native CLI",
+    "consumer": "Local CLI users configuring show fallthrough",
+    "disposition": "Include physical sequential fallthrough edges in graph. Review command spelling during the native CLI migration.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "established"
+  },
+  {
+    "kind": "flag",
+    "key": "--splines",
+    "owner": "CobolScope native CLI",
+    "consumer": "Reference harnesses and advanced CLI users setting splines",
+    "disposition": "Review the underlying behavior independently of the hidden option spelling.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "retirement candidate"
+  },
+  {
+    "kind": "flag",
+    "key": "--verbose",
+    "owner": "CobolScope native CLI",
+    "consumer": "Local CLI users configuring verbose",
+    "disposition": "Enable detailed progress and timing telemetry. Review command spelling during the native CLI migration.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "established"
+  },
+  {
+    "kind": "flag",
+    "key": "--wasm-dir",
+    "owner": "CobolScope native CLI",
+    "consumer": "Opt-in browser preview and demo operators",
+    "disposition": "Directory containing prebuilt cobol_rs.js and cobol_rs_bg.wasm assets. Revalidate against the pinned browser parser.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "established"
+  },
+  {
+    "kind": "flag",
+    "key": "--yes",
+    "owner": "CobolScope native CLI",
+    "consumer": "Opt-in browser preview and demo operators",
+    "disposition": "Automatically confirm WASM asset downloads when running non-interactively. Revalidate against the pinned browser parser.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "established"
+  },
+  {
+    "kind": "flag",
+    "key": "-I",
+    "owner": "CobolScope native CLI",
+    "consumer": "Local CLI users configuring copybook dirs",
+    "disposition": "Directory containing copybooks to resolve (repeatable). Review command spelling during the native CLI migration.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "established"
+  },
+  {
+    "kind": "flag",
+    "key": "-f",
+    "owner": "CobolScope native CLI",
+    "consumer": "Local CLI users configuring format",
+    "disposition": "COBOL source format: FIXED, TANDEM, VARIABLE (default: FIXED). Review command spelling during the native CLI migration.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "established"
+  },
+  {
+    "kind": "flag",
+    "key": "-h",
+    "owner": "CobolScope native CLI",
+    "consumer": "Local CLI users configuring help",
+    "disposition": "show this help message and exit Review command spelling during the native CLI migration.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "established"
+  },
+  {
+    "kind": "flag",
+    "key": "-o",
+    "owner": "CobolScope native CLI",
+    "consumer": "Local CLI users configuring output",
+    "disposition": "Output destination path (portal directory, HTML, Markdown, CSV, or JSON). Review command spelling during the native CLI migration.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "established"
+  },
+  {
+    "kind": "flag",
+    "key": "-r",
+    "owner": "CobolScope native CLI",
+    "consumer": "CLI users configuring graph and reachability behavior",
+    "disposition": "Review YAML overrides and template generation alongside analysis dependencies.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "experimental"
+  },
+  {
+    "kind": "flag",
+    "key": "-v",
+    "owner": "CobolScope native CLI",
+    "consumer": "Local CLI users configuring verbose",
+    "disposition": "Enable detailed progress and timing telemetry. Review command spelling during the native CLI migration.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "established"
+  },
+  {
+    "kind": "flag",
+    "key": "-y",
+    "owner": "CobolScope native CLI",
+    "consumer": "Opt-in browser preview and demo operators",
+    "disposition": "Automatically confirm WASM asset downloads when running non-interactively. Revalidate against the pinned browser parser.",
+    "evidence": "cobolscope/cli.py::build_arg_parser, cobolscope/pipeline/models.py::PipelineConfig.from_args",
+    "status": "established"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/__init__.py",
+    "owner": "CobolScope packaging",
+    "consumer": "Python import callers and reference tests",
+    "disposition": "Archive the Python API after independent coverage of retained capabilities.",
+    "evidence": "setup.py, tests/test_architecture_lints.py",
+    "status": "retirement candidate"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/assets.py",
+    "owner": "CobolScope native adapters and TypeScript portal",
+    "consumer": "Offline portal and standalone call graph recipients",
+    "disposition": "Retain static HTML and local assets. Review graph export formats individually.",
+    "evidence": "tests/test_portal.py, tests/test_call_graph.py, tests/test_portal_ui_and_cli_fixes.py",
+    "status": "established"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/blast_radius.py",
+    "owner": "CobolScope portfolio capability review",
+    "consumer": "Batch manifest, dictionary file mappings, portal lineage and blast-radius views",
+    "disposition": "Review linkage, datastore lineage and traversal independently. Preserve required facts if the prototype is deferred.",
+    "evidence": "tests/test_candidate2_portfolio_lineage.py, tests/test_candidate4_blast_radius_and_store.py, tests/test_portfolio_linker.py",
+    "status": "experimental"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/cache/__init__.py",
+    "owner": "CobolScope native adapters",
+    "consumer": "Pipeline warm and incremental runs",
+    "disposition": "Retain caching behavior and redesign the storage format if needed.",
+    "evidence": "tests/test_cache.py, tests/test_batch_caching.py",
+    "status": "established"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/cache/manager.py",
+    "owner": "CobolScope native adapters",
+    "consumer": "Pipeline warm and incremental runs",
+    "disposition": "Retain caching behavior and redesign the storage format if needed.",
+    "evidence": "tests/test_cache.py, tests/test_batch_caching.py",
+    "status": "established"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/cache/models.py",
+    "owner": "CobolScope native adapters",
+    "consumer": "Pipeline warm and incremental runs",
+    "disposition": "Retain caching behavior and redesign the storage format if needed.",
+    "evidence": "tests/test_cache.py, tests/test_batch_caching.py",
+    "status": "established"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/cli.py",
+    "owner": "CobolScope native adapters",
+    "consumer": "Local CLI and offline portal recipients",
+    "disposition": "Retain single and batch generation. CLI loads rules and the pipeline accepts JCL, links portfolio data and writes experimental enrichments into established portal and dictionary outputs.",
+    "evidence": "tests/test_cli.py, tests/test_pipeline_engine.py, tests/test_jcl_batch_portal.py, tests/test_candidate2_portfolio_lineage.py",
+    "status": "established"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/dictionary.py",
+    "owner": "CobolScope Rust analysis",
+    "consumer": "Pipeline dictionary generation and portal data views",
+    "disposition": "Retain dictionary semantics. Review portfolio-derived file mappings before retaining enrichment.",
+    "evidence": "tests/test_data_dictionary.py, tests/test_candidate2_portfolio_lineage.py",
+    "status": "established"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/graph/__init__.py",
+    "owner": "CobolScope Rust analysis",
+    "consumer": "Pipeline call graphs and CFG, portal graph views",
+    "disposition": "Retain graph facts and expose heuristic evidence. Review dependencies on experimental YAML rule overrides in graph, CFG and termination logic.",
+    "evidence": "tests/test_call_graph_builder.py, tests/test_cfg.py, tests/test_graph_heuristics.py, tests/test_single_section_collapse.py, tests/test_termination.py",
+    "status": "established"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/graph/builder.py",
+    "owner": "CobolScope Rust analysis",
+    "consumer": "Pipeline call graphs and CFG, portal graph views",
+    "disposition": "Retain graph facts and expose heuristic evidence. Review dependencies on experimental YAML rule overrides in graph, CFG and termination logic.",
+    "evidence": "tests/test_call_graph_builder.py, tests/test_cfg.py, tests/test_graph_heuristics.py, tests/test_single_section_collapse.py, tests/test_termination.py",
+    "status": "established"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/graph/cfg_builder.py",
+    "owner": "CobolScope Rust analysis",
+    "consumer": "Pipeline call graphs and CFG, portal graph views",
+    "disposition": "Retain graph facts and expose heuristic evidence. Review dependencies on experimental YAML rule overrides in graph, CFG and termination logic.",
+    "evidence": "tests/test_call_graph_builder.py, tests/test_cfg.py, tests/test_graph_heuristics.py, tests/test_single_section_collapse.py, tests/test_termination.py",
+    "status": "established"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/graph/classifier.py",
+    "owner": "CobolScope Rust analysis",
+    "consumer": "Pipeline call graphs and CFG, portal graph views",
+    "disposition": "Retain graph facts and expose heuristic evidence. Review dependencies on experimental YAML rule overrides in graph, CFG and termination logic.",
+    "evidence": "tests/test_call_graph_builder.py, tests/test_cfg.py, tests/test_graph_heuristics.py, tests/test_single_section_collapse.py, tests/test_termination.py",
+    "status": "established"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/graph/cloning.py",
+    "owner": "CobolScope Rust analysis",
+    "consumer": "Pipeline call graphs and CFG, portal graph views",
+    "disposition": "Retain graph facts and expose heuristic evidence. Review dependencies on experimental YAML rule overrides in graph, CFG and termination logic.",
+    "evidence": "tests/test_call_graph_builder.py, tests/test_cfg.py, tests/test_graph_heuristics.py, tests/test_single_section_collapse.py, tests/test_termination.py",
+    "status": "established"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/graph/heuristics.py",
+    "owner": "CobolScope Rust analysis",
+    "consumer": "Pipeline call graphs and CFG, portal graph views",
+    "disposition": "Retain graph facts and expose heuristic evidence. Review dependencies on experimental YAML rule overrides in graph, CFG and termination logic.",
+    "evidence": "tests/test_call_graph_builder.py, tests/test_cfg.py, tests/test_graph_heuristics.py, tests/test_single_section_collapse.py, tests/test_termination.py",
+    "status": "established"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/graph/jcl_graph.py",
+    "owner": "CobolScope JCL capability review",
+    "consumer": "Pipeline job ingestion, portal job views and portfolio linkage",
+    "disposition": "Review JCL parsing, job graphs and generated files individually.",
+    "evidence": "tests/test_jcl_parser.py, tests/test_jcl_batch_portal.py, tests/test_jcl_temporary_datasets.py",
+    "status": "experimental"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/graph/models.py",
+    "owner": "CobolScope Rust analysis",
+    "consumer": "Pipeline call graphs and CFG, portal graph views",
+    "disposition": "Retain graph facts and expose heuristic evidence. Review dependencies on experimental YAML rule overrides in graph, CFG and termination logic.",
+    "evidence": "tests/test_call_graph_builder.py, tests/test_cfg.py, tests/test_graph_heuristics.py, tests/test_single_section_collapse.py, tests/test_termination.py",
+    "status": "established"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/graph/renderers.py",
+    "owner": "CobolScope native adapters and TypeScript portal",
+    "consumer": "Offline portal and standalone call graph recipients",
+    "disposition": "Retain static HTML and local assets. Review graph export formats individually.",
+    "evidence": "tests/test_portal.py, tests/test_call_graph.py, tests/test_portal_ui_and_cli_fixes.py",
+    "status": "established"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/graph/termination.py",
+    "owner": "CobolScope Rust analysis",
+    "consumer": "Pipeline call graphs and CFG, portal graph views",
+    "disposition": "Retain graph facts and expose heuristic evidence. Review dependencies on experimental YAML rule overrides in graph, CFG and termination logic.",
+    "evidence": "tests/test_call_graph_builder.py, tests/test_cfg.py, tests/test_graph_heuristics.py, tests/test_single_section_collapse.py, tests/test_termination.py",
+    "status": "established"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/graph/utils.py",
+    "owner": "CobolScope Rust analysis",
+    "consumer": "Pipeline call graphs and CFG, portal graph views",
+    "disposition": "Retain graph facts and expose heuristic evidence. Review dependencies on experimental YAML rule overrides in graph, CFG and termination logic.",
+    "evidence": "tests/test_call_graph_builder.py, tests/test_cfg.py, tests/test_graph_heuristics.py, tests/test_single_section_collapse.py, tests/test_termination.py",
+    "status": "established"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/models/__init__.py",
+    "owner": "cobol-rs language facts and CobolScope product projections",
+    "consumer": "Pipeline model hydration, dictionaries, procedure graphs and portal unit data",
+    "disposition": "Consume typed parser results and retain product projections. ProgramModel hydration currently invokes experimental Db2 and Adabas extraction.",
+    "evidence": "tests/test_native_parser.py, tests/test_record_layouts.py, tests/test_candidate3_subsystems_db2_adabas.py",
+    "status": "established"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/models/base.py",
+    "owner": "cobol-rs language facts and CobolScope product projections",
+    "consumer": "Pipeline model hydration, dictionaries, procedure graphs and portal unit data",
+    "disposition": "Consume typed parser results and retain product projections. ProgramModel hydration currently invokes experimental Db2 and Adabas extraction.",
+    "evidence": "tests/test_native_parser.py, tests/test_record_layouts.py, tests/test_candidate3_subsystems_db2_adabas.py",
+    "status": "established"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/models/data.py",
+    "owner": "cobol-rs language facts and CobolScope product projections",
+    "consumer": "Pipeline model hydration, dictionaries, procedure graphs and portal unit data",
+    "disposition": "Consume typed parser results and retain product projections. ProgramModel hydration currently invokes experimental Db2 and Adabas extraction.",
+    "evidence": "tests/test_native_parser.py, tests/test_record_layouts.py, tests/test_candidate3_subsystems_db2_adabas.py",
+    "status": "established"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/models/jcl.py",
+    "owner": "CobolScope JCL capability review",
+    "consumer": "Pipeline job ingestion, portal job views and portfolio linkage",
+    "disposition": "Review JCL parsing, job graphs and generated files individually.",
+    "evidence": "tests/test_jcl_parser.py, tests/test_jcl_batch_portal.py, tests/test_jcl_temporary_datasets.py",
+    "status": "experimental"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/models/pic.py",
+    "owner": "cobol-rs language facts and CobolScope product projections",
+    "consumer": "Pipeline model hydration, dictionaries, procedure graphs and portal unit data",
+    "disposition": "Consume typed parser results and retain product projections. ProgramModel hydration currently invokes experimental Db2 and Adabas extraction.",
+    "evidence": "tests/test_native_parser.py, tests/test_record_layouts.py, tests/test_candidate3_subsystems_db2_adabas.py",
+    "status": "established"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/models/procedure.py",
+    "owner": "cobol-rs language facts and CobolScope product projections",
+    "consumer": "Pipeline model hydration, dictionaries, procedure graphs and portal unit data",
+    "disposition": "Consume typed parser results and retain product projections. ProgramModel hydration currently invokes experimental Db2 and Adabas extraction.",
+    "evidence": "tests/test_native_parser.py, tests/test_record_layouts.py, tests/test_candidate3_subsystems_db2_adabas.py",
+    "status": "established"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/models/program.py",
+    "owner": "cobol-rs language facts and CobolScope product projections",
+    "consumer": "Pipeline model hydration, dictionaries, procedure graphs and portal unit data",
+    "disposition": "Consume typed parser results and retain product projections. ProgramModel hydration currently invokes experimental Db2 and Adabas extraction.",
+    "evidence": "tests/test_native_parser.py, tests/test_record_layouts.py, tests/test_candidate3_subsystems_db2_adabas.py",
+    "status": "established"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/models/records.py",
+    "owner": "cobol-rs language facts and CobolScope product projections",
+    "consumer": "Pipeline model hydration, dictionaries, procedure graphs and portal unit data",
+    "disposition": "Consume typed parser results and retain product projections. ProgramModel hydration currently invokes experimental Db2 and Adabas extraction.",
+    "evidence": "tests/test_native_parser.py, tests/test_record_layouts.py, tests/test_candidate3_subsystems_db2_adabas.py",
+    "status": "established"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/models/statements.py",
+    "owner": "cobol-rs language facts and CobolScope product projections",
+    "consumer": "Pipeline model hydration, dictionaries, procedure graphs and portal unit data",
+    "disposition": "Consume typed parser results and retain product projections. ProgramModel hydration currently invokes experimental Db2 and Adabas extraction.",
+    "evidence": "tests/test_native_parser.py, tests/test_record_layouts.py, tests/test_candidate3_subsystems_db2_adabas.py",
+    "status": "established"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/models/subsystems.py",
+    "owner": "CobolScope subsystem capability review",
+    "consumer": "ProgramModel hydration, dictionary enrichment and portal datastore views",
+    "disposition": "Review Db2 and Adabas enrichment. Assign reusable language facts upstream if retained.",
+    "evidence": "tests/test_candidate3_subsystems_db2_adabas.py, tests/test_candidate4_blast_radius_and_store.py",
+    "status": "experimental"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/parser/__init__.py",
+    "owner": "cobol-rs language facts and CobolScope product projections",
+    "consumer": "Pipeline model hydration, dictionaries, procedure graphs and portal unit data",
+    "disposition": "Consume typed parser results and retain product projections. ProgramModel hydration currently invokes experimental Db2 and Adabas extraction.",
+    "evidence": "tests/test_native_parser.py, tests/test_record_layouts.py, tests/test_candidate3_subsystems_db2_adabas.py",
+    "status": "established"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/parser/jcl_parser.py",
+    "owner": "CobolScope JCL capability review",
+    "consumer": "Pipeline job ingestion, portal job views and portfolio linkage",
+    "disposition": "Review JCL parsing, job graphs and generated files individually.",
+    "evidence": "tests/test_jcl_parser.py, tests/test_jcl_batch_portal.py, tests/test_jcl_temporary_datasets.py",
+    "status": "experimental"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/parser/runner.py",
+    "owner": "cobol-rs language facts and CobolScope product projections",
+    "consumer": "Pipeline model hydration, dictionaries, procedure graphs and portal unit data",
+    "disposition": "Consume typed parser results and retain product projections. ProgramModel hydration currently invokes experimental Db2 and Adabas extraction.",
+    "evidence": "tests/test_native_parser.py, tests/test_record_layouts.py, tests/test_candidate3_subsystems_db2_adabas.py",
+    "status": "established"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/pipeline/__init__.py",
+    "owner": "CobolScope native adapters",
+    "consumer": "Local CLI and offline portal recipients",
+    "disposition": "Retain single and batch generation. CLI loads rules and the pipeline accepts JCL, links portfolio data and writes experimental enrichments into established portal and dictionary outputs.",
+    "evidence": "tests/test_cli.py, tests/test_pipeline_engine.py, tests/test_jcl_batch_portal.py, tests/test_candidate2_portfolio_lineage.py",
+    "status": "established"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/pipeline/engine.py",
+    "owner": "CobolScope native adapters",
+    "consumer": "Local CLI and offline portal recipients",
+    "disposition": "Retain single and batch generation. CLI loads rules and the pipeline accepts JCL, links portfolio data and writes experimental enrichments into established portal and dictionary outputs.",
+    "evidence": "tests/test_cli.py, tests/test_pipeline_engine.py, tests/test_jcl_batch_portal.py, tests/test_candidate2_portfolio_lineage.py",
+    "status": "established"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/pipeline/models.py",
+    "owner": "CobolScope native adapters",
+    "consumer": "Local CLI and offline portal recipients",
+    "disposition": "Retain single and batch generation. CLI loads rules and the pipeline accepts JCL, links portfolio data and writes experimental enrichments into established portal and dictionary outputs.",
+    "evidence": "tests/test_cli.py, tests/test_pipeline_engine.py, tests/test_jcl_batch_portal.py, tests/test_candidate2_portfolio_lineage.py",
+    "status": "established"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/portal.py",
+    "owner": "CobolScope native adapters and TypeScript portal",
+    "consumer": "Offline portal and standalone call graph recipients",
+    "disposition": "Retain static HTML and local assets. Review graph export formats individually.",
+    "evidence": "tests/test_portal.py, tests/test_call_graph.py, tests/test_portal_ui_and_cli_fixes.py",
+    "status": "established"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/portfolio/__init__.py",
+    "owner": "CobolScope portfolio capability review",
+    "consumer": "Batch manifest, dictionary file mappings, portal lineage and blast-radius views",
+    "disposition": "Review linkage, datastore lineage and traversal independently. Preserve required facts if the prototype is deferred.",
+    "evidence": "tests/test_candidate2_portfolio_lineage.py, tests/test_candidate4_blast_radius_and_store.py, tests/test_portfolio_linker.py",
+    "status": "experimental"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/portfolio/linker.py",
+    "owner": "CobolScope portfolio capability review",
+    "consumer": "Batch manifest, dictionary file mappings, portal lineage and blast-radius views",
+    "disposition": "Review linkage, datastore lineage and traversal independently. Preserve required facts if the prototype is deferred.",
+    "evidence": "tests/test_candidate2_portfolio_lineage.py, tests/test_candidate4_blast_radius_and_store.py, tests/test_portfolio_linker.py",
+    "status": "experimental"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/portfolio/models.py",
+    "owner": "CobolScope portfolio capability review",
+    "consumer": "Batch manifest, dictionary file mappings, portal lineage and blast-radius views",
+    "disposition": "Review linkage, datastore lineage and traversal independently. Preserve required facts if the prototype is deferred.",
+    "evidence": "tests/test_candidate2_portfolio_lineage.py, tests/test_candidate4_blast_radius_and_store.py, tests/test_portfolio_linker.py",
+    "status": "experimental"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/reachability/__init__.py",
+    "owner": "CobolScope Rust analysis",
+    "consumer": "Pipeline reachability output and portal analysis",
+    "disposition": "Retain pushdown analysis. Review dependency on experimental rules for termination and control-flow behavior.",
+    "evidence": "tests/test_reachability.py, tests/test_rules.py",
+    "status": "established"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/reachability/analyzer.py",
+    "owner": "CobolScope Rust analysis",
+    "consumer": "Pipeline reachability output and portal analysis",
+    "disposition": "Retain pushdown analysis. Review dependency on experimental rules for termination and control-flow behavior.",
+    "evidence": "tests/test_reachability.py, tests/test_rules.py",
+    "status": "established"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/reachability/models.py",
+    "owner": "CobolScope Rust analysis",
+    "consumer": "Pipeline reachability output and portal analysis",
+    "disposition": "Retain pushdown analysis. Review dependency on experimental rules for termination and control-flow behavior.",
+    "evidence": "tests/test_reachability.py, tests/test_rules.py",
+    "status": "established"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/rules.py",
+    "owner": "CobolScope configuration capability review",
+    "consumer": "CLI configuration and template generation, graph classification, CFG and reachability",
+    "disposition": "Review YAML policy and inference individually. Preserve required analysis behavior if the configuration format changes.",
+    "evidence": "tests/test_rules.py, tests/test_error_traps.py",
+    "status": "experimental"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/rules_generator.py",
+    "owner": "CobolScope configuration capability review",
+    "consumer": "CLI configuration and template generation, graph classification, CFG and reachability",
+    "disposition": "Review YAML policy and inference individually. Preserve required analysis behavior if the configuration format changes.",
+    "evidence": "tests/test_rules.py, tests/test_error_traps.py",
+    "status": "experimental"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/subsystems/__init__.py",
+    "owner": "CobolScope subsystem capability review",
+    "consumer": "ProgramModel hydration, dictionary enrichment and portal datastore views",
+    "disposition": "Review Db2 and Adabas enrichment. Assign reusable language facts upstream if retained.",
+    "evidence": "tests/test_candidate3_subsystems_db2_adabas.py, tests/test_candidate4_blast_radius_and_store.py",
+    "status": "experimental"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/subsystems/adabas.py",
+    "owner": "CobolScope subsystem capability review",
+    "consumer": "ProgramModel hydration, dictionary enrichment and portal datastore views",
+    "disposition": "Review Db2 and Adabas enrichment. Assign reusable language facts upstream if retained.",
+    "evidence": "tests/test_candidate3_subsystems_db2_adabas.py, tests/test_candidate4_blast_radius_and_store.py",
+    "status": "experimental"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/subsystems/db2.py",
+    "owner": "CobolScope subsystem capability review",
+    "consumer": "ProgramModel hydration, dictionary enrichment and portal datastore views",
+    "disposition": "Review Db2 and Adabas enrichment. Assign reusable language facts upstream if retained.",
+    "evidence": "tests/test_candidate3_subsystems_db2_adabas.py, tests/test_candidate4_blast_radius_and_store.py",
+    "status": "experimental"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/wasm_assets.py",
+    "owner": "CobolScope native adapters and WASM adapter",
+    "consumer": "Opt-in portal live workspace and demo",
+    "disposition": "Retain optional local browser analysis and validate native/static fallback.",
+    "evidence": "tests/test_wasm_staging.py, tests/test_wasm_portal_e2e.py",
+    "status": "established"
+  },
+  {
+    "kind": "module",
+    "key": "cobolscope/xlsx_writer.py",
+    "owner": "CobolScope native export adapters",
+    "consumer": "Dictionary workbook users",
+    "disposition": "Review workbook export with independently decoded cells.",
+    "evidence": "tests/test_candidate5_pic_and_code_viewer.py",
+    "status": "established"
+  },
+  {
+    "kind": "module",
+    "key": "scripts/build_native.py",
+    "owner": "CobolScope build and release",
+    "consumer": "Native executables, wheel build and local CLI",
+    "disposition": "Replace staging with reproducible builds from the qualified parser.",
+    "evidence": "setup.py, tests/test_parser_runner_native.py",
+    "status": "retirement candidate"
+  },
+  {
+    "kind": "module",
+    "key": "scripts/build_wasm.py",
+    "owner": "CobolScope build and release",
+    "consumer": "Pages, release and optional browser parser",
+    "disposition": "Replace staging with a pinned parser and verify the loader and module together.",
+    "evidence": "tests/test_build_wasm.py, tests/test_wasm_portal_e2e.py",
+    "status": "retirement candidate"
+  },
+  {
+    "kind": "module",
+    "key": "scripts/capture_screenshots.py",
+    "owner": "CobolScope build and release",
+    "consumer": "Portal documentation and visual review",
+    "disposition": "Review screenshot automation before retiring the Python script.",
+    "evidence": "scripts/capture_screenshots.py",
+    "status": "retirement candidate"
+  },
+  {
+    "kind": "module",
+    "key": "setup.py",
+    "owner": "CobolScope build and release",
+    "consumer": "Source distributions and wheel installers",
+    "disposition": "Replace the Python product build with standalone releases and binary-only wheels.",
+    "evidence": "MANIFEST.in, scripts/build_native.py",
+    "status": "retirement candidate"
+  },
+  {
+    "kind": "module",
+    "key": "tests/__init__.py",
+    "owner": "CobolScope verification",
+    "consumer": "Python reference test package",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/__init__.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/grammar_probe/evaluate.py",
+    "owner": "CobolScope verification",
+    "consumer": "Parser grammar characterization",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/grammar_probe/evaluate.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/harness/__init__.py",
+    "owner": "CobolScope verification",
+    "consumer": "External oracle and invariant test helpers",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/harness/__init__.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/harness/asg_auditor.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of asg auditor",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/harness/asg_auditor.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/harness/call_graph_validator.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of call graph validator",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/harness/call_graph_validator.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/harness/gnucobol_runner.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of gnucobol runner",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/harness/gnucobol_runner.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/harness/invariants.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of invariants",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/harness/invariants.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/harness/test_cache.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of cache",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/harness/test_cache.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/run_all_tests.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference fixture test runs",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/run_all_tests.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_architecture_lints.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of architecture lints",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/test_architecture_lints.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_asg_parity.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of asg parity",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/test_asg_parity.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_batch_caching.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of batch caching",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/test_batch_caching.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_batch_processing.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of batch processing",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/test_batch_processing.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_build_wasm.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of build wasm",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/test_build_wasm.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_cache.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of cache",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/test_cache.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_call_graph.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of call graph",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/test_call_graph.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_call_graph_builder.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of call graph builder",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/test_call_graph_builder.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_candidate1_dataflow_and_aliases.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of candidate1 dataflow and aliases",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/test_candidate1_dataflow_and_aliases.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_candidate2_portfolio_lineage.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of candidate2 portfolio lineage",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/test_candidate2_portfolio_lineage.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_candidate3_subsystems_db2_adabas.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of candidate3 subsystems db2 adabas",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/test_candidate3_subsystems_db2_adabas.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_candidate4_blast_radius_and_store.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of candidate4 blast radius and store",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/test_candidate4_blast_radius_and_store.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_candidate5_pic_and_code_viewer.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of candidate5 pic and code viewer",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/test_candidate5_pic_and_code_viewer.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_cfg.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of cfg",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/test_cfg.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_cli.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of cli",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/test_cli.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_cobol_edge_cases.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of cobol edge cases",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/test_cobol_edge_cases.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_data_dictionary.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of data dictionary",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/test_data_dictionary.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_dialect_and_error_diagnostics.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of dialect and error diagnostics",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/test_dialect_and_error_diagnostics.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_error_traps.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of error traps",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/test_error_traps.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_gnucobol_parity.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of gnucobol parity",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/test_gnucobol_parity.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_graph_heuristics.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of graph heuristics",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/test_graph_heuristics.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_graph_utils.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of graph utils",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/test_graph_utils.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_invariants.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of invariants",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/test_invariants.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_jcl_batch_portal.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of jcl batch portal",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/test_jcl_batch_portal.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_jcl_parser.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of jcl parser",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/test_jcl_parser.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_jcl_temporary_datasets.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of jcl temporary datasets",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/test_jcl_temporary_datasets.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_migration_inventory.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of migration inventory",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/test_migration_inventory.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_native_parser.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of native parser",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/test_native_parser.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_nist_suite.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of nist suite",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/test_nist_suite.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_parser_runner_native.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of parser runner native",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/test_parser_runner_native.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_parser_sll_fallback.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of parser sll fallback",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/test_parser_sll_fallback.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_pipeline.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of pipeline",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/test_pipeline.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_pipeline_engine.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of pipeline engine",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/test_pipeline_engine.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_portal.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of portal",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/test_portal.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_portal_ui_and_cli_fixes.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of portal ui and cli fixes",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/test_portal_ui_and_cli_fixes.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_portfolio_linker.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of portfolio linker",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/test_portfolio_linker.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_preprocessor_column_slicer.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of preprocessor column slicer",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/test_preprocessor_column_slicer.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_reachability.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of reachability",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/test_reachability.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_real_corpus_validation.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of real corpus validation",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/test_real_corpus_validation.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_record_layouts.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of record layouts",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/test_record_layouts.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_rules.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of rules",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/test_rules.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_single_section_collapse.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of single section collapse",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/test_single_section_collapse.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_synthetic_complex_jcl.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of synthetic complex jcl",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/test_synthetic_complex_jcl.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_termination.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of termination",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/test_termination.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_wasm_portal_e2e.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of wasm portal e2e",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/test_wasm_portal_e2e.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_wasm_staging.py",
+    "owner": "CobolScope verification",
+    "consumer": "Reference verification of wasm staging",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/test_wasm_staging.py",
+    "status": "verification"
+  }
+]
