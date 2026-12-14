@@ -293,27 +293,10 @@ def render_jcl_html(
     assets_rel_path: str = "assets",
 ) -> str:
     """
-    Renders an interactive, standalone HTML documentation and visual graph for a JCL Job.
+    Standalone JCL HTML template has been retired in favor of the unified Portal.
     """
-    import jinja2
-    from pathlib import Path
-
-    elements = render_jcl_cytoscape_elements(job)
-    elements_json = json.dumps(elements)
-    job_json = json.dumps(job.to_dict())
-
-    source_lines = (job.raw_source or "").splitlines()
-
-    from .renderers import get_jinja_environment
-    env = get_jinja_environment()
-
-    template = env.get_template("jcl_job.html.j2")
-    return template.render(
-        job=job,
-        job_json=job_json,
-        cytoscape_elements_json=elements_json,
-        manifest_program_ids=manifest_program_ids or [],
-        jcl_source_lines=source_lines,
-        assets_rel_path=assets_rel_path,
+    _ = (job, manifest_program_ids, assets_rel_path)
+    raise NotImplementedError(
+        "Standalone jcl_job.html.j2 has been removed; use Portal output."
     )
 

@@ -395,10 +395,12 @@ console.log(JSON.stringify({{
                         self.assertEqual(page_errors, [])
                         page.close()
 
-                    # Verify JCL viewer at 940x700
-                    jcl_rel = manifest_data["jobs"][0]["artifacts"]["html"]
+                    # Verify native Portal JCL viewer at 940x700
                     jcl_page = browser.new_page(viewport={"width": 940, "height": 700})
-                    jcl_page.goto((out_dir / jcl_rel).resolve().as_uri(), wait_until="domcontentloaded")
+                    jcl_page.goto((out_dir / "index.html").resolve().as_uri(), wait_until="domcontentloaded")
+                    jcl_page.click("#btn-scope-jobs")
+                    jcl_page.locator(".program-item[data-id='FIXJOB']").first.click()
+                    jcl_page.wait_for_selector("#njcl-cy", state="visible")
                     jcl_boxes = jcl_page.evaluate(
                         """() => {
                           const box = sel => {
@@ -406,14 +408,14 @@ console.log(JSON.stringify({{
                             return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height };
                           };
                           return {
-                            controls: box('.graph-controls'),
-                            inspector: box('.graph-inspector'),
+                            toolbar: box('#native-jcl-view .ngraph-toolbar'),
+                            canvas: box('#njcl-cy'),
                           };
                         }"""
                     )
                     self.assertFalse(
-                        _rects_overlap(jcl_boxes["controls"], jcl_boxes["inspector"]),
-                        msg=f"JCL controls overlap inspector: {jcl_boxes}",
+                        _rects_overlap(jcl_boxes["toolbar"], jcl_boxes["canvas"]),
+                        msg=f"JCL toolbar overlaps canvas: {jcl_boxes}",
                     )
                     jcl_page.close()
 

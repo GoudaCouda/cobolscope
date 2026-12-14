@@ -12,7 +12,7 @@ from __future__ import annotations
 from pathlib import Path
 import pytest
 
-from cobolscope.graph.jcl_graph import render_jcl_cytoscape_elements, render_jcl_html
+from cobolscope.graph.jcl_graph import render_jcl_cytoscape_elements
 from cobolscope.models import DatasetIOType
 from cobolscope.parser.jcl_parser import JclParser, parse_jcl_file
 
@@ -74,15 +74,6 @@ def test_synthetic_billcl01_3step_parser_and_graph():
     dsn_names = [e["data"]["dsn"] for e in dsn_elements]
     assert "&&SWK01" not in dsn_names
 
-    # UI HTML rendering
-    html = render_jcl_html(job, manifest_program_ids=["INQCUST", "UPDACC"])
-    assert "BILLCL01" in html
-    assert "cytoscape" in html
-    assert "S01INIT" in html
-    assert "S02BILL" in html
-    assert "S03ARCH" in html
-    assert "INQCUST" in html
-
 
 def test_synthetic_eomp7001_7step_parser_and_graph():
     """Verifies EOMP7001 (7 steps) with IDCAMS, IKJEFT01 DB2 RUN, SORT scratch, and PROCs."""
@@ -136,11 +127,6 @@ def test_synthetic_eomp7001_7step_parser_and_graph():
     s2_el = next(e for e in step_elements if e["data"]["step_name"] == "STEP02DB")
     assert "DBCRFUN" in s2_el["data"]["label"]
 
-    html = render_jcl_html(job, manifest_program_ids=["DBCRFUN", "UPDACC"])
-    assert "EOMP7001" in html
-    assert "DBCRFUN" in html
-    assert "STEP07BK" in html
-
 
 def test_synthetic_bnkcyc20_20step_benchmark_pipeline():
     """Verifies BNKCYC20 (20 steps) enterprise core banking benchmark pipeline."""
@@ -186,20 +172,6 @@ def test_synthetic_bnkcyc20_20step_benchmark_pipeline():
     flow_edges = [e for e in elements if e["data"].get("type") == "step_flow"]
     assert len(flow_edges) == 19
 
-    # Generate full standalone UI HTML
-    html = render_jcl_html(
-        job,
-        manifest_program_ids=[
-            "BNK1TFN", "INQTRAND", "INQCUST", "DBCRFUN", "UPDACC",
-            "INQACCCU", "XFRFUN", "CRDTAGY2", "BNK1UAC", "BNK1CCS",
-            "BNK1CRA", "BNK1CCA", "INQACC", "BNKMENU"
-        ]
-    )
-    assert len(html) > 5000
-    assert "BNKCYC20" in html
-    assert "ST20DONE" in html
-    assert "ST01INIT" in html
-
 
 def test_synthetic_amlchk12_12step_pipeline():
     """Verifies AMLCHK12 (12 steps) fan-in merge, OFAC sanction, and legal hold pipeline."""
@@ -234,8 +206,3 @@ def test_synthetic_amlchk12_12step_pipeline():
     elements = render_jcl_cytoscape_elements(job)
     step_elements = [e for e in elements if e["data"].get("type") == "step"]
     assert len(step_elements) == 12
-
-    html = render_jcl_html(job, manifest_program_ids=["XFRFUN", "BNK1TFN", "CRECUST", "UPDACC"])
-    assert "AMLCHK12" in html
-    assert "CRECUST" in html
-    assert "S12DONE" in html

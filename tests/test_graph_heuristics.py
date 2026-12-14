@@ -441,12 +441,6 @@ class TestCallGraphGeneratorIntegration(unittest.TestCase):
         self.assertIn("nodesep=", dot)
         self.assertIn("ranksep=", dot)
 
-        # Check HTML rendering includes layoutHeuristics and toggle
-        html = generator.to_html()
-        self.assertIn("layoutHeuristics", html)
-        self.assertIn("toggleCloneUtilities", html)
-        self.assertIn("ELK (Layered)", html)
-
     def test_generator_cloning_disabled_by_default(self):
         model = self._create_mock_program_model()
         generator = CallGraphGenerator(
@@ -461,22 +455,19 @@ class TestCallGraphGeneratorIntegration(unittest.TestCase):
 
         # But cloned elements are pre-computed for the UI checkbox!
         self.assertGreater(len(generator.cloned_cyto_elements), 0)
-        html = generator.to_html()
-        self.assertIn("Disentangle (", html)
-
 
     def test_generate_call_graph_functional_api(self):
         model = self._create_mock_program_model()
-        html = generate_call_graph(
+        dot = generate_call_graph(
             model,
-            format="html",
+            format="dot",
             enable_cloning=True,
             ranker="longest-path",
             nodesep=0.8,
             ranksep=0.5,
         )
-        self.assertIn("Procedure Call Graph - MOCK_CLONE_PGM", html)
-        self.assertIn("longest-path", html)
+        self.assertIn("MOCK_CLONE_PGM", dot)
+        self.assertIn("longest-path", dot)
 
 
 

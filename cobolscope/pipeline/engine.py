@@ -20,7 +20,7 @@ from cobolscope.assets import AssetMode, copy_static_assets, resolve_asset_mode
 from cobolscope.cache import CacheManager
 from cobolscope.dictionary import generate_data_dictionary
 from cobolscope.graph import build_procedure_cfg, generate_call_graph, GraphConfig
-from cobolscope.graph.jcl_graph import render_jcl_graph_json, render_jcl_html
+from cobolscope.graph.jcl_graph import render_jcl_graph_json
 from cobolscope.models import ParagraphNode, ProgramModel
 from cobolscope.models.jcl import JclJobModel
 from cobolscope.parser import parse_jcl
@@ -430,13 +430,6 @@ class AnalysisPipeline:
                         jcl_src_filename = f"{j_name}.jcl.txt"
                         (out_dir / jcl_src_filename).write_text(jcl_path.read_text(encoding="utf-8", errors="replace"), encoding="utf-8")
                         j_res.artifacts["source"] = jcl_src_filename
-
-                        jcl_html_filename = f"{j_name}_job.html"
-                        (out_dir / jcl_html_filename).write_text(
-                            render_jcl_html(job_model, manifest_program_ids=known_progs, assets_rel_path="assets"),
-                            encoding="utf-8",
-                        )
-                        j_res.artifacts["html"] = jcl_html_filename
 
                     job_results[j_name] = j_res
                     hydrated_jobs.append(job_model)
@@ -882,24 +875,25 @@ class AnalysisPipeline:
                         dict_filename = f"{prog_id}_dict.{ext}"
                     if not single_file_direct and portal_name_lower and dict_filename.lower() == portal_name_lower:
                         dict_filename = f"{prog_id}_dict_artifact.{ext}"
-                    dict_content = generate_data_dictionary(
-                        model,
-                        format=dict_fmt,
-                        hide_fillers=self.config.hide_fillers,
-                        source_code=source_text,
-                        file_mappings=prog_file_mappings,
-                    )
-                    if out_dir and not (build_portal_html and dict_fmt == "html" and not single_file_direct):
-                        if single_file_direct and out_file:
-                            dict_dest = out_file
-                            p_res.artifacts["data_dictionary"] = out_file.name
-                        else:
-                            dict_dest = out_dir / dict_filename
-                            p_res.artifacts["data_dictionary"] = dict_filename
-                        if isinstance(dict_content, bytes):
-                            dict_dest.write_bytes(dict_content)
-                        else:
-                            dict_dest.write_text(dict_content, encoding="utf-8")
+                    if not (build_portal_html and dict_fmt == "html" and not single_file_direct):
+                        dict_content = generate_data_dictionary(
+                            model,
+                            format=dict_fmt,
+                            hide_fillers=self.config.hide_fillers,
+                            source_code=source_text,
+                            file_mappings=prog_file_mappings,
+                        )
+                        if out_dir:
+                            if single_file_direct and out_file:
+                                dict_dest = out_file
+                                p_res.artifacts["data_dictionary"] = out_file.name
+                            else:
+                                dict_dest = out_dir / dict_filename
+                                p_res.artifacts["data_dictionary"] = dict_filename
+                            if isinstance(dict_content, bytes):
+                                dict_dest.write_bytes(dict_content)
+                            else:
+                                dict_dest.write_text(dict_content, encoding="utf-8")
 
                     emit(ProgressEventType.ARTIFACT_GENERATED, f"Generated Data Dictionary ({dict_fmt}) for {prog_id}", target_name=prog_id)
                 except Exception as e:
@@ -932,21 +926,22 @@ class AnalysisPipeline:
                         asset_mode=effective_asset_mode.value,
                         assets_rel_path="assets",
                     )
-                    graph_content = generate_call_graph(
-                        model,
-                        format=graph_fmt,
-                        config=graph_cfg,
-                        rules=self.config.rules,
-                        source_code=source_text,
-                    )
-                    if out_dir and not (build_portal_html and graph_fmt == "html" and not single_file_direct):
-                        if single_file_direct and out_file:
-                            graph_dest = out_file
-                            p_res.artifacts["call_graph"] = out_file.name
-                        else:
-                            graph_dest = out_dir / graph_filename
-                            p_res.artifacts["call_graph"] = graph_filename
-                        graph_dest.write_text(graph_content, encoding="utf-8")
+                    if not (build_portal_html and graph_fmt == "html" and not single_file_direct):
+                        graph_content = generate_call_graph(
+                            model,
+                            format=graph_fmt,
+                            config=graph_cfg,
+                            rules=self.config.rules,
+                            source_code=source_text,
+                        )
+                        if out_dir:
+                            if single_file_direct and out_file:
+                                graph_dest = out_file
+                                p_res.artifacts["call_graph"] = out_file.name
+                            else:
+                                graph_dest = out_dir / graph_filename
+                                p_res.artifacts["call_graph"] = graph_filename
+                            graph_dest.write_text(graph_content, encoding="utf-8")
                     emit(ProgressEventType.ARTIFACT_GENERATED, f"Generated Call Graph ({graph_fmt}) for {prog_id}", target_name=prog_id)
                 except Exception as e:
                     emit(ProgressEventType.LOG_MESSAGE, f"Error generating call graph for {prog_id}: {e}", level="WARNING")

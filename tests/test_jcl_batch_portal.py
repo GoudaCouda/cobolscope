@@ -148,18 +148,17 @@ def test_jcl_batch_portal_end_to_end(tmp_path: Path):
     # Verify generated JCL files on disk
     assert (out_dir / job_entry["artifacts"]["ir"]).exists()
     assert (out_dir / job_entry["artifacts"]["graph"]).exists()
-    assert (out_dir / job_entry["artifacts"]["html"]).exists()
+    assert (out_dir / job_entry["artifacts"]["unit_data"]).exists()
     assert (out_dir / job_entry["artifacts"]["source"]).exists()
 
     # 3. Verify JCL Standalone HTML content
-    job_html = (out_dir / job_entry["artifacts"]["html"]).read_text(encoding="utf-8")
-    assert "COBOLSCOPE JCL" in job_html
-    assert "NIGHTLY" in job_html
-    assert "STEP01" in job_html
-    assert "STEP02" in job_html
-    assert "BANK.PROD.CUSTOMER.MASTER" in job_html
-    assert "BANK.DAILY.REPORT" in job_html
-    assert "Open COBOL Program ACCTREP" in job_html
+    job_unit_js = (out_dir / job_entry["artifacts"]["unit_data"]).read_text(encoding="utf-8")
+    assert "NIGHTLY" in job_unit_js
+    assert "STEP01" in job_unit_js
+    assert "STEP02" in job_unit_js
+    assert "BANK.PROD.CUSTOMER.MASTER" in job_unit_js
+    assert "BANK.DAILY.REPORT" in job_unit_js
+    assert "ACCTREP" in job_unit_js
 
     # 4. Verify Portfolio Cross-Reference Linking
     portfolio = manifest.get("portfolio")

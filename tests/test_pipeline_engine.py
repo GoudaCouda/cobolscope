@@ -56,11 +56,9 @@ def test_pipeline_jcl_single_file_with_output():
         job_res = result.jobs["BILLCL01"]
         assert "ir" in job_res.artifacts
         assert "graph" in job_res.artifacts
-        assert "html" in job_res.artifacts
 
         assert (out_path / job_res.artifacts["ir"]).exists()
         assert (out_path / job_res.artifacts["graph"]).exists()
-        assert (out_path / job_res.artifacts["html"]).exists()
 
 
 def test_pipeline_cobol_single_file_with_artifacts():

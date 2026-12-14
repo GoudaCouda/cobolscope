@@ -641,10 +641,10 @@ class DataDictionaryGenerator:
         return template.render(self._build_context())
 
     def to_html(self) -> str:
-        """Renders an interactive, searchable standalone HTML data dictionary via Jinja2."""
-        env = get_jinja_env()
-        template = env.get_template("data_dictionary.html.j2")
-        return template.render(self._build_context(include_xlsx=True))
+        """Standalone HTML dictionary template has been retired in favor of the unified Portal."""
+        raise NotImplementedError(
+            "Standalone data_dictionary.html.j2 has been removed; use Portal output or markdown/csv/xlsx/json."
+        )
 
     def to_csv(self) -> str:
         """Renders flat CSV table suitable for spreadsheet import."""

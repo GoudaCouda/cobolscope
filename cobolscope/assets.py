@@ -44,23 +44,6 @@ def get_assets_dir() -> Path:
     return dev_assets
 
 
-def get_bundled_css() -> str:
-    """Loads and returns the combined CSS bundle for inlining."""
-    css_file = get_assets_dir() / "cobolscope-viewer.css"
-    if css_file.exists():
-        return css_file.read_text(encoding="utf-8")
-    return ""
-
-
-def get_bundled_js(monolithic: bool = True) -> str:
-    """Loads and returns the combined JavaScript bundle for inlining."""
-    assets_dir = get_assets_dir()
-    js_file = assets_dir / ("cobolscope-viewer.bundle.js" if monolithic else "cobolscope-viewer.js")
-    if js_file.exists():
-        return js_file.read_text(encoding="utf-8")
-    return ""
-
-
 def get_portal_css() -> str:
     """Loads and returns the compiled portal CSS bundle for inlining."""
     css_file = get_assets_dir() / "portal.css"
@@ -79,15 +62,16 @@ def get_portal_js() -> str:
 
 def copy_static_assets(
     destination_dir: Union[str, Path],
-    portal_only: bool = False,
+    portal_only: bool = True,
 ) -> Dict[str, Path]:
     """
-    Copies pre-bundled CSS and JS assets into the destination directory.
+    Copies pre-bundled Portal CSS and JS assets into the destination directory.
     Typically called during batch documentation generation to populate `site/assets/`.
 
     Returns:
         Dict mapping asset name to the destination Path.
     """
+    _ = portal_only
     dest = Path(destination_dir).resolve()
     dest.mkdir(parents=True, exist_ok=True)
     src_dir = get_assets_dir()
@@ -98,13 +82,6 @@ def copy_static_assets(
         "portal.bundle.js",
         "portal.css",
     ]
-    if not portal_only:
-        files_to_copy = [
-            "cobolscope-viewer.bundle.js",
-            "cobolscope-viewer.css",
-            "cobolscope-viewer.js",
-            *files_to_copy,
-        ]
 
     for fname in files_to_copy:
         src = src_dir / fname

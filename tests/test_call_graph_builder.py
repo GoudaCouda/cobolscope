@@ -123,10 +123,6 @@ class TestCallGraphBuilder(unittest.TestCase):
         ir_json = render_call_graph(graph, format="json")
         self.assertIn('"program_id": "TESTPROG"', ir_json)
 
-        html = render_call_graph(graph, format="html")
-        self.assertIn("<!DOCTYPE html>", html)
-        self.assertIn("TESTPROG", html)
-
 
 if __name__ == "__main__":
     unittest.main()

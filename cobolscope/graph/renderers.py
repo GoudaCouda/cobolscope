@@ -15,7 +15,7 @@ import jinja2
 
 from .models import CallGraph, CallGraphNode, GraphNodeType, GraphEdgeType, GraphConfig
 from .classifier import CLUSTER_THEMES
-from cobolscope.assets import AssetMode, resolve_asset_mode, get_bundled_css, get_bundled_js
+from cobolscope.assets import AssetMode, resolve_asset_mode
 
 
 
@@ -465,68 +465,23 @@ def render_html(
     asset_mode: Union[str, AssetMode] = "inline",
     assets_rel_path: str = "assets",
 ) -> str:
-    """Renders standalone interactive HTML visualization powered by Cytoscape.js with dynamic heuristics and dual-mode bundling."""
-    from .heuristics import compute_graph_metrics, calculate_layout_heuristics
-    if metrics is None:
-        metrics = compute_graph_metrics(graph)
-    if heuristics is None:
-        heuristics = calculate_layout_heuristics(metrics, compact_nodes=True)
-
-    env = get_jinja_environment()
-
-    try:
-        template = env.get_template("call_graph.html.j2")
-    except Exception:
-        template = env.from_string(_DEFAULT_CALL_GRAPH_HTML_TEMPLATE)
-
-    import json
-    cyto_json = json.dumps(cyto_elements or [])
-    cloned_json = json.dumps(cloned_elements or [])
-    canonical_json = json.dumps(canonical_elements or (cyto_elements if not enable_cloning else []))
-    clone_count = len([e for e in (cloned_elements or []) if e.get("data", {}).get("is_clone")])
-
-    resolved_mode = resolve_asset_mode(asset_mode)
-    if resolved_mode == AssetMode.INLINE:
-        bundled_css = get_bundled_css()
-        bundled_js = get_bundled_js(monolithic=True)
-    else:
-        bundled_css = ""
-        bundled_js = ""
-
-    payload = {
-        "graph": graph.model_dump(),
-        "cytoElements": cyto_elements or [],
-        "canonicalElements": canonical_elements or (cyto_elements if not enable_cloning else []),
-        "clonedElements": cloned_elements or [],
-        "initialEnableCloning": enable_cloning,
-        "layoutHeuristics": heuristics.to_dict() if heuristics else {},
-        "initialEnginePreference": initial_engine,
-        "sourceCodeRaw": graph.source_code or "",
-    }
-    graph_payload_json = json.dumps(payload)
-
-    return template.render(
-        program_id=graph.program_id,
-        graph=graph,
-        svg_content=svg_content or "",
-        dot_content=dot_code or "",
-        cyto_elements=cyto_elements or [],
-        cyto_json=cyto_json,
-        cloned_elements=cloned_elements or [],
-        cloned_json=cloned_json,
-        canonical_elements=canonical_elements or [],
-        canonical_json=canonical_json,
-        clone_count=clone_count,
-        enable_cloning=enable_cloning,
-        initial_engine=initial_engine,
-        source_code=graph.source_code or "",
-        heuristics=heuristics,
-        metrics=metrics,
-        graph_payload_json=graph_payload_json,
-        asset_mode=resolved_mode.value,
-        assets_rel_path=assets_rel_path,
-        bundled_css=bundled_css,
-        bundled_js=bundled_js,
+    """Standalone HTML call graph template has been retired in favor of the unified Portal."""
+    _ = (
+        graph,
+        dot_code,
+        svg_content,
+        cyto_elements,
+        initial_engine,
+        heuristics,
+        metrics,
+        cloned_elements,
+        canonical_elements,
+        enable_cloning,
+        asset_mode,
+        assets_rel_path,
+    )
+    raise NotImplementedError(
+        "Standalone call_graph.html.j2 has been removed; use Portal output or svg/dot/json."
     )
 
 
