@@ -250,8 +250,14 @@ describe("LiveWorkspace Sandbox & UnitLoader hooks", () => {
       expect(mockPool.parseProgram).toHaveBeenCalledTimes(1);
     });
     expect(datasets[datasets.length - 1].programs.length).toBeGreaterThanOrEqual(1);
-    const term = drawerHostEl.querySelector<HTMLElement>("[data-live-terminal]")!;
-    expect(term.textContent).toContain("Parsed");
+    const logEl = drawerHostEl.querySelector<HTMLElement>("[data-live-log]")!;
+    expect(logEl.textContent).toContain("Parsed");
+    const readyCallout = drawerHostEl.querySelector<HTMLElement>(".live-ready-callout")!;
+    expect(readyCallout.hidden).toBe(false);
+    expect(readyCallout.textContent).toContain("Your docs are ready!");
+    expect(drawerHostEl.querySelector(".live-dropzone-title")?.textContent).toBe(
+      "Drop your COBOL & copybooks here",
+    );
   });
 
   it("uploads .cbl, .cpy, and .jcl files with progress, JCL notice, zip enablement, and preserves sandbox state across mode toggles", async () => {

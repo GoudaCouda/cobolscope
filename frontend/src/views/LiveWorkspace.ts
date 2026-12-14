@@ -1,27 +1,13 @@
 import type { UnitLoader } from "../state/unitLoader";
-import type {
-  CallBinding,
-  CobolRsIr,
-  ManifestData,
-  ProgramEntry,
-  UnitPayload,
-} from "../types/portal";
+import type { ManifestData } from "../types/portal";
 import { createCodeViewer, type CodeViewer } from "./CodeViewer";
-import { adaptIrToUnitPayload } from "../wasm/irAdapter";
 import {
-  buildPortalZipBytes,
-  buildStaticManifest,
-  triggerBlobDownload,
-} from "../wasm/portalExporter";
+  createLiveWorkspaceState,
+  type WorkspaceDataset,
+} from "./LiveWorkspaceState";
 import type { WasmWorkerPool } from "../wasm/workerPool";
 
-export interface WorkspaceDataset {
-  programs: ProgramEntry[];
-  callBindings: CallBinding[];
-  activeProgramId?: string;
-  isSandbox: boolean;
-  openPortal?: boolean;
-}
+export type { WorkspaceDataset };
 
 export interface LiveWorkspaceOptions {
   toggleHostEl: HTMLElement;
@@ -40,74 +26,6 @@ export interface LiveWorkspaceController {
 }
 
 const DEBOUNCE_MS = 350;
-const DEFAULT_EDITOR_SOURCE_NAME = "PROGRAM.cbl";
-
-function readCssOrScriptFallback(selector: string): Uint8Array {
-  if (typeof document === "undefined") return new Uint8Array();
-  const el = document.querySelector(selector);
-  const text = el?.textContent || "";
-  return new TextEncoder().encode(text);
-}
-
-async function loadCoreAssets(): Promise<Record<string, Uint8Array>> {
-  const assetSpecs: Array<{ key: string; url: string; fallbackSelector?: string }> = [
-    { key: "assets/portal.css", url: "assets/portal.css", fallbackSelector: "head style" },
-    { key: "assets/vendor.bundle.js", url: "assets/vendor.bundle.js" },
-    { key: "assets/portal.bundle.js", url: "assets/portal.bundle.js" },
-  ];
-
-  const assets: Record<string, Uint8Array> = {};
-  await Promise.all(
-    assetSpecs.map(async ({ key, url, fallbackSelector }) => {
-      if (typeof fetch === "function") {
-        try {
-          const res = await fetch(url);
-          if (res.ok) {
-            assets[key] = new Uint8Array(await res.arrayBuffer());
-            return;
-          }
-        } catch {
-          // Fall back to inline/empty bytes when offline or in unit tests
-        }
-      }
-      assets[key] = fallbackSelector ? readCssOrScriptFallback(fallbackSelector) : new Uint8Array();
-    }),
-  );
-  return assets;
-}
-
-function formatWasmInitError(err: unknown): string {
-  const raw = err instanceof Error ? err.message : String(err);
-  const isFileProtocol =
-    typeof window !== "undefined" && window.location?.protocol === "file:";
-  if (isFileProtocol) {
-    return `WASM unavailable over file:// (${raw}). Serve over HTTP / local server.`;
-  }
-  return `WASM init failed: ${raw}`;
-}
-
-function mergeCopybooks(
-  bundled: Record<string, string>,
-  sandbox: Record<string, string>,
-): Record<string, string> {
-  const merged: Record<string, string> = {};
-  const sandboxLower = new Set(Object.keys(sandbox).map((k) => k.toLowerCase()));
-  for (const [k, v] of Object.entries(bundled)) {
-    if (!sandboxLower.has(k.toLowerCase())) {
-      merged[k] = v;
-    }
-  }
-  for (const [k, v] of Object.entries(sandbox)) {
-    merged[k] = v;
-  }
-  return merged;
-}
-
-function deriveProgramStem(fileName: string): string {
-  const normalized = fileName.replace(/\\/g, "/");
-  const base = normalized.slice(normalized.lastIndexOf("/") + 1);
-  return base.replace(/\.(cbl|cob|cobol|pco|sqb)$/i, "").toUpperCase() || "PROGRAM";
-}
 
 function collectFilesFromDataTransfer(dt: DataTransfer | null): File[] {
   if (!dt) return [];
@@ -144,22 +62,8 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
     };
   }
 
-  let sandboxActive = false;
-  let initialized = false;
-  let editorFormat: "fixed" | "variable" | "tandem" = "fixed";
-  let ignoreSyntaxErrors = false;
-  let activeEditorSourceName = DEFAULT_EDITOR_SOURCE_NAME;
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
-  let parseGeneration = 0;
   let suppressEditorChange = false;
-
-  let sandboxPrograms: ProgramEntry[] = [];
-  let sandboxCallBindings: CallBinding[] = [];
-  let lastSandboxProgramId: string | undefined;
-  const sandboxUnits = new Map<string, UnitPayload>();
-  const sandboxCobolSources = new Map<string, string>();
-  const sandboxCopybooks: Record<string, string> = {};
-  const baseUnitBackup = new Map<string, UnitPayload>();
 
   let demoBtn: HTMLButtonElement | null = null;
   let tryBtn: HTMLButtonElement | null = null;
@@ -169,8 +73,9 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
   let statusEl: HTMLElement | null = null;
   let progressEl: HTMLElement | null = null;
   let jclNoticeEl: HTMLElement | null = null;
-  let terminalEl: HTMLPreElement | null = null;
-  const logLines: string[] = [];
+  let logListEl: HTMLElement | null = null;
+  let readyCalloutEl: HTMLElement | null = null;
+  let readySummaryEl: HTMLElement | null = null;
   let downloadZipBtn: HTMLButtonElement | null = null;
   let runAllBtn: HTMLButtonElement | null = null;
   let continueBtn: HTMLButtonElement | null = null;
@@ -179,7 +84,153 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
   let toggleEditorBtn: HTMLButtonElement | null = null;
   let fileInputEl: HTMLInputElement | null = null;
   let folderInputEl: HTMLInputElement | null = null;
-  let activeFileKind: "cobol" | "copybook" = "cobol";
+
+  const logEntries: Array<{ text: string; level: "info" | "ok" | "err" }> = [];
+
+  function setStatus(text: string, isError = false): void {
+    if (!statusEl) return;
+    statusEl.textContent = text;
+    statusEl.classList.toggle("is-error", isError);
+  }
+
+  function appendLog(message: string, level: "info" | "ok" | "err"): void {
+    const stamp = new Date().toTimeString().slice(0, 8);
+    logEntries.push({ text: `[${stamp}] ${message}`, level });
+    if (logEntries.length > 200) logEntries.shift();
+    if (!logListEl) return;
+
+    const item = document.createElement("div");
+    item.className = `live-log-entry is-${level}`;
+    item.textContent = `[${stamp}] ${message}`;
+    logListEl.appendChild(item);
+    while (logListEl.childElementCount > 200 && logListEl.firstElementChild) {
+      logListEl.removeChild(logListEl.firstElementChild);
+    }
+    logListEl.scrollTop = logListEl.scrollHeight;
+  }
+
+  function updateToggleState(active: boolean): void {
+    if (demoBtn) demoBtn.hidden = !active;
+    if (tryBtn) tryBtn.hidden = active;
+    if (compactToggleBtn) compactToggleBtn.classList.toggle("active", active);
+  }
+
+  function renderFilesBar(): void {
+    if (!filesBarEl) return;
+    const copybooks = state.getCopybooks();
+    const copyKeys = Object.keys(copybooks).sort();
+    filesBarEl.replaceChildren();
+    if (copyKeys.length === 0) {
+      filesBarEl.hidden = true;
+      return;
+    }
+    filesBarEl.hidden = false;
+
+    const grp = document.createElement("div");
+    grp.className = "live-file-group";
+    const lbl = document.createElement("span");
+    lbl.className = "live-file-label";
+    lbl.textContent = `Copybooks (${copyKeys.length}):`;
+    grp.appendChild(lbl);
+
+    copyKeys.forEach((name) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "live-file-chip is-copy";
+      if (state.getActiveFileKind() === "copybook" && state.getActiveSourceName() === name) {
+        btn.classList.add("active");
+      }
+      btn.textContent = name;
+      btn.onclick = () => openEditorWithFile(name, copybooks[name] || "", "copybook");
+      grp.appendChild(btn);
+    });
+    filesBarEl.appendChild(grp);
+  }
+
+  function syncUiState(): void {
+    updateToggleState(state.isSandboxActive());
+    const hasPrograms = state.hasPrograms();
+    const parsedCount = state.getParsedProgramCount();
+
+    if (downloadZipBtn) downloadZipBtn.disabled = !hasPrograms;
+    if (runAllBtn) runAllBtn.hidden = state.getCobolSources().size === 0;
+    if (readyCalloutEl) readyCalloutEl.hidden = parsedCount === 0;
+    if (continueBtn) continueBtn.disabled = parsedCount === 0;
+    if (readySummaryEl && parsedCount > 0) {
+      readySummaryEl.textContent =
+        parsedCount === 1
+          ? "1 program parsed and ready to explore."
+          : `${parsedCount} programs parsed and ready to explore.`;
+    }
+    renderFilesBar();
+  }
+
+  function openEditorWithFile(name: string, content: string, kind: "cobol" | "copybook"): void {
+    state.setActiveFile(name, kind);
+    if (editorPaneEl) editorPaneEl.hidden = false;
+    if (toggleEditorBtn) toggleEditorBtn.textContent = "Hide Editor";
+    suppressEditorChange = true;
+    try {
+      editorViewer?.setSource(content);
+    } finally {
+      suppressEditorChange = false;
+    }
+    renderFilesBar();
+  }
+
+  const state = createLiveWorkspaceState({
+    demoMode,
+    unitLoader,
+    workerPool,
+    getBaseManifest,
+    applyWorkspaceDataset,
+    onStatus: setStatus,
+    onProgress: (text) => {
+      if (progressEl) progressEl.textContent = text;
+    },
+    onJclNotice: (text) => {
+      if (!jclNoticeEl) return;
+      if (!text) {
+        jclNoticeEl.style.display = "none";
+        jclNoticeEl.textContent = "";
+      } else {
+        jclNoticeEl.style.display = "block";
+        jclNoticeEl.textContent = text;
+      }
+    },
+    onLog: appendLog,
+    onStateChange: syncUiState,
+    onEditorLoadSource: (src) => {
+      if (debounceTimer) {
+        clearTimeout(debounceTimer);
+        debounceTimer = null;
+      }
+      suppressEditorChange = true;
+      try {
+        editorViewer?.setSource(src);
+      } finally {
+        suppressEditorChange = false;
+      }
+    },
+  });
+
+  function scheduleEditorReparse(sourceText: string): void {
+    if (!state.isSandboxActive()) return;
+    if (debounceTimer) clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(() => {
+      void state.parseSingleSource(sourceText, state.getActiveSourceName());
+    }, DEBOUNCE_MS);
+  }
+
+  function reparseCurrentFiles(): void {
+    if (!state.isSandboxActive()) return;
+    const sources = state.getCobolSources();
+    if (sources.size > 0) {
+      void state.runBatchOverMap(sources);
+    } else if (editorViewer && editorViewer.getSource().trim().length > 0) {
+      void state.parseSingleSource(editorViewer.getSource(), state.getActiveSourceName());
+    }
+  }
 
   function renderToggleControls(): void {
     toggleHostEl.replaceChildren();
@@ -199,7 +250,7 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
       tryBtn.className = "live-try-cta";
       tryBtn.dataset.liveMode = "sandbox";
       tryBtn.textContent = "Try Your Own Code";
-      tryBtn.title = "Run CobolScope on your own COBOL & copybooks in-browser via WASM";
+      tryBtn.title = "Analyze your own COBOL & copybooks privately in your browser";
       tryBtn.onclick = () => {
         void enterSandbox();
       };
@@ -211,7 +262,7 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
       compactToggleBtn.className = "tab-btn live-compact-btn";
       compactToggleBtn.textContent = "Local WASM Sandbox";
       compactToggleBtn.onclick = () => {
-        if (sandboxActive) {
+        if (state.isSandboxActive()) {
           exitSandbox();
         } else {
           void enterSandbox();
@@ -221,375 +272,7 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
     }
   }
 
-  function updateToggleState(): void {
-    if (demoBtn) demoBtn.hidden = !sandboxActive;
-    if (tryBtn) tryBtn.hidden = sandboxActive;
-    if (compactToggleBtn) compactToggleBtn.classList.toggle("active", sandboxActive);
-  }
-
-  function setStatus(text: string, isError = false): void {
-    if (!statusEl) return;
-    statusEl.textContent = text;
-    statusEl.classList.toggle("is-error", isError);
-  }
-
-  function getBaseCopybooks(): Record<string, string> {
-    return demoMode ? {} : unitLoader.getCopybooks();
-  }
-
-  function updateDownloadZipState(): void {
-    const hasPrograms = sandboxPrograms.length > 0;
-    if (downloadZipBtn) {
-      downloadZipBtn.disabled = !hasPrograms;
-    }
-    if (continueBtn) {
-      continueBtn.disabled = !hasPrograms;
-      continueBtn.hidden = !hasPrograms;
-    }
-    if (runAllBtn) {
-      runAllBtn.hidden = sandboxCobolSources.size === 0;
-    }
-    renderFilesBar();
-  }
-
-  function openEditorWithFile(name: string, content: string, kind: "cobol" | "copybook"): void {
-    activeEditorSourceName = name;
-    activeFileKind = kind;
-    if (editorPaneEl) editorPaneEl.hidden = false;
-    if (toggleEditorBtn) toggleEditorBtn.textContent = "Hide Editor";
-    suppressEditorChange = true;
-    try {
-      editorViewer?.setSource(content);
-    } finally {
-      suppressEditorChange = false;
-    }
-    renderFilesBar();
-  }
-
-  function appendLog(message: string): void {
-    const now = new Date();
-    const stamp = now.toTimeString().slice(0, 8);
-    logLines.push(`[${stamp}] ${message}`);
-    if (logLines.length > 200) logLines.shift();
-    if (terminalEl) {
-      terminalEl.textContent = logLines.join("\n");
-      terminalEl.scrollTop = terminalEl.scrollHeight;
-    }
-  }
-
-  function renderFilesBar(): void {
-    if (!filesBarEl) return;
-    const copyKeys = Object.keys(sandboxCopybooks).sort();
-    filesBarEl.replaceChildren();
-    if (copyKeys.length === 0) {
-      filesBarEl.hidden = true;
-      return;
-    }
-    filesBarEl.hidden = false;
-
-    const grp = document.createElement("div");
-    grp.className = "live-file-group";
-    const lbl = document.createElement("span");
-    lbl.className = "live-file-label";
-    lbl.textContent = `Copybooks (${copyKeys.length}):`;
-    grp.appendChild(lbl);
-    copyKeys.forEach((name) => {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "live-file-chip is-copy";
-      if (activeFileKind === "copybook" && activeEditorSourceName === name) btn.classList.add("active");
-      btn.textContent = name;
-      btn.onclick = () => {
-        openEditorWithFile(name, sandboxCopybooks[name] || "", "copybook");
-      };
-      grp.appendChild(btn);
-    });
-    filesBarEl.appendChild(grp);
-  }
-
-  function backupBaseUnitIfNeeded(unitKey: string): void {
-    if (baseUnitBackup.has(unitKey)) return;
-    const existing = unitLoader.getCachedUnit(unitKey);
-    if (existing) {
-      baseUnitBackup.set(unitKey, existing);
-    }
-  }
-
-  function applySandboxUnitsToLoader(): void {
-    sandboxUnits.forEach((payload, unitKey) => {
-      backupBaseUnitIfNeeded(unitKey);
-      unitLoader.registerUnit(unitKey, payload);
-    });
-  }
-
-  function restoreBaseUnitsInLoader(): void {
-    sandboxUnits.forEach((_payload, unitKey) => {
-      const backup = baseUnitBackup.get(unitKey);
-      if (backup) {
-        unitLoader.registerUnit(unitKey, backup);
-      } else {
-        unitLoader.removeUnit(unitKey);
-      }
-    });
-  }
-
-  function upsertSandboxProgram(
-    programEntry: ProgramEntry,
-    unitPayload: UnitPayload | null,
-    bindings: CallBinding[],
-  ): void {
-    const idx = sandboxPrograms.findIndex((p) => p.program_id === programEntry.program_id);
-    if (idx >= 0) {
-      sandboxPrograms[idx] = programEntry;
-    } else {
-      sandboxPrograms.push(programEntry);
-    }
-
-    if (unitPayload) {
-      const unitKey = `program:${programEntry.program_id}`;
-      backupBaseUnitIfNeeded(unitKey);
-      sandboxUnits.set(unitKey, unitPayload);
-      unitLoader.registerUnit(unitKey, unitPayload);
-    }
-
-    const filteredBindings = sandboxCallBindings.filter(
-      (b) => (b.caller_program || b.caller) !== programEntry.program_id,
-    );
-    sandboxCallBindings = [...filteredBindings, ...bindings];
-    lastSandboxProgramId = programEntry.program_id;
-  }
-
-  async function parseSingleEditorSource(source: string, sourceName: string): Promise<void> {
-    const gen = ++parseGeneration;
-    setStatus(`Parsing ${sourceName}...`);
-    const effectiveCopybooks = mergeCopybooks(getBaseCopybooks(), sandboxCopybooks);
-    try {
-      const irJson = await workerPool.parseProgram({
-        source,
-        sourceName,
-        copybooksJson: JSON.stringify(effectiveCopybooks),
-        format: editorFormat,
-        ignoreSyntaxErrors,
-      });
-      if (gen !== parseGeneration) return;
-
-      const ir = JSON.parse(irJson) as CobolRsIr;
-      const adapted = adaptIrToUnitPayload(ir, source, sourceName);
-      if (Object.keys(effectiveCopybooks).length > 0) {
-        adapted.unitPayload.copybook_sources = effectiveCopybooks;
-      }
-      upsertSandboxProgram(adapted.programEntry, adapted.unitPayload, adapted.callBindings);
-      updateDownloadZipState();
-      setStatus(`Parsed ${adapted.programEntry.program_id}`);
-      const ddCount = adapted.unitPayload.data_dictionary?.dictionary_rows?.length || 0;
-      const paraCount = adapted.programEntry.total_paragraphs || 0;
-      appendLog(`✓ ${sourceName} -> Parsed (${paraCount} paragraphs, ${ddCount} data items)`);
-
-      if (sandboxActive) {
-        applyWorkspaceDataset({
-          programs: [...sandboxPrograms],
-          callBindings: [...sandboxCallBindings],
-          activeProgramId: adapted.programEntry.program_id,
-          isSandbox: true,
-        });
-      }
-    } catch (err) {
-      if (gen !== parseGeneration) return;
-      const message = err instanceof Error ? err.message : String(err);
-      const pid = deriveProgramStem(sourceName);
-      upsertSandboxProgram(
-        {
-          program_id: pid,
-          status: "FAILED",
-          error: message,
-        },
-        null,
-        [],
-      );
-      updateDownloadZipState();
-      setStatus(`Parse error: ${message}`, true);
-      appendLog(`✗ ${sourceName} -> ${message}`);
-      if (sandboxActive) {
-        applyWorkspaceDataset({
-          programs: [...sandboxPrograms],
-          callBindings: [...sandboxCallBindings],
-          activeProgramId: pid,
-          isSandbox: true,
-        });
-      }
-    }
-  }
-
-  function scheduleEditorReparse(sourceText: string): void {
-    if (!sandboxActive) return;
-    if (debounceTimer) clearTimeout(debounceTimer);
-    debounceTimer = setTimeout(() => {
-      void parseSingleEditorSource(sourceText, activeEditorSourceName);
-    }, DEBOUNCE_MS);
-  }
-
-  async function handleUploadedFiles(fileList: File[]): Promise<void> {
-    if (fileList.length === 0) return;
-    try {
-      await workerPool.ensureReady();
-    } catch (err) {
-      const msg = formatWasmInitError(err);
-      setStatus(msg, true);
-      if (jclNoticeEl) {
-        jclNoticeEl.style.display = "block";
-        jclNoticeEl.textContent = msg;
-      }
-      return;
-    }
-
-    const fileMap = new Map<string, string>();
-    await Promise.all(
-      fileList.map(async (file) => {
-        const key = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
-        const text = await file.text();
-        fileMap.set(key, text);
-      }),
-    );
-
-    let hasNewCopybook = false;
-    for (const [name, content] of fileMap.entries()) {
-      const lower = name.toLowerCase();
-      if (/\.(cbl|cob|cobol|pco|sqb)$/i.test(lower)) {
-        sandboxCobolSources.set(name, content);
-      } else if (/\.(cpy|copy)$/i.test(lower)) {
-        hasNewCopybook = true;
-      }
-    }
-
-    const batchInput = new Map<string, string>(fileMap);
-    if (hasNewCopybook && sandboxCobolSources.size > 0) {
-      for (const [cachedName, cachedSrc] of sandboxCobolSources.entries()) {
-        if (!batchInput.has(cachedName)) {
-          batchInput.set(cachedName, cachedSrc);
-        }
-      }
-    }
-
-    await runBatchOverMap(batchInput);
-  }
-
-  async function runBatchOverMap(batchInput: Map<string, string>): Promise<void> {
-    if (batchInput.size === 0) return;
-    if (progressEl) {
-      progressEl.textContent = `0 / ${batchInput.size} files queued...`;
-    }
-    if (jclNoticeEl) {
-      jclNoticeEl.style.display = "none";
-      jclNoticeEl.textContent = "";
-    }
-
-    appendLog(`Processing ${batchInput.size} file(s) [${editorFormat.toUpperCase()}, tolerant=${ignoreSyntaxErrors}]...`);
-    const mergedExistingCopybooks = mergeCopybooks(getBaseCopybooks(), sandboxCopybooks);
-    const batchResult = await workerPool.parseBatch(
-      batchInput,
-      editorFormat,
-      (done, total, currentFile) => {
-        if (progressEl) {
-          progressEl.textContent = `${done} / ${total} programs parsed (${currentFile})`;
-        }
-      },
-      mergedExistingCopybooks,
-      ignoreSyntaxErrors,
-    );
-
-    for (const [key, val] of Object.entries(batchResult.copybooks)) {
-      if (!(key in getBaseCopybooks()) || key in sandboxCopybooks || !batchInput.has(key)) {
-        sandboxCopybooks[key] = val;
-      }
-    }
-    // Ensure any newly uploaded copybook from batchInput is tracked in sandboxCopybooks
-    for (const [name, content] of batchInput.entries()) {
-      const base = name.replace(/\\/g, "/").split("/").pop() || name;
-      if (/\.(cpy|copy)$/i.test(base)) {
-        for (const existingKey of Object.keys(sandboxCopybooks)) {
-          if (existingKey.toLowerCase() === base.toLowerCase() && existingKey !== base) {
-            delete sandboxCopybooks[existingKey];
-          }
-        }
-        sandboxCopybooks[base] = content;
-      }
-    }
-
-    if (batchResult.skippedJclFiles.length > 0 && jclNoticeEl) {
-      jclNoticeEl.style.display = "block";
-      jclNoticeEl.textContent = `Skipped ${batchResult.skippedJclFiles.length} JCL file(s) (${batchResult.skippedJclFiles.join(", ")}) — browser WASM parses COBOL & copybooks only.`;
-      appendLog(`! Skipped JCL: ${batchResult.skippedJclFiles.join(", ")}`);
-    }
-
-    const effectiveCopybooks = mergeCopybooks(getBaseCopybooks(), sandboxCopybooks);
-    let firstParsedProgramId: string | undefined;
-    for (const [fileName, irJson] of batchResult.results.entries()) {
-      const ir = JSON.parse(irJson) as CobolRsIr;
-      const src = batchInput.get(fileName) || sandboxCobolSources.get(fileName) || "";
-      const adapted = adaptIrToUnitPayload(ir, src, fileName);
-      if (Object.keys(effectiveCopybooks).length > 0) {
-        adapted.unitPayload.copybook_sources = { ...effectiveCopybooks };
-      }
-      upsertSandboxProgram(adapted.programEntry, adapted.unitPayload, adapted.callBindings);
-      const ddCount = adapted.unitPayload.data_dictionary?.dictionary_rows?.length || 0;
-      const paraCount = adapted.programEntry.total_paragraphs || 0;
-      appendLog(`✓ ${fileName} -> Parsed (${paraCount} paragraphs, ${ddCount} data items)`);
-      if (!firstParsedProgramId) {
-        firstParsedProgramId = adapted.programEntry.program_id;
-        activeEditorSourceName = fileName;
-        if (debounceTimer) {
-          clearTimeout(debounceTimer);
-          debounceTimer = null;
-        }
-        suppressEditorChange = true;
-        try {
-          editorViewer?.setSource(src);
-        } finally {
-          suppressEditorChange = false;
-        }
-      }
-    }
-
-    for (const [fileName, errMsg] of batchResult.errors.entries()) {
-      const pid = deriveProgramStem(fileName);
-      upsertSandboxProgram({ program_id: pid, status: "FAILED", error: errMsg }, null, []);
-      appendLog(`✗ ${fileName} -> ${errMsg}`);
-      if (!firstParsedProgramId) firstParsedProgramId = pid;
-    }
-
-    if (batchResult.results.size === 0 && batchResult.errors.size === 0 && progressEl) {
-      const copyCount = Object.keys(sandboxCopybooks).length;
-      progressEl.textContent =
-        copyCount > 0
-          ? `Copybook(s) saved (${copyCount} total). Drop or select a .cbl file to parse.`
-          : "0 / 0 COBOL programs found in selection.";
-      if (copyCount > 0) {
-        appendLog(`+ Loaded ${copyCount} copybook(s); ready for .cbl files.`);
-      }
-    }
-
-    updateDownloadZipState();
-    setStatus(
-      batchResult.results.size === 0 && batchResult.errors.size === 0
-        ? `Saved ${Object.keys(sandboxCopybooks).length} copybook(s)`
-        : `Batch complete: ${batchResult.results.size} parsed, ${batchResult.errors.size} failed`,
-      batchResult.errors.size > 0,
-    );
-
-    if (sandboxActive && sandboxPrograms.length > 0) {
-      applyWorkspaceDataset({
-        programs: [...sandboxPrograms],
-        callBindings: [...sandboxCallBindings],
-        activeProgramId: firstParsedProgramId || lastSandboxProgramId,
-        isSandbox: true,
-      });
-    }
-  }
-
-  function renderDrawerDom(): void {
-    drawerHostEl.replaceChildren();
-    drawerHostEl.className = "live-workspace-drawer";
-
+  function buildHeader(): HTMLElement {
     const header = document.createElement("div");
     header.className = "live-drawer-header";
 
@@ -607,21 +290,16 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
 
     const formatSelect = document.createElement("select");
     formatSelect.className = "live-select";
-    formatSelect.ariaLabel = "COBOL Source Format";
+    formatSelect.setAttribute("aria-label", "COBOL Source Format");
     formatSelect.innerHTML =
       `<option value="fixed">Fixed Format</option>` +
       `<option value="variable">Variable / Free Format</option>` +
       `<option value="tandem">Tandem Format</option>`;
-    formatSelect.value = editorFormat;
+    formatSelect.value = state.getFormat();
     formatSelect.onchange = () => {
       const val = formatSelect.value;
-      editorFormat = val === "variable" || val === "tandem" ? val : "fixed";
-      if (!sandboxActive) return;
-      if (sandboxCobolSources.size > 0) {
-        void runBatchOverMap(sandboxCobolSources);
-      } else if (editorViewer && editorViewer.getSource().trim().length > 0) {
-        void parseSingleEditorSource(editorViewer.getSource(), activeEditorSourceName);
-      }
+      state.setFormat(val === "variable" || val === "tandem" ? val : "fixed");
+      reparseCurrentFiles();
     };
 
     const tolerantLabel = document.createElement("label");
@@ -629,90 +307,35 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
     tolerantLabel.title = "Continue parsing and building graphs/dictionaries even when minor dialect syntax errors occur";
     const tolerantCheckbox = document.createElement("input");
     tolerantCheckbox.type = "checkbox";
-    tolerantCheckbox.checked = ignoreSyntaxErrors;
+    tolerantCheckbox.checked = state.getIgnoreSyntaxErrors();
     tolerantCheckbox.onchange = () => {
-      ignoreSyntaxErrors = tolerantCheckbox.checked;
-      if (!sandboxActive) return;
-      if (sandboxCobolSources.size > 0) {
-        void runBatchOverMap(sandboxCobolSources);
-      } else if (editorViewer && editorViewer.getSource().trim().length > 0) {
-        void parseSingleEditorSource(editorViewer.getSource(), activeEditorSourceName);
-      }
+      state.setIgnoreSyntaxErrors(tolerantCheckbox.checked);
+      reparseCurrentFiles();
     };
     tolerantLabel.append(tolerantCheckbox, "Tolerant syntax");
-
-    downloadZipBtn = document.createElement("button");
-    downloadZipBtn.type = "button";
-    downloadZipBtn.className = "tab-btn live-download-btn";
-    downloadZipBtn.textContent = "Download Portal (.zip)";
-    downloadZipBtn.disabled = true;
 
     runAllBtn = document.createElement("button");
     runAllBtn.type = "button";
     runAllBtn.className = "tab-btn";
     runAllBtn.textContent = "Re-parse All";
     runAllBtn.hidden = true;
-    runAllBtn.onclick = () => {
-      if (!sandboxActive) return;
-      if (sandboxCobolSources.size > 0) {
-        void runBatchOverMap(sandboxCobolSources);
-      } else if (editorViewer && editorViewer.getSource().trim().length > 0) {
-        void parseSingleEditorSource(editorViewer.getSource(), activeEditorSourceName);
-      }
-    };
-    downloadZipBtn.onclick = async () => {
-      if (sandboxPrograms.length === 0) return;
-      const staticManifest = buildStaticManifest(
-        getBaseManifest(),
-        sandboxPrograms,
-        sandboxCallBindings,
-        "CobolScope Sandbox Export",
-      );
-      const unitsRecord: Record<string, UnitPayload> = {};
-      sandboxUnits.forEach((payload, key) => {
-        unitsRecord[key] = payload;
-      });
-      const coreAssets = await loadCoreAssets();
-      const htmlTemplate =
-        typeof document !== "undefined"
-          ? `<!DOCTYPE html>\n${document.documentElement.outerHTML}`
-          : "<!DOCTYPE html><html><body></body></html>";
-      const zipBytes = buildPortalZipBytes({
-        htmlTemplate,
-        manifest: staticManifest,
-        units: unitsRecord,
-        coreAssets,
-      });
-      triggerBlobDownload("cobolscope-portal.zip", zipBytes, "application/zip");
+    runAllBtn.onclick = reparseCurrentFiles;
+
+    downloadZipBtn = document.createElement("button");
+    downloadZipBtn.type = "button";
+    downloadZipBtn.className = "tab-btn live-download-btn";
+    downloadZipBtn.textContent = "Download Portal (.zip)";
+    downloadZipBtn.disabled = true;
+    downloadZipBtn.onclick = () => {
+      void state.exportPortalZip();
     };
 
-    continueBtn = document.createElement("button");
-    continueBtn.type = "button";
-    continueBtn.className = "live-try-cta live-continue-btn";
-    continueBtn.textContent = "View Portal Results →";
-    continueBtn.hidden = true;
-    continueBtn.disabled = true;
-    continueBtn.onclick = () => {
-      if (!sandboxActive || sandboxPrograms.length === 0) return;
-      applyWorkspaceDataset({
-        programs: [...sandboxPrograms],
-        callBindings: [...sandboxCallBindings],
-        activeProgramId: lastSandboxProgramId,
-        isSandbox: true,
-        openPortal: true,
-      });
-    };
-
-    actions.append(formatSelect, tolerantLabel, runAllBtn, downloadZipBtn, continueBtn);
+    actions.append(formatSelect, tolerantLabel, runAllBtn, downloadZipBtn);
     header.append(titleWrap, actions);
+    return header;
+  }
 
-    filesBarEl = document.createElement("div");
-    filesBarEl.className = "live-files-bar";
-    filesBarEl.hidden = true;
-
-    const body = document.createElement("div");
-    body.className = "live-drawer-body";
-
+  function buildEditorPane(): HTMLElement {
     const editorPane = document.createElement("div");
     editorPane.className = "live-editor-pane";
     editorPane.hidden = true;
@@ -725,17 +348,18 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
     runFileBtn.className = "live-try-cta live-continue-btn";
     runFileBtn.textContent = "Parse & Generate Docs";
     runFileBtn.onclick = () => {
-      if (!sandboxActive || !editorViewer) return;
+      if (!state.isSandboxActive() || !editorViewer) return;
       const src = editorViewer.getSource();
-      if (activeFileKind === "copybook") {
-        sandboxCopybooks[activeEditorSourceName] = src;
+      const name = state.getActiveSourceName();
+      if (state.getActiveFileKind() === "copybook") {
+        state.setCopybook(name, src);
         renderFilesBar();
-        if (sandboxCobolSources.size > 0) {
-          void runBatchOverMap(sandboxCobolSources);
+        if (state.getCobolSources().size > 0) {
+          void state.runBatchOverMap(state.getCobolSources());
         }
       } else {
-        sandboxCobolSources.set(activeEditorSourceName, src);
-        void parseSingleEditorSource(src, activeEditorSourceName);
+        state.setCobolSource(name, src);
+        void state.parseSingleSource(src, name);
       }
     };
     editorBar.appendChild(runFileBtn);
@@ -748,26 +372,34 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
       container: editorHost,
       editable: true,
       onChange: (text) => {
-        if (!suppressEditorChange) {
-          if (activeFileKind === "copybook") {
-            sandboxCopybooks[activeEditorSourceName] = text;
-            return;
-          }
-          sandboxCobolSources.set(activeEditorSourceName, text);
-          if (text.trim().length === 0) return;
-          scheduleEditorReparse(text);
+        if (suppressEditorChange) return;
+        const name = state.getActiveSourceName();
+        if (state.getActiveFileKind() === "copybook") {
+          state.setCopybook(name, text);
+          return;
         }
+        state.setCobolSource(name, text);
+        if (text.trim().length === 0) return;
+        scheduleEditorReparse(text);
       },
     });
+    return editorPane;
+  }
 
+  function buildUploadPane(): HTMLElement {
     const uploadPane = document.createElement("div");
     uploadPane.className = "live-upload-pane";
 
     const dropzone = document.createElement("div");
     dropzone.className = "live-dropzone";
-    dropzone.innerHTML = `
-      <div class="live-dropzone-text">Drop <code>.cbl</code>, <code>.cpy</code>, or folders here</div>
-    `;
+
+    const heading = document.createElement("h2");
+    heading.className = "live-dropzone-title";
+    heading.textContent = "Drop your COBOL & copybooks here";
+
+    const subtitle = document.createElement("p");
+    subtitle.className = "live-dropzone-subtitle";
+    subtitle.textContent = "Everything runs privately in your browser — nothing is uploaded.";
 
     const uploadBtns = document.createElement("div");
     uploadBtns.className = "live-upload-buttons";
@@ -780,7 +412,7 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
     fileInputEl.onchange = () => {
       const files = fileInputEl?.files ? Array.from(fileInputEl.files) : [];
       if (fileInputEl) fileInputEl.value = "";
-      void handleUploadedFiles(files);
+      void state.handleUploadedFiles(files);
     };
 
     folderInputEl = document.createElement("input");
@@ -790,7 +422,7 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
     folderInputEl.onchange = () => {
       const files = folderInputEl?.files ? Array.from(folderInputEl.files) : [];
       if (folderInputEl) folderInputEl.value = "";
-      void handleUploadedFiles(files);
+      void state.handleUploadedFiles(files);
     };
 
     const pickFilesBtn = document.createElement("button");
@@ -817,7 +449,7 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
     };
 
     uploadBtns.append(pickFilesBtn, pickFolderBtn, toggleEditorBtn, fileInputEl, folderInputEl);
-    dropzone.appendChild(uploadBtns);
+    dropzone.append(heading, subtitle, uploadBtns);
 
     dropzone.ondragover = (ev) => {
       ev.preventDefault();
@@ -830,8 +462,20 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
       ev.preventDefault();
       dropzone.classList.remove("drag-over");
       const files = collectFilesFromDataTransfer(ev.dataTransfer);
-      void handleUploadedFiles(files);
+      void state.handleUploadedFiles(files);
     };
+
+    uploadPane.appendChild(dropzone);
+    return uploadPane;
+  }
+
+  function buildActivityPane(): HTMLElement {
+    const aside = document.createElement("aside");
+    aside.className = "live-activity-pane";
+
+    const paneHeader = document.createElement("div");
+    paneHeader.className = "live-activity-header";
+    paneHeader.textContent = "Processing Status";
 
     progressEl = document.createElement("div");
     progressEl.className = "live-progress-text";
@@ -842,91 +486,63 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
     jclNoticeEl.setAttribute("data-live-jcl-notice", "");
     jclNoticeEl.style.display = "none";
 
-    terminalEl = document.createElement("pre");
-    terminalEl.className = "live-terminal";
-    terminalEl.setAttribute("data-live-terminal", "");
-    terminalEl.textContent = "Ready — upload .cbl / .cpy files or paste COBOL to inspect processing logs.";
+    logListEl = document.createElement("div");
+    logListEl.className = "live-activity-log";
+    logListEl.setAttribute("data-live-log", "");
+    const emptyLine = document.createElement("div");
+    emptyLine.className = "live-log-entry is-info";
+    emptyLine.textContent = "Ready — upload your COBOL or copybook files, or paste code to begin.";
+    logListEl.appendChild(emptyLine);
 
-    uploadPane.append(dropzone, progressEl, jclNoticeEl);
-    body.append(editorPane, uploadPane);
+    readyCalloutEl = document.createElement("div");
+    readyCalloutEl.className = "live-ready-callout";
+    readyCalloutEl.hidden = true;
 
-    if (demoMode) {
-      const guide = document.createElement("div");
-      guide.className = "live-demo-guide";
-      guide.innerHTML =
-        "<strong>Client-Side Demo:</strong> Files are parsed locally in your browser via <code>cobol-rs.wasm</code> — nothing leaves your machine. " +
-        "Drop <code>.cbl</code> and <code>.cpy</code> files (or paste code), check any missing copybooks in the log below, then click <strong>View Portal Results →</strong> or pick any program from the left sidebar.";
-      drawerHostEl.append(header, guide, filesBarEl, body, terminalEl);
-    } else {
-      drawerHostEl.append(header, filesBarEl, body, terminalEl);
-    }
+    const readyTitle = document.createElement("strong");
+    readyTitle.textContent = "Your docs are ready!";
+    readySummaryEl = document.createElement("p");
+    readySummaryEl.className = "live-ready-summary";
+
+    continueBtn = document.createElement("button");
+    continueBtn.type = "button";
+    continueBtn.className = "live-try-cta live-continue-btn";
+    continueBtn.textContent = "View Portal Results →";
+    continueBtn.disabled = true;
+    continueBtn.onclick = () => state.openPortalResults();
+
+    readyCalloutEl.append(readyTitle, readySummaryEl, continueBtn);
+    aside.append(paneHeader, progressEl, jclNoticeEl, logListEl, readyCalloutEl);
+    return aside;
+  }
+
+  function renderDrawerDom(): void {
+    drawerHostEl.replaceChildren();
+    drawerHostEl.className = "live-workspace-drawer";
+
+    filesBarEl = document.createElement("div");
+    filesBarEl.className = "live-files-bar";
+    filesBarEl.hidden = true;
+
+    const body = document.createElement("div");
+    body.className = "live-drawer-body";
+    body.append(buildEditorPane(), buildUploadPane(), buildActivityPane());
+
+    drawerHostEl.append(buildHeader(), filesBarEl, body);
   }
 
   async function enterSandbox(): Promise<void> {
-    sandboxActive = true;
-    updateToggleState();
     drawerHostEl.style.display = "flex";
-    setStatus("Loading WASM...");
-
-    try {
-      await workerPool.ensureReady();
-    } catch (err) {
-      if (!sandboxActive) return;
-      const msg = formatWasmInitError(err);
-      setStatus(msg, true);
-      if (jclNoticeEl) {
-        jclNoticeEl.style.display = "block";
-        jclNoticeEl.textContent = msg;
-      }
-      return;
-    }
-
-    if (!sandboxActive) return;
-    if (jclNoticeEl && jclNoticeEl.textContent?.startsWith("WASM ")) {
-      jclNoticeEl.style.display = "none";
-      jclNoticeEl.textContent = "";
-    }
-
-    if (!initialized) {
-      initialized = true;
-      setStatus("Ready — upload files or paste COBOL");
-      applyWorkspaceDataset({
-        programs: [],
-        callBindings: [],
-        activeProgramId: undefined,
-        isSandbox: true,
-      });
-      return;
-    }
-
-    setStatus(lastSandboxProgramId ? `Ready (${lastSandboxProgramId})` : "Ready");
-    applySandboxUnitsToLoader();
-    applyWorkspaceDataset({
-      programs: [...sandboxPrograms],
-      callBindings: [...sandboxCallBindings],
-      activeProgramId: lastSandboxProgramId,
-      isSandbox: true,
-      openPortal: sandboxPrograms.length > 0,
-    });
+    await state.enterSandbox();
   }
 
   function exitSandbox(): void {
-    if (!sandboxActive) return;
-    sandboxActive = false;
+    if (!state.isSandboxActive()) return;
     if (debounceTimer) {
       clearTimeout(debounceTimer);
       debounceTimer = null;
     }
-    updateToggleState();
     drawerHostEl.style.display = "none";
-
-    restoreBaseUnitsInLoader();
-    const manifest = getBaseManifest();
-    applyWorkspaceDataset({
-      programs: [...(manifest.programs || [])],
-      callBindings: [...(manifest.portfolio?.call_bindings || [])],
-      isSandbox: false,
-    });
+    state.exitSandbox();
   }
 
   function destroy(): void {
@@ -941,7 +557,7 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
   drawerHostEl.style.display = "none";
 
   return {
-    isSandboxMode: () => sandboxActive,
+    isSandboxMode: state.isSandboxActive,
     enterSandbox,
     exitSandbox,
     destroy,

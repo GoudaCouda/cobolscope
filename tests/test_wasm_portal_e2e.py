@@ -153,7 +153,7 @@ def test_demo_portal_lazy_wasm_load_and_sandbox_toggle(tmp_path: Path) -> None:
             file_input.set_input_files([str(demo_cbl), str(custrec_cpy)])
 
             page.wait_for_function(
-                "() => { const el = document.querySelector('[data-live-terminal]'); "
+                "() => { const el = document.querySelector('[data-live-log]'); "
                 "return el && el.textContent && el.textContent.includes('DEMOPLAY.cbl -> Parsed'); }",
                 timeout=20000,
             )
