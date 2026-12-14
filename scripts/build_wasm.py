@@ -9,16 +9,19 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 from pathlib import Path
 
 if __package__:
     from .parser_build import (
-        build_directory, cargo_environment, extract_wasm_bindgen_version, publish_artifacts, tool_version,
+        build_directory, cargo_environment, check_cargo_environment, extract_wasm_bindgen_version,
+        publish_artifacts, tool_version,
     )
     from .parser_receipt import WASM_TARGET, verify, write_receipt
 else:
     from parser_build import (
-        build_directory, cargo_environment, extract_wasm_bindgen_version, publish_artifacts, tool_version,
+        build_directory, cargo_environment, check_cargo_environment, extract_wasm_bindgen_version,
+        publish_artifacts, tool_version,
     )
     from parser_receipt import WASM_TARGET, verify, write_receipt
 
@@ -69,20 +72,29 @@ def _find_wasm_bindgen_exe() -> str | None:
 
 
 def _installed_wasm_bindgen_version(exe_path: str) -> str | None:
-    proc = subprocess.run(
-        [exe_path, "--version"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        proc = subprocess.run(
+            [exe_path, "--version"],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            check=False,
+        )
+    except OSError:
+        return None
     if proc.returncode != 0:
         return None
-    match = re.search(r"(\d+\.\d+\.\d+(?:[-+][^\s]+)?)", proc.stdout.strip())
+    match = re.fullmatch(r"wasm-bindgen (\S+)", proc.stdout.strip())
     return match.group(1) if match else None
 
 
 def ensure_wasm_bindgen_cli(cargo: str, expected_version: str, install_root: Path, env: dict[str, str]) -> str:
     """Ensure wasm-bindgen CLI matches expected_version from Cargo.lock."""
+    exe_name = "wasm-bindgen.exe" if os.name == "nt" else "wasm-bindgen"
+    cached = install_root / "bin" / exe_name
+    if cached.is_file() and _installed_wasm_bindgen_version(str(cached)) == expected_version:
+        return str(cached)
+
     exe = _find_wasm_bindgen_exe()
     installed_version = _installed_wasm_bindgen_version(exe) if exe else None
     if installed_version == expected_version and exe:
@@ -92,25 +104,27 @@ def ensure_wasm_bindgen_cli(cargo: str, expected_version: str, install_root: Pat
         f"Installing wasm-bindgen-cli {expected_version} "
         f"(found: {installed_version or 'none'})..."
     )
-    cmd = [
-        cargo,
-        "install",
-        "wasm-bindgen-cli",
-        "--version",
-        expected_version,
-        "--locked",
-        "--root",
-        str(install_root),
-        "--target-dir",
-        str(install_root / "target"),
-    ]
-    subprocess.run(cmd, check=True, env=env)
-
-    exe_name = "wasm-bindgen.exe" if os.name == "nt" else "wasm-bindgen"
-    installed = install_root / "bin" / exe_name
-    if not installed.is_file() or _installed_wasm_bindgen_version(str(installed)) != expected_version:
-        raise SystemExit(f"Could not find wasm-bindgen {expected_version} after installation.")
-    return str(installed)
+    cached.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="install-", dir=install_root) as directory:
+        temporary_root = Path(directory)
+        subprocess.run(
+            [
+                cargo, "install", "wasm-bindgen-cli", "--version", expected_version, "--locked",
+                "--root", directory, "--target-dir", str(temporary_root / "target"),
+            ],
+            check=True,
+            env=env,
+        )
+        installed = temporary_root / "bin" / exe_name
+        if not installed.is_file() or _installed_wasm_bindgen_version(str(installed)) != expected_version:
+            raise SystemExit(f"Could not find wasm-bindgen {expected_version} after installation.")
+        try:
+            installed.replace(cached)
+        except PermissionError:
+            # On Windows a concurrent build may already be running the published executable.
+            if _installed_wasm_bindgen_version(str(cached)) != expected_version:
+                raise
+    return str(cached)
 
 
 def build_wasm(
@@ -123,13 +137,19 @@ def build_wasm(
     """Build, optimize and stage the pinned browser artifacts."""
     receipt = ROOT / "build" / "provenance" / "wasm.json"
     pin = ROOT / "scripts" / "cobol-rs.rev"
+    if strict:
+        check_cargo_environment(Path.cwd())
     with build_directory(pin, ROOT / "build" / "parser", source_dir, strict) as (
         source, target_dir
     ):
-        cargo, env = cargo_environment()
+        cargo, env = cargo_environment(strict=strict)
         lock = source.path / "Cargo.lock"
         bindgen_version = extract_wasm_bindgen_version(lock.read_text(encoding="utf-8"))
-        bindgen = ensure_wasm_bindgen_cli(cargo, bindgen_version, target_dir / "bindgen-cli", env)
+        if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.+-]+)?", bindgen_version):
+            raise ValueError(f"Invalid wasm-bindgen lock version: {bindgen_version}")
+        cache_mode = "strict" if strict else "development"
+        bindgen_cache = ROOT / "build" / "wasm-bindgen" / cache_mode / bindgen_version
+        bindgen = ensure_wasm_bindgen_cli(cargo, bindgen_version, bindgen_cache, env)
 
         print(f"Building cobol-rs WASM library from {source.path}...")
         subprocess.run(

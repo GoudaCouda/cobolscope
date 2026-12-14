@@ -41,7 +41,7 @@ def stage_from_checkout(
     with build_directory(PIN, ROOT / "build" / "parser", source_dir, strict) as (
         source, target_dir
     ):
-        cargo, env = cargo_environment()
+        cargo, env = cargo_environment(strict=strict)
         rustc = env["RUSTC"]
         target = _native_target(rust_target, source.path, rustc=rustc)
         print(f"Building cobol-rs release binary from {source.path} for {target}...")
@@ -77,7 +77,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--target", help="Rust target triple. Defaults to COBOLSCOPE_RUST_TARGET or the rustc host.")
     parser.add_argument("--strict", action="store_true", help="Require the pinned source and forbid overrides.")
     parser.add_argument("--verify-only", action="store_true", help="Verify the staged parser without building.")
+    parser.add_argument("--allow-non-strict-receipt", action="store_true", help="Verify a local development build.")
     args = parser.parse_args(argv)
+    if args.allow_non_strict_receipt and (not args.verify_only or args.strict):
+        parser.error("--allow-non-strict-receipt requires --verify-only without --strict")
 
     if args.verify_only:
         if args.source is not None or args.build:
@@ -88,7 +91,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Missing staged parser: {executable}", file=sys.stderr)
             return 3
         try:
-            verify(RECEIPT, PIN, target, [executable])
+            verify(RECEIPT, PIN, target, [executable], allow_non_strict=args.allow_non_strict_receipt)
         except (OSError, ValueError) as exc:
             parser.exit(1, f"{exc}\n")
         print(executable)

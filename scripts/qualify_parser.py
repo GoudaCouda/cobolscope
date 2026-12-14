@@ -18,14 +18,14 @@ from pathlib import Path
 if __package__:
     from .build_native import BIN_DIR, PIN, RECEIPT, ROOT, exe_name
     from .build_wasm import WASM_ARTIFACTS, WASM_OUT_DIR
-    from .parser_build import host_target, publication_lock, publish_artifacts, tool_version
-    from .parser_receipt import WASM_TARGET, verify
+    from .parser_build import check_cargo_environment, host_target, publication_lock, publish_artifacts, tool_version
+    from .parser_receipt import SCHEMA_VERSION, WASM_TARGET, verify
     from .parser_source import git_environment, read_pin
 else:
     from build_native import BIN_DIR, PIN, RECEIPT, ROOT, exe_name
     from build_wasm import WASM_ARTIFACTS, WASM_OUT_DIR
-    from parser_build import host_target, publication_lock, publish_artifacts, tool_version
-    from parser_receipt import WASM_TARGET, verify
+    from parser_build import check_cargo_environment, host_target, publication_lock, publish_artifacts, tool_version
+    from parser_receipt import SCHEMA_VERSION, WASM_TARGET, verify
     from parser_source import git_environment, read_pin
 
 PROVENANCE = ROOT / "build" / "provenance"
@@ -54,6 +54,8 @@ def check_environment() -> None:
     overrides = [name for name in OVERRIDES if os.environ.get(name)]
     if overrides:
         raise ValueError(f"Qualification forbids environment overrides: {', '.join(overrides)}")
+    check_cargo_environment(Path.cwd())
+    check_cargo_environment(ROOT / "build" / "parser")
 
 
 def require_passes(report: Path, required: set[str]) -> None:
@@ -277,6 +279,8 @@ def check_release(qualified_path: Path, receipts: list[Path]) -> None:
     targets = set()
     for path in receipts:
         receipt = _receipt(path)
+        if receipt.get("schema_version") != SCHEMA_VERSION or receipt.get("strict_build") is not True:
+            raise ValueError(f"Release receipt must record a current strict build: {path}")
         if receipt["target"] != WASM_TARGET and path.with_name("pin.sha256").read_text().strip() != digest:
             raise ValueError(f"Release checkout uses a different pin digest: {path}")
         if receipt["source"]["sha"] != pin or receipt["lock_sha256"] != qualified["lock_sha256"]:

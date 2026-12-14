@@ -22,12 +22,18 @@ def _skip_native_build() -> bool:
     return skip
 
 
+def _receipt_mode() -> list[str]:
+    if os.environ.get("COBOLSCOPE_STRICT_BUILD") == "1":
+        return []
+    return ["--allow-non-strict-receipt"]
+
+
 def _ensure_native_parser() -> Path | None:
     strict = os.environ.get("COBOLSCOPE_STRICT_BUILD") == "1"
     if _skip_native_build():
         return None
     command = [sys.executable, str(NATIVE_BUILD)]
-    verify_command = command + ["--verify-only"]
+    verify_command = command + ["--verify-only", *_receipt_mode()]
     result = subprocess.run(verify_command, cwd=ROOT, stdout=subprocess.PIPE, text=True)
     if strict and result.returncode != 3:
         result.check_returncode()
@@ -77,12 +83,17 @@ if _bdist_wheel is not None:
         def run(self) -> None:
             skip_native = _skip_native_build()
             if self.skip_build and not skip_native:
-                subprocess.run([sys.executable, str(NATIVE_BUILD), "--verify-only"], cwd=ROOT, check=True)
+                subprocess.run(
+                    [sys.executable, str(NATIVE_BUILD), "--verify-only", *_receipt_mode()], cwd=ROOT, check=True,
+                )
             super().run()
             if not skip_native:
                 _, _, wheel = self.distribution.dist_files[-1]
                 subprocess.run(
-                    [sys.executable, str(ROOT / "scripts" / "verify_package.py"), wheel, "--receipt", str(NATIVE_RECEIPT)],
+                    [
+                        sys.executable, str(ROOT / "scripts" / "verify_package.py"), wheel,
+                        "--receipt", str(NATIVE_RECEIPT), *_receipt_mode(),
+                    ],
                     cwd=ROOT,
                     check=True,
                 )

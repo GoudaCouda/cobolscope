@@ -14,7 +14,7 @@ else:
     from parser_source import Source, read_pin
 
 WASM_TARGET = "wasm32-unknown-unknown"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 def _file_hashes(files: list[Path]) -> dict[str, str]:
@@ -47,6 +47,7 @@ def write_receipt(
     lock = (source.path / "Cargo.lock").read_bytes()
     receipt = {
         "schema_version": SCHEMA_VERSION,
+        "strict_build": strict_pin is not None,
         "source": {
             "path": str(source.path),
             "sha": source.sha,
@@ -75,7 +76,7 @@ def write_receipt(
         temporary_path.unlink(missing_ok=True)
 
 
-def verify(path: Path, pin: Path, target: str, files: list[Path]) -> None:
+def verify(path: Path, pin: Path, target: str, files: list[Path], *, allow_non_strict: bool = False) -> None:
     """Verify a strict receipt against the pin, target and complete artifact set."""
     try:
         receipt = json.loads(path.read_text(encoding="utf-8"))
@@ -92,6 +93,9 @@ def verify(path: Path, pin: Path, target: str, files: list[Path]) -> None:
         raise ValueError("Parser receipt must record a clean source without a development override")
     if not isinstance(source.get("path"), str) or not source["path"]:
         raise ValueError("Missing parser source path")
+    strict_build = receipt.get("strict_build")
+    if type(strict_build) is not bool or (not strict_build and not allow_non_strict):
+        raise ValueError("Parser receipt must record a strict build")
     if source.get("sha") != read_pin(pin):
         raise ValueError("Parser receipt revision does not match the pin")
     for key in ("lock_sha256", "rustc", "cargo", "profile", "features", "wasm_bindgen", "wasm_opt", "files"):

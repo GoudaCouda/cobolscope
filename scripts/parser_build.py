@@ -32,7 +32,38 @@ def tool_version(command: list[str], cwd: Path | None = None) -> str:
     return subprocess.check_output(command, cwd=cwd, text=True).strip()
 
 
-def cargo_environment() -> tuple[str, dict[str, str]]:
+_CARGO_CODEGEN_OVERRIDES = {
+    "CARGO_INCREMENTAL", "CARGO_BUILD_INCREMENTAL", "CARGO_BUILD_RUSTFLAGS", "CARGO_BUILD_TARGET",
+    "CARGO_BUILD_BUILD_DIR", "CARGO_ENCODED_RUSTFLAGS", "RUSTFLAGS", "RUSTC_BOOTSTRAP",
+}
+
+
+def check_cargo_environment(directory: Path) -> None:
+    """Reject settings outside the pinned Cargo build inputs."""
+    overrides = sorted(
+        name for name, value in os.environ.items()
+        if (
+            name in _CARGO_CODEGEN_OVERRIDES
+            or name.startswith("CARGO_PROFILE_")
+            or (name.startswith("CARGO_TARGET_") and name != "CARGO_TARGET_DIR")
+        )
+        and (name, value) != ("CARGO_INCREMENTAL", "0")
+    )
+    if overrides:
+        raise ValueError(f"Strict parser builds forbid Cargo overrides: {', '.join(overrides)}")
+
+    directory = directory.resolve()
+    cargo_home = os.environ.get("CARGO_HOME")
+    home = directory / cargo_home if cargo_home is not None else Path.home() / ".cargo"
+    config_dirs = (home, *(parent / ".cargo" for parent in (directory, *directory.parents)))
+    for config_dir in config_dirs:
+        for name in ("config", "config.toml"):
+            config = config_dir / name
+            if config.exists() or config.is_symlink():
+                raise ValueError(f"Strict parser builds forbid inherited Cargo configuration: {config}")
+
+
+def cargo_environment(*, strict: bool = False) -> tuple[str, dict[str, str]]:
     cargo = shutil.which("cargo")
     rustc = shutil.which("rustc")
     if cargo is None or rustc is None:
@@ -47,6 +78,9 @@ def cargo_environment() -> tuple[str, dict[str, str]]:
         RUSTC_WRAPPER="",
         RUSTC_WORKSPACE_WRAPPER="",
     )
+    if strict:
+        # The CI Rust toolchain and cache actions export 0. Keep the pinned profile in control.
+        env.pop("CARGO_INCREMENTAL", None)
     return os.path.abspath(cargo), env
 
 
@@ -63,8 +97,12 @@ def build_directory(
 ) -> Iterator[tuple[Source, Path]]:
     """Use a fresh Cargo target directory and remove only owned build inputs."""
     work = work.resolve()
+    if strict:
+        check_cargo_environment(work)
     resolved = resolve(pin, work, source, strict)
     try:
+        if strict:
+            check_cargo_environment(resolved.path)
         work.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="target-", dir=work) as target_dir:
             yield resolved, Path(target_dir)

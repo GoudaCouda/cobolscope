@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import tarfile
 from concurrent.futures import ThreadPoolExecutor
@@ -14,6 +15,34 @@ import pytest
 from scripts.build_wasm import extract_wasm_bindgen_version, package_wasm_archive
 from scripts import build_native, build_wasm, parser_build, parser_receipt
 from scripts.parser_source import Source
+
+
+def test_wasm_bindgen_cache_validates_lock_version_on_reuse(tmp_path, monkeypatch):
+    cache = tmp_path / "cli"
+    name = "wasm-bindgen.exe" if os.name == "nt" else "wasm-bindgen"
+    binary = cache / "bin" / name
+    binary.parent.mkdir(parents=True)
+    binary.write_text("0.2.130", encoding="utf-8")
+    monkeypatch.setattr(build_wasm, "_find_wasm_bindgen_exe", lambda: None)
+    installs = []
+
+    def run(argv, **kwargs):
+        if argv[1] == "--version":
+            output = Path(argv[0]).read_text(encoding="utf-8")
+            return subprocess.CompletedProcess(argv, 0, stdout=f"wasm-bindgen {output}")
+        installs.append(argv)
+        installed = Path(argv[argv.index("--root") + 1]) / "bin" / name
+        installed.parent.mkdir(parents=True, exist_ok=True)
+        installed.write_text("0.2.130", encoding="utf-8")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert build_wasm.ensure_wasm_bindgen_cli("cargo", "0.2.130", cache, {}) == str(binary)
+    assert not installs
+
+    binary.write_text("0.2.130.1", encoding="utf-8")
+    assert build_wasm.ensure_wasm_bindgen_cli("cargo", "0.2.130", cache, {}) == str(binary)
+    assert len(installs) == 1
+    assert binary.read_text(encoding="utf-8") == "0.2.130"
 
 
 def test_extract_wasm_bindgen_version_from_cargo_lock() -> None:
@@ -96,6 +125,7 @@ def test_builds_use_fresh_locked_target_directories(kind, build_env, tmp_path, m
     stale.write_bytes(b"stale executable for another target")
     target_dirs = []
     monkeypatch.setenv("COBOLSCOPE_RUST_TARGET", target)
+    monkeypatch.setenv("RUSTFLAGS", "-C opt-level=1")
     monkeypatch.setenv("RUSTC", "alternate-rustc")
     monkeypatch.setenv("CARGO_BUILD_RUSTC", "cargo-configured-rustc")
     tools = {"cargo": "cargo", "rustc": "selected-rustc"}
@@ -116,6 +146,7 @@ def test_builds_use_fresh_locked_target_directories(kind, build_env, tmp_path, m
     def run(argv, *, cwd=None, check, env=None):
         assert check
         if Path(argv[0]).name == "cargo":
+            assert env["RUSTFLAGS"] == "-C opt-level=1"
             assert env["RUSTC"] == env["CARGO_BUILD_RUSTC"]
             assert Path(env["RUSTC"]).name == "selected-rustc"
             assert cwd == build_env
@@ -166,16 +197,19 @@ def test_concurrent_compile_failure_preserves_published_receipt(build_env, monke
     published = Event()
     failed_build_started = Event()
     write_receipt = build_native.write_receipt
+    monkeypatch.setenv("CARGO_INCREMENTAL", "0")
 
     def publish(*args, **kwargs):
         write_receipt(*args, **kwargs)
         published.set()
         assert failed_build_started.wait(timeout=10)
 
-    def compile_parser(argv, *, cwd, **kwargs):
+    def compile_parser(argv, *, cwd, env, **kwargs):
         if cwd == build_env:
+            assert env["CARGO_INCREMENTAL"] == "0"
             failed_build_started.set()
             raise subprocess.CalledProcessError(7, argv)
+        assert "CARGO_INCREMENTAL" not in env
         binary = Path(argv[argv.index("--target-dir") + 1]) / target / "release" / "cobol-rs"
         binary.parent.mkdir(parents=True)
         binary.write_bytes(b"new native artifact")
@@ -197,6 +231,12 @@ def test_concurrent_compile_failure_preserves_published_receipt(build_env, monke
 
 def test_failed_wasm_replacement_leaves_partial_set_without_receipt(build_env, tmp_path, monkeypatch):
     out_dir = tmp_path / "wasm"
+
+    def bindgen(cargo, version, root, env):
+        assert root == tmp_path / "build" / "wasm-bindgen" / "strict" / "0.2.130"
+        return "wasm-bindgen"
+
+    monkeypatch.setattr(build_wasm, "ensure_wasm_bindgen_cli", bindgen)
 
     def run(argv, **kwargs):
         if argv[0] == "wasm-bindgen":
@@ -231,6 +271,40 @@ def test_failed_wasm_replacement_leaves_partial_set_without_receipt(build_env, t
     assert loader.read_bytes() == payload
     assert module.read_bytes() == b"old wasm artifact"
     assert not receipt.exists()
+
+@pytest.mark.parametrize("kind", ["native", "wasm"])
+@pytest.mark.parametrize(
+    ("variable", "value"),
+    [
+        ("CARGO_PROFILE_RELEASE_OPT_LEVEL", "0"),
+        ("CARGO_INCREMENTAL", "1"),
+        ("RUSTFLAGS", "-C opt-level=0"),
+        ("CARGO_ENCODED_RUSTFLAGS", "-C\x1fopt-level=0"),
+        ("CARGO_BUILD_RUSTFLAGS", "-C opt-level=0"),
+        ("CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS", "-C opt-level=0"),
+        ("CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER", "wrapper"),
+    ],
+)
+def test_strict_builds_reject_cargo_overrides(kind, variable, value, build_env, tmp_path, monkeypatch):
+    monkeypatch.setenv(variable, value)
+    with pytest.raises(ValueError, match=variable):
+        if kind == "native":
+            build_native.stage_from_checkout(None, strict=True)
+        else:
+            build_wasm.build_wasm(None, tmp_path / "wasm", strict=True)
+
+
+@pytest.mark.parametrize("location", ["checkout_ancestor", "cargo_home"])
+def test_strict_build_rejects_inherited_cargo_config(location, build_env, tmp_path, monkeypatch):
+    cargo_home = tmp_path / "cargo-home"
+    monkeypatch.setenv("CARGO_HOME", str(cargo_home))
+    directory = tmp_path / "build" / "parser" / ".cargo" if location == "checkout_ancestor" else cargo_home
+    directory.mkdir(parents=True)
+    config = directory / "config.toml"
+    config.write_text("[profile.release]\nopt-level = 0\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="config.toml"):
+        build_native.stage_from_checkout(None, strict=True)
+
 
 def test_verify_wasm_archive_rejects_changed_loader(tmp_path):
     from scripts.build_wasm import check_wasm_archive

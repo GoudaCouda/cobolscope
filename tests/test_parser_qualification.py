@@ -63,12 +63,22 @@ def test_require_passes_accepts_exact_roster(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "override", ["COBOLSCOPE_SKIP_NATIVE_BUILD", "COBOLSCOPE_RUST_TARGET", "PYTEST_ADDOPTS", "PYTEST_PLUGINS"]
+    "override", [
+        "COBOLSCOPE_SKIP_NATIVE_BUILD", "COBOLSCOPE_RUST_TARGET", "PYTEST_ADDOPTS", "PYTEST_PLUGINS",
+        "CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "RUSTFLAGS", "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER",
+    ]
 )
 def test_reject_test_or_target_override(monkeypatch, override):
     monkeypatch.setenv(override, "yes")
     with pytest.raises(ValueError, match=override):
         check_environment()
+
+def test_qualification_rejects_cargo_home_config(tmp_path, monkeypatch):
+    monkeypatch.setenv("CARGO_HOME", str(tmp_path))
+    (tmp_path / "config").write_text("[build]\nrustflags = ['-Copt-level=0']\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="Cargo configuration"):
+        check_environment()
+
 
 def test_product_fingerprint_uses_committed_product_blobs_only(tmp_path, monkeypatch):
     import hashlib

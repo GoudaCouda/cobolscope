@@ -19,7 +19,7 @@ def make_stage(tmp_path):
     pin.write_bytes(SHA.encode("ascii") + b"\n")
     receipt = tmp_path / "receipt.json"
 
-    def make(target, names, features, *, dirty=False, override=False):
+    def make(target, names, features, *, dirty=False, override=False, strict=True):
         files = [tmp_path / name for name in names]
         for artifact in files:
             artifact.write_bytes(f"build output for {artifact.name}".encode("ascii"))
@@ -28,6 +28,7 @@ def make_stage(tmp_path):
             receipt, source, target, features, files,
             rustc_version="rustc 1.2.3", cargo_version="cargo 1.2.3",
             bindgen_version="0.2.130" if features else None,
+            strict_pin=pin if strict and not (dirty or override) else None,
         )
         return SimpleNamespace(
             pin=pin,
@@ -134,4 +135,19 @@ def test_missing_metadata_rejected(native_stage, field):
     del receipt[field]
     native_stage.receipt.write_text(json.dumps(receipt), encoding="utf-8")
     with pytest.raises(ValueError, match=field):
+        native_stage.verify_as(NATIVE_TARGET)
+
+
+def test_non_strict_pinned_receipt_cannot_pass_strict_verification(make_stage):
+    stage = make_stage(NATIVE_TARGET, ["cobol-rs"], [], strict=False)
+    with pytest.raises(ValueError, match="strict build"):
+        stage.verify_as(NATIVE_TARGET)
+    verify(stage.receipt, stage.pin, NATIVE_TARGET, stage.files, allow_non_strict=True)
+
+
+def test_previous_schema_requires_a_fresh_build(native_stage):
+    receipt = json.loads(native_stage.receipt.read_text(encoding="utf-8"))
+    receipt["schema_version"] = 1
+    native_stage.receipt.write_text(json.dumps(receipt), encoding="utf-8")
+    with pytest.raises(ValueError, match="schema version"):
         native_stage.verify_as(NATIVE_TARGET)

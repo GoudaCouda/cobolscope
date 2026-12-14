@@ -54,7 +54,7 @@ def native_receipt(tmp_path):
     source = Source(tmp_path, PIN.read_text().strip(), False, False)
     write_receipt(
         receipt, source, "x86_64-unknown-linux-gnu", [], [parser],
-        rustc_version="rustc 1.2.3", cargo_version="cargo 1.2.3",
+        rustc_version="rustc 1.2.3", cargo_version="cargo 1.2.3", strict_pin=PIN,
     )
     return receipt
 
@@ -131,14 +131,15 @@ def test_wheel_accepts_release_musl_tags(make_wheel, native_receipt):
 
 
 @pytest.mark.parametrize(
-    ("target", "override", "expected"),
+    ("target", "override", "expected", "strict"),
     [
-        ("aarch64-apple-darwin", "", "macosx_11_0_arm64"),
-        ("x86_64-apple-darwin", "", "macosx_10_9_x86_64"),
-        ("aarch64-apple-darwin", "macosx_10_9_universal2", None),
+        ("aarch64-apple-darwin", "", "macosx_11_0_arm64", True),
+        ("x86_64-apple-darwin", "", "macosx_10_9_x86_64", True),
+        ("x86_64-apple-darwin", "", "macosx_10_9_x86_64", False),
+        ("aarch64-apple-darwin", "macosx_10_9_universal2", None, True),
     ],
 )
-def test_wheel_narrows_macos_universal2_default(tmp_path, native_receipt, target, override, expected):
+def test_wheel_narrows_macos_universal2_default(tmp_path, native_receipt, target, override, expected, strict):
     for filename in ("setup.py", "pyproject.toml", "README.md"):
         shutil.copy2(ROOT / filename, tmp_path)
     shutil.copytree(ROOT / "scripts", tmp_path / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
@@ -149,12 +150,13 @@ def test_wheel_narrows_macos_universal2_default(tmp_path, native_receipt, target
     (bin_dir / "cobol-rs").write_bytes(b"verified parser")
     receipt = json.loads(native_receipt.read_text())
     receipt["target"] = target
+    receipt["strict_build"] = strict
     provenance = tmp_path / "build" / "provenance"
     provenance.mkdir(parents=True)
     (provenance / "native.json").write_text(json.dumps(receipt))
     env = dict(
         os.environ,
-        COBOLSCOPE_STRICT_BUILD="1",
+        COBOLSCOPE_STRICT_BUILD="1" if strict else "",
         COBOLSCOPE_RUST_TARGET=target,
         COBOLSCOPE_SKIP_NATIVE_BUILD="",
         COBOLSCOPE_WHEEL_PLAT=override,

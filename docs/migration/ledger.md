@@ -87,3 +87,18 @@
 | Before/after metrics | Unmeasured. Performance baseline after qualification. |
 | Review status | The 81-case Windows serial runtime suite passed with Chromium 151.0.7922.34. Clean-checkout qualification and matching packaged bytes are pending. The pin remains provisional until that run succeeds. |
 | Recovery | Follow the strict commands in the [README](../../README.md). Inspect parser.xml and the strict receipts after a failure. Resolve the discrepancy or select a new full SHA, then build and qualify again from a clean checkout. |
+
+## STAGE1A-006 · Strict build inputs and wasm-bindgen cache
+
+| Field | Record |
+| --- | --- |
+| Stage and owner | Stage 1A, parser build and qualification |
+| Previous behavior | The workflows cached a Cargo-home executable while fallback installs used a disposable target directory. Inherited Cargo profiles, Rust flags, target settings and config could change binary code generation while receipts still named the release profile. |
+| Change | Persist the lock-versioned fallback CLI under build/wasm-bindgen and cache the strict binaries using runner OS, architecture and parser build inputs. Check a selected CLI's version at every build. Reject inherited Cargo code-generation overrides and config files in strict builds and qualification. Schema 2 receipts distinguish strict builds from local builds. |
+| Reason | Reuse the actual fallback executable and establish that strict artifacts used the pinned Cargo build settings. |
+| Alternatives | Install the fallback in Cargo home or parse and whitelist selected Cargo config keys. |
+| Trade-offs | Strict builds require config-free Cargo lookup directories but keep Cargo dependency caches. The CI cache action's incremental setting is removed to let the pinned profile decide. Strict receipts require both artifacts to be rebuilt. Tool binaries, system SDKs and linkers still come from the host. Local wheel builds can verify the bytes of their non-strict staging receipt. |
+| Independent evidence and tests | [Build regressions](../../tests/test_build_wasm.py) check cached CLI reuse and replacement, persistent cache paths, blocked Cargo inputs and preservation of developer flags. [Qualification tests](../../tests/test_parser_qualification.py) reject Cargo overrides. [Receipt and packaging tests](../../tests/test_parser_receipt.py) reject old or non-strict receipts in strict verification and cover local receipt verification. |
+| Affected targets | Native, WASM, packaging, qualification, CI, Pages and release |
+| Metrics | Build time and artifact size unmeasured. |
+| Review status | Two branch review findings addressed. Fresh strict build and qualification evidence tracked with STAGE1A-005. |
