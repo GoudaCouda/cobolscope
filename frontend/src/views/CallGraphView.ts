@@ -147,6 +147,7 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
           <div id="ngraph-cy" class="ngraph-cy"></div>
           <div id="ngraph-inspector" class="ngraph-inspector" style="display:none;"></div>
           <div id="ngraph-legend" class="ngraph-legend" aria-label="Call graph legend">
+            <span class="ngraph-legend-item"><span class="ngraph-legend-swatch" style="background:#FFFBEB;border-color:#D97706;"></span>Entry</span>
             <span class="ngraph-legend-item"><span class="ngraph-legend-swatch" style="background:#107C41;border-color:#107C41;"></span>File I/O</span>
             <span class="ngraph-legend-item"><span class="ngraph-legend-swatch" style="background:#008272;border-color:#008272;"></span>DB / Subsystem</span>
             <span class="ngraph-legend-item"><span class="ngraph-legend-swatch" style="background:#0056B3;border-color:#0056B3;"></span>Business Logic</span>
@@ -263,11 +264,11 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
       { selector: "node.type-error_handling, node[?is_dead]", style: { "border-color": "#DC2626", "border-width": 2.5, "background-color": "#FEF2F2", color: "#991B1B" } },
       {
         selector: "node.entry-point, node[?is_entry], node[?is_entry_point]",
-        style: { "border-width": 3.5, "border-color": "#0056B3", "background-color": "#EBF3FC", color: "#003875" },
+        style: { "border-width": 3.5, "border-color": "#D97706", "background-color": "#FFFBEB", color: "#92400E" },
       },
       {
         selector: "node:selected",
-        style: { "border-color": "#F59E0B", "border-width": 3.5, "z-index": 50 },
+        style: { "border-color": "#0056B3", "border-width": 4, "z-index": 50 },
       },
       {
         selector: "edge",
@@ -391,6 +392,7 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
         </div>
         <div class="ngraph-insp-meta">
           ${d.section ? `<span>Section: <b>${escapeHtml(d.section)}</b></span>` : ""}
+          ${d.cluster_name ? `<span>Cluster: <b>${escapeHtml(String(d.cluster_name))}</b></span>` : ""}
           ${d.start_line ? `<span>Lines: <b>${d.start_line}-${d.end_line || d.start_line}</b></span>` : ""}
           ${d.statement_count !== undefined ? `<span>Stmts: <b>${d.statement_count}</b></span>` : ""}
           ${d.cyclomatic_complexity !== undefined ? `<span>CC: <b>${d.cyclomatic_complexity}</b></span>` : ""}
