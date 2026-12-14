@@ -7,11 +7,11 @@
 [![NIST Conformance](https://img.shields.io/badge/NIST%20COBOL--85-audited-success.svg)](https://www.itl.nist.gov/)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
-**CobolScope** is a tool that turns COBOL programs into interactive call graphs, memory layout data dictionaries, and searchable static HTML documentation.
+**CobolScope** is a static COBOL analysis and documentation tool that turns COBOL programs, copybooks, and JCL streams into interactive TypeScript call graphs, Level 3 control-flow charts, exact byte-offset memory dictionaries, and zero-backend HTML documentation portals.
 
-Built on the native Rust [`cobol-rs`](https://github.com/GoudaCouda/cobol-rs) parser with a Python semantic engine, it runs completely locally with no database or server requirements.
+Powered by the native Rust [`cobol-rs`](https://github.com/GoudaCouda/cobol-rs) parser (`x86_64`/`arm64` CLI + `wasm32` browser target), a Python semantic engine, and a Vite + TypeScript + CodeMirror 6 frontend, CobolScope runs **100% locally** with zero database, JVM, or backend server required.
 
-> **Live Demo**: [https://goudacouda.github.io/cobolscope/](https://goudacouda.github.io/cobolscope/)
+> **Live Interactive Demo (Client-Side WASM)**: [https://goudacouda.github.io/cobolscope/](https://goudacouda.github.io/cobolscope/) — explore the 20-program IBM Bank of Z sample or click **Try Your Own Code** to parse your own `.cbl` / `.cpy` files privately in your browser.
 
 ---
 
@@ -28,7 +28,8 @@ Built on the native Rust [`cobol-rs`](https://github.com/GoudaCouda/cobol-rs) pa
 - **Portfolio Cross-Referencing**: Correlate JCL `EXEC PGM` steps to COBOL `PROGRAM-ID` routines, and `DD` statements to `SELECT ... ASSIGN` clauses.
 - **Split Code View (`Alt+C`)**: Jump straight from graph nodes or data dictionary rows to the source line, with syntax highlighting, folding, `Ctrl+Click` navigation, and identifier highlighting.
 - **Dead Code Detection**: Pushdown reachability analyzer that flags uncalled paragraphs and stranded logic.
-- **Static Documentation Portal**: Point it at a directory of COBOL programs, copybooks, and JCL streams to generate a self-contained `index.html` website you can open directly in any browser.
+- **TypeScript + Vite Documentation Portal**: Unified single-shell `index.html` portal (with CodeMirror 6 source viewer, `Alt+C` split code, draggable routine inspector, and Sample SDSF Record Decoder) — zero runtime server required.
+- **Browser WASM Live Preview (`--enable-wasm` / `--demo`)**: Optional `cobol-rs.wasm` Web Worker pool lets developers drop `.cbl`/`.cpy` files or paste COBOL in the browser and export a standalone `.zip` portal.
 
 ---
 
@@ -241,11 +242,11 @@ model = ProgramModel.from_dict(raw_ir)
 
 print(f"Program: {model.program_id} ({len(model.paragraphs)} routines)")
 
-# 2. Generate Interactive Data Dictionary
-html_dict = generate_data_dictionary(model, format="html")
+# 2. Generate Markdown / CSV / Excel Data Dictionary
+md_dict = generate_data_dictionary(model, format="markdown")
 
-# 3. Generate Interactive Call Graph
-html_graph = generate_call_graph(model, format="html")
+# 3. Generate Call Graph (DOT / SVG / Cytoscape JSON)
+dot_graph = generate_call_graph(model, format="dot")
 
 # 4. Run Dead Code / Reachability Analysis
 analyzer = PushdownReachabilityAnalyzer(model)
@@ -266,6 +267,30 @@ print(f"Dead Code: {reach_result.unreachable_paragraphs}")
 | **Click Breadcrumb** | Data Dictionary | Jump directly to routine procedure code |
 | **`Ctrl + Click` Breadcrumb** | Data Dictionary | Jump straight to routine in Call Graph |
 | **Click Any Identifier** | Code Viewers | Highlight all occurrences of that variable across code |
+
+---
+
+## How CobolScope Compares
+
+| Capability | CobolScope | Manual Mainframe Reading | Generic Text / Regex Docs |
+| :--- | :--- | :--- | :--- |
+| **Parser Engine** | Native Rust (`cobol-rs` ANTLR4 + preprocessor) | Manual ISPF / editor search | Fragile regex / line scans |
+| **Memory Layout & `REDEFINES`** | Exact byte offsets, lengths, `COMP-3`/binary math | Hand-calculated copybook math | Usually omitted |
+| **Call Graph & Level 3 CFG** | Interactive Cytoscape hierarchy + routine flowcharts | Mental tracing across `PERFORM`s | Flat call lists |
+| **Deployment Model** | Static HTML/JS + optional client-side `wasm32` | N/A | Often requires DB/server |
+
+---
+
+## Frequently Asked Questions (FAQ)
+
+### Do I need Rust or a compiler installed to use CobolScope?
+No. `pip install cobolscope` or `uv tool install cobolscope` installs pre-built wheels with the native `cobol-rs` parser bundled inside.
+
+### Which COBOL source formats are supported?
+CobolScope supports `FIXED` (columns 7–72), `VARIABLE` / free format, and `TANDEM` source formats (`--format`), with copybook resolution (`-I`) and tolerant syntax recovery (`--ignore-syntax-errors`).
+
+### Does the "Try Your Own Code" browser demo upload my COBOL files?
+No. When `--demo` or `--enable-wasm` is enabled, parsing runs 100% locally inside your browser via a `cobol-rs.wasm` Web Worker — no source code leaves your machine.
 
 ---
 

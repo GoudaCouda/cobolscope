@@ -681,6 +681,8 @@ class AnalysisPipeline:
                 manifest_data["batch_summary"]["portal"] = portal_file.name
                 manifest_file.write_text(json.dumps(manifest_data, indent=2), encoding="utf-8")
                 emit(ProgressEventType.PORTAL_ASSEMBLED, f"Documentation portal assembled at {portal_file}")
+                if self.config.demo_mode:
+                    self._write_demo_seo_files(out_dir)
             except Exception as e:
                 emit(ProgressEventType.LOG_MESSAGE, f"Failed to generate documentation portal: {e}", level="WARNING")
 
@@ -698,6 +700,39 @@ class AnalysisPipeline:
             manifest=manifest_data,
             metrics=metrics,
         )
+
+    def _write_demo_seo_files(self, out_dir: Path) -> None:
+        """Emit robots.txt, sitemap.xml, and llms.txt for the GitHub Pages demo."""
+        robots = (
+            "User-agent: *\nAllow: /\n\n"
+            "User-agent: Googlebot\nAllow: /\n\n"
+            "User-agent: Bingbot\nAllow: /\n\n"
+            "User-agent: GPTBot\nAllow: /\n\n"
+            "User-agent: ChatGPT-User\nAllow: /\n\n"
+            "User-agent: PerplexityBot\nAllow: /\n\n"
+            "User-agent: ClaudeBot\nAllow: /\n\n"
+            "User-agent: anthropic-ai\nAllow: /\n\n"
+            "Sitemap: https://goudacouda.github.io/cobolscope/sitemap.xml\n"
+        )
+        sitemap = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+            "  <url><loc>https://goudacouda.github.io/cobolscope/</loc><lastmod>2026-12-14</lastmod></url>\n"
+            "  <url><loc>https://goudacouda.github.io/cobolscope/llms.txt</loc><lastmod>2026-12-14</lastmod></url>\n"
+            "</urlset>\n"
+        )
+        llms = (
+            "# CobolScope\n\n"
+            "> Static COBOL analysis and documentation tool turning COBOL programs, copybooks, and JCL streams "
+            "into interactive call graphs, Level 3 flowcharts, byte-offset data dictionaries, and zero-backend HTML portals.\n\n"
+            "- Live Demo: https://goudacouda.github.io/cobolscope/\n"
+            "- Repository: https://github.com/GoudaCouda/cobolscope\n"
+            "- Rust Parser (`cobol-rs`): https://github.com/GoudaCouda/cobol-rs\n"
+            "- Install CLI: `pip install cobolscope` or `uv tool install cobolscope`\n"
+        )
+        (out_dir / "robots.txt").write_text(robots, encoding="utf-8")
+        (out_dir / "sitemap.xml").write_text(sitemap, encoding="utf-8")
+        (out_dir / "llms.txt").write_text(llms, encoding="utf-8")
 
     def _discover_targets(self, target_path: Path) -> Tuple[List[Path], List[Path], bool]:
         """Discovers COBOL and JCL targets from a file or directory."""

@@ -4,6 +4,56 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>CobolScope Documentation Portal - {{ title | default('Batch Overview') }}</title>
+  {% if manifest.batch_summary and manifest.batch_summary.demo_mode %}
+  <meta name="description" content="CobolScope turns COBOL programs, copybooks, and JCL streams into interactive call graphs, Level 3 control-flow charts, exact byte-offset memory dictionaries, and zero-backend static HTML portals." />
+  <link rel="canonical" href="https://goudacouda.github.io/cobolscope/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="CobolScope — Interactive COBOL Call Graphs & Memory Layout Portals" />
+  <meta property="og:description" content="Explore IBM Bank of Z COBOL call graphs, Level 3 flowcharts, and REDEFINES memory dictionaries, or parse your own COBOL & copybooks privately in-browser via cobol-rs.wasm." />
+  <meta property="og:url" content="https://goudacouda.github.io/cobolscope/" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="CobolScope — COBOL Call Graphs & Data Dictionaries" />
+  <meta name="twitter:description" content="Zero-backend COBOL static analyzer powered by Rust (cobol-rs), Python, and TypeScript." />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "SoftwareApplication",
+        "name": "CobolScope",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "Linux, macOS, Windows, Web (WebAssembly)",
+        "url": "https://goudacouda.github.io/cobolscope/",
+        "codeRepository": "https://github.com/GoudaCouda/cobolscope",
+        "license": "https://www.apache.org/licenses/LICENSE-2.0",
+        "dateModified": "2026-12-14",
+        "description": "Static COBOL analysis and documentation portal generator powered by cobol-rs (Rust), generating procedure call graphs, Level 3 flowcharts, byte-offset data dictionaries, and JCL pipeline graphs."
+      },
+      {
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "Does CobolScope upload my COBOL files in the browser demo?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "No. In the Try Your Own Code browser demo, COBOL and copybook files are parsed 100% locally inside a Web Worker using cobol-rs.wasm; nothing leaves your machine."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Do I need Rust installed to use the CobolScope CLI?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "No. Installing via pip install cobolscope or uv tool install cobolscope includes pre-built wheels with the native cobol-rs parser bundled."
+            }
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+  {% endif %}
   {% if inline_portal_assets %}
   <style>{{ portal_css | safe }}</style>
   {% else %}
