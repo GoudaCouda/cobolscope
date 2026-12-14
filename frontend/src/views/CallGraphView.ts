@@ -104,7 +104,7 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
     `;
 
     document.getElementById("ngraph-fit")?.addEventListener("click", () => {
-      cy?.fit(undefined, 32);
+      fitGraph();
     });
     document.getElementById("ngraph-engine")?.addEventListener("change", (e) => {
       currentEngine = (e.target as HTMLSelectElement).value || "dagre";
@@ -307,6 +307,15 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
     }
   }
 
+  function fitGraph(): void {
+    if (!cy) return;
+    cy.fit(undefined, 48);
+    if (typeof cy.zoom === "function" && cy.zoom() > 0.9) {
+      cy.zoom(0.9);
+      cy.center();
+    }
+  }
+
   function runLayout(): void {
     if (!cy || cy.elements().length === 0) return;
     let opts: Record<string, unknown> = {
@@ -327,18 +336,10 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
     }
     try {
       cy.layout(opts).run();
-      cy.fit(undefined, 40);
-      if (typeof cy.zoom === "function" && cy.zoom() > 1.15) {
-        cy.zoom(1.15);
-        cy.center();
-      }
+      fitGraph();
     } catch {
       cy.layout({ name: "breadthfirst", directed: true, padding: 28, animate: false }).run();
-      cy.fit(undefined, 40);
-      if (typeof cy.zoom === "function" && cy.zoom() > 1.15) {
-        cy.zoom(1.15);
-        cy.center();
-      }
+      fitGraph();
     }
   }
 

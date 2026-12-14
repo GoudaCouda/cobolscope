@@ -8,6 +8,8 @@ interface CyInstance {
   add: (elements: Record<string, unknown>[]) => void;
   resize: () => void;
   fit: (eles?: unknown, padding?: number) => void;
+  zoom?: (level?: number) => number;
+  center?: (eles?: unknown) => void;
   layout: (opts: Record<string, unknown>) => { run: () => void };
 }
 
@@ -63,7 +65,7 @@ export function createJclPipelineView(options: JclPipelineViewOptions): JclPipel
       </div>
     `;
 
-    document.getElementById("njcl-fit")?.addEventListener("click", () => cy?.fit(undefined, 32));
+    document.getElementById("njcl-fit")?.addEventListener("click", fitGraph);
     document.getElementById("njcl-engine")?.addEventListener("change", (e) => {
       currentEngine = (e.target as HTMLSelectElement).value || "elk";
       runLayout();
@@ -180,6 +182,15 @@ export function createJclPipelineView(options: JclPipelineViewOptions): JclPipel
     return cy;
   }
 
+  function fitGraph(): void {
+    if (!cy) return;
+    cy.fit(undefined, 48);
+    if (typeof cy.zoom === "function" && cy.zoom() > 0.9) {
+      cy.zoom(0.9);
+      cy.center?.();
+    }
+  }
+
   function runLayout(): void {
     if (!cy || cy.elements().length === 0) return;
     let opts: Record<string, unknown> = {
@@ -200,10 +211,10 @@ export function createJclPipelineView(options: JclPipelineViewOptions): JclPipel
     }
     try {
       cy.layout(opts).run();
-      cy.fit(undefined, 32);
+      fitGraph();
     } catch {
       cy.layout({ name: "breadthfirst", directed: true, padding: 28, animate: false }).run();
-      cy.fit(undefined, 32);
+      fitGraph();
     }
   }
 
