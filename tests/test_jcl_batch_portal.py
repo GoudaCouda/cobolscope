@@ -180,11 +180,10 @@ def test_jcl_batch_portal_end_to_end(tmp_path: Path):
     assert acctrep_meta["jcl_invocations"][0]["step"] == "STEP01"
     assert len(acctrep_meta["file_mappings"]) == 2  # CUSTIN and REPOUT
 
-    # 6. Verify COBOL Data Dictionary HTML includes Mainframe JCL Dataset Bindings
-    acctrep_dict_html = (out_dir / "ACCTREP_dict.html").read_text(encoding="utf-8")
-    assert "Mainframe JCL Dataset Bindings" in acctrep_dict_html
-    assert "BANK.PROD.CUSTOMER.MASTER" in acctrep_dict_html
-    assert "BANK.DAILY.REPORT" in acctrep_dict_html
+    # 6. Verify COBOL Unit Data includes Mainframe JCL Dataset Bindings
+    acctrep_unit_js = (out_dir / "data" / "ACCTREP.js").read_text(encoding="utf-8")
+    assert "BANK.PROD.CUSTOMER.MASTER" in acctrep_unit_js
+    assert "BANK.DAILY.REPORT" in acctrep_unit_js
 
     # 7. Verify Portal index.html
     portal_html = (out_dir / "index.html").read_text(encoding="utf-8")

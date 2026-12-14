@@ -56,7 +56,6 @@ export function bootstrapPortal(): void {
   const portalSourceTbody = document.getElementById("portal-source-tbody");
   const portalSourceSearch = document.getElementById("portal-source-search") as HTMLInputElement | null;
   const sourceProgTitle = document.getElementById("sourceProgTitle");
-  const openTabBtn = document.getElementById("open-tab-btn") as HTMLAnchorElement | null;
   const tabGraph = document.getElementById("tab-graph") as HTMLButtonElement | null;
   const tabSource = document.getElementById("tab-source") as HTMLButtonElement | null;
   const tabDict = document.getElementById("tab-dict") as HTMLButtonElement | null;
@@ -150,7 +149,11 @@ export function bootstrapPortal(): void {
         portalCodeHost.setSources({ mainLabel: label, mainSource: text });
       })
       .catch(() => {
-        shell.showCachedFrame(url);
+        shell.showErrorMessage(
+          "Source Unavailable",
+          `Could not load source file ${label}.`,
+          null,
+        );
       });
   }
 
@@ -185,9 +188,19 @@ export function bootstrapPortal(): void {
           unitLoader.setCachedSource(unitKey, payload.source);
           applySourcePayload(label, payload);
         } else {
-          fetchSourceFallback(url, label);
+          if (!unitDataUrl && !url) {
+      shell.showErrorMessage("Source Unavailable", `No source available for ${label}.`, null);
+      return;
+    }
+
+    fetchSourceFallback(url, label);
         }
       });
+      return;
+    }
+
+    if (!unitDataUrl && !url) {
+      shell.showErrorMessage("Source Unavailable", `No source available for ${label}.`, null);
       return;
     }
 
@@ -201,8 +214,9 @@ export function bootstrapPortal(): void {
     if (sourceProgTitle) sourceProgTitle.textContent = job.job_name || "";
 
     const artifacts = job.artifacts || {};
-    const hasGraph = Boolean(artifacts.html || artifacts.graph);
-    const hasSource = Boolean(artifacts.source);
+    const hasUnit = Boolean(artifacts.unit_data);
+    const hasGraph = Boolean(hasUnit || artifacts.html || artifacts.graph);
+    const hasSource = Boolean(hasUnit || artifacts.source);
     if (tabGraph) tabGraph.disabled = !hasGraph;
     if (tabDict) tabDict.disabled = !hasGraph;
     if (tabSource) tabSource.disabled = !hasSource;
@@ -214,24 +228,14 @@ export function bootstrapPortal(): void {
 
     connectionsBar.renderJob(job, store.getState().programs);
 
-    let targetUrl: string | undefined;
-    if (art === "jcl_graph") targetUrl = artifacts.html || artifacts.graph;
-    else if (art === "jcl_steps") targetUrl = artifacts.html ? `${artifacts.html}#pane-steps` : artifacts.graph;
-    else if (art === "source") targetUrl = artifacts.source;
-
-    if (!targetUrl) {
+    const targetUrl = artifacts.source || artifacts.html || artifacts.graph;
+    if (!hasUnit && !targetUrl) {
       shell.showErrorMessage("Artifact Not Generated", `No artifact available for job ${job.job_name}.`, null);
-      if (openTabBtn) openTabBtn.style.display = "none";
       return;
     }
 
-    if (openTabBtn) {
-      openTabBtn.style.display = "inline-flex";
-      openTabBtn.href = targetUrl;
-    }
-
     if (art === "source") {
-      renderPortalSource(targetUrl, `job:${job.job_name}`, artifacts.unit_data, `${job.job_name}.jcl`);
+      renderPortalSource(artifacts.source || "", `job:${job.job_name}`, artifacts.unit_data, `${job.job_name}.jcl`);
       return;
     }
 
@@ -248,12 +252,11 @@ export function bootstrapPortal(): void {
           if (mounted) shell.showNativeJcl();
           return mounted;
         },
-        targetUrl,
       );
       return;
     }
 
-    shell.showCachedFrame(targetUrl);
+    shell.showErrorMessage("Artifact Not Generated", `No native JCL data available for job ${job.job_name}.`, null);
   }
 
   function renderActiveProgram(prog: ProgramEntry): void {
@@ -263,9 +266,10 @@ export function bootstrapPortal(): void {
     if (sourceProgTitle) sourceProgTitle.textContent = prog.program_id || "";
 
     const artifacts = prog.artifacts || {};
-    const hasGraph = Boolean(artifacts.call_graph);
-    const hasSource = Boolean(artifacts.source);
-    const hasDict = Boolean(artifacts.data_dictionary_html || artifacts.data_dictionary);
+    const hasUnit = Boolean(artifacts.unit_data);
+    const hasGraph = Boolean(hasUnit || artifacts.call_graph);
+    const hasSource = Boolean(hasUnit || artifacts.source);
+    const hasDict = Boolean(hasUnit || artifacts.data_dictionary_html || artifacts.data_dictionary);
     if (tabGraph) tabGraph.disabled = !hasGraph;
     if (tabSource) tabSource.disabled = !hasSource;
     if (tabDict) tabDict.disabled = !hasDict;
@@ -295,34 +299,16 @@ export function bootstrapPortal(): void {
         errDetail,
         prog.program_id,
       );
-      if (openTabBtn) openTabBtn.style.display = "none";
       return;
     }
 
-    let targetUrl: string | undefined;
-    if (art === "call_graph") targetUrl = artifacts.call_graph;
-    else if (art === "source") targetUrl = artifacts.source;
-    else if (art === "data_dictionary") {
-      targetUrl = artifacts.data_dictionary_html || artifacts.data_dictionary;
-    }
-
-    if (!targetUrl) {
-      shell.showErrorMessage(
-        "Artifact Not Generated",
-        `No ${art.replace("_", " ")} artifact was produced for ${prog.program_id}.`,
-        null,
+    if (art === "source" && (hasSource || artifacts.source)) {
+      renderPortalSource(
+        artifacts.source || "",
+        `program:${prog.program_id}`,
+        artifacts.unit_data,
+        `${prog.program_id}.cbl`,
       );
-      if (openTabBtn) openTabBtn.style.display = "none";
-      return;
-    }
-
-    if (openTabBtn) {
-      openTabBtn.style.display = "inline-flex";
-      openTabBtn.href = targetUrl;
-    }
-
-    if (art === "source") {
-      renderPortalSource(targetUrl, `program:${prog.program_id}`, artifacts.unit_data, `${prog.program_id}.cbl`);
       return;
     }
 
@@ -344,7 +330,6 @@ export function bootstrapPortal(): void {
           if (!ok) shell.hideAllViews();
           return ok;
         },
-        targetUrl,
       );
       return;
     }
@@ -366,12 +351,15 @@ export function bootstrapPortal(): void {
           );
           return true;
         },
-        targetUrl,
       );
       return;
     }
 
-    shell.showCachedFrame(targetUrl);
+    shell.showErrorMessage(
+      "Artifact Not Generated",
+      `No ${art.replace("_", " ")} data was produced for ${prog.program_id}.`,
+      null,
+    );
   }
 
   function showBlankState(): void {
@@ -389,7 +377,6 @@ export function bootstrapPortal(): void {
       tabDict.disabled = true;
       tabDict.classList.remove("active");
     }
-    if (openTabBtn) openTabBtn.style.display = "none";
   }
 
   let lastRenderedKey = "";
@@ -410,7 +397,6 @@ export function bootstrapPortal(): void {
     } else if (st.activeArtifactType === "workspace") {
       shell.showLiveDrawer();
       connectionsBar.clear();
-      if (openTabBtn) openTabBtn.style.display = "none";
       const selectedProg = store.getSelectedProgram();
       const artifacts = selectedProg?.artifacts || {};
       if (tabGraph) {
@@ -446,7 +432,7 @@ export function bootstrapPortal(): void {
     }
   }
 
-  function handleJumpToRoutine(routine: string, section?: string): void {
+  function handleJumpToRoutine(routine: string, _section?: string): void {
     if (!routine) return;
     store.switchArtifact("call_graph");
     if (callGraphView.isAvailable()) {
@@ -454,12 +440,6 @@ export function bootstrapPortal(): void {
         callGraphView.selectRoutine(routine);
       }, 60);
     }
-    const sendSelection = () => {
-      shell.postToActiveFrame({ type: "COBOLSCOPE_SELECT_ROUTINE", routine, section });
-    };
-    sendSelection();
-    window.setTimeout(sendSelection, 100);
-    shell.addActiveFrameLoadListener(sendSelection);
   }
 
   if (sidebarSplitter && portalSidebar) {

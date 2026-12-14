@@ -208,7 +208,7 @@ class AnalysisPipeline:
         )
         if effective_asset_mode == AssetMode.EXTERNAL and out_dir:
             assets_dir = out_dir / "assets"
-            copy_static_assets(assets_dir)
+            copy_static_assets(assets_dir, portal_only=should_gen_portal)
             emit(ProgressEventType.LOG_MESSAGE, f"Copied static assets to {assets_dir}", level="VERBOSE")
 
         # 3. Cache setup
@@ -889,7 +889,7 @@ class AnalysisPipeline:
                         source_code=source_text,
                         file_mappings=prog_file_mappings,
                     )
-                    if out_dir:
+                    if out_dir and not (build_portal_html and dict_fmt == "html" and not single_file_direct):
                         if single_file_direct and out_file:
                             dict_dest = out_file
                             p_res.artifacts["data_dictionary"] = out_file.name
@@ -900,23 +900,6 @@ class AnalysisPipeline:
                             dict_dest.write_bytes(dict_content)
                         else:
                             dict_dest.write_text(dict_content, encoding="utf-8")
-                        if build_portal_html and dict_fmt == "html" and not single_file_direct:
-                            p_res.artifacts["data_dictionary_html"] = p_res.artifacts["data_dictionary"]
-
-                    # Generate interactive HTML dictionary for portal when primary dict format is non-HTML
-                    if build_portal_html and dict_fmt != "html" and out_dir:
-                        html_dict_filename = f"{prog_id}_dict.html"
-                        if portal_name_lower and html_dict_filename.lower() == portal_name_lower:
-                            html_dict_filename = f"{prog_id}_dict_view.html"
-                        html_dict_content = generate_data_dictionary(
-                            model,
-                            format="html",
-                            hide_fillers=self.config.hide_fillers,
-                            source_code=source_text,
-                            file_mappings=prog_file_mappings,
-                        )
-                        (out_dir / html_dict_filename).write_text(html_dict_content, encoding="utf-8")
-                        p_res.artifacts["data_dictionary_html"] = html_dict_filename
 
                     emit(ProgressEventType.ARTIFACT_GENERATED, f"Generated Data Dictionary ({dict_fmt}) for {prog_id}", target_name=prog_id)
                 except Exception as e:
@@ -956,7 +939,7 @@ class AnalysisPipeline:
                         rules=self.config.rules,
                         source_code=source_text,
                     )
-                    if out_dir:
+                    if out_dir and not (build_portal_html and graph_fmt == "html" and not single_file_direct):
                         if single_file_direct and out_file:
                             graph_dest = out_file
                             p_res.artifacts["call_graph"] = out_file.name

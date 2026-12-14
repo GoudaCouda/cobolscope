@@ -94,9 +94,10 @@ export function createPortalStore(manifest: ManifestData): PortalStore {
     state.selectedJobName = null;
 
     const artifacts = prog.artifacts || {};
-    const hasGraph = Boolean(artifacts.call_graph);
-    const hasSource = Boolean(artifacts.source);
-    const hasDict = Boolean(artifacts.data_dictionary_html || artifacts.data_dictionary);
+    const hasUnit = Boolean(artifacts.unit_data);
+    const hasGraph = Boolean(hasUnit || artifacts.call_graph);
+    const hasSource = Boolean(hasUnit || artifacts.source);
+    const hasDict = Boolean(hasUnit || artifacts.data_dictionary_html || artifacts.data_dictionary);
 
     const targetArt = preferredArtifact ?? state.activeArtifactType;
     if (prog.status !== "SUCCESS") {

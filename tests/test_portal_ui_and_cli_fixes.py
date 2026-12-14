@@ -385,15 +385,12 @@ console.log(JSON.stringify({{
                               return {
                                 details: box('.content-toolbar .prog-header-details'),
                                 tabs: box('.content-toolbar .toolbar-tabs-scroll'),
-                                actions: box('.content-toolbar .content-actions'),
                               };
                             }"""
                         )
                         self.assertIsNotNone(toolbar_boxes["details"])
                         self.assertIsNotNone(toolbar_boxes["tabs"])
-                        self.assertIsNotNone(toolbar_boxes["actions"])
                         self.assertFalse(_rects_overlap(toolbar_boxes["details"], toolbar_boxes["tabs"]))
-                        self.assertFalse(_rects_overlap(toolbar_boxes["tabs"], toolbar_boxes["actions"]))
 
                         self.assertEqual(page_errors, [])
                         page.close()
@@ -420,12 +417,14 @@ console.log(JSON.stringify({{
                     )
                     jcl_page.close()
 
-                    # Verify Call Graph viewer at 940x700 with Split Code opened
-                    cg_rel = next(p["artifacts"]["call_graph"] for p in manifest_data["programs"] if p["program_id"] == "PGMA")
+                    # Verify native Portal Call Graph viewer at 940x700 with Split Code opened
                     cg_page = browser.new_page(viewport={"width": 940, "height": 700})
-                    cg_page.goto((out_dir / cg_rel).resolve().as_uri(), wait_until="domcontentloaded")
-                    cg_page.click("#btnToggleCodeSplit")
-                    cg_page.wait_for_selector("#codeSplitPane", state="visible")
+                    cg_page.goto((out_dir / "index.html").resolve().as_uri(), wait_until="domcontentloaded")
+                    cg_page.wait_for_selector(".program-item[data-id='PGMA']")
+                    cg_page.locator(".program-item[data-id='PGMA']").first.click()
+                    cg_page.wait_for_selector("#ngraph-toggle-code", state="visible")
+                    cg_page.click("#ngraph-toggle-code")
+                    cg_page.wait_for_selector("#ngraph-code-pane", state="visible")
                     cg_boxes = cg_page.evaluate(
                         """() => {
                           const box = sel => {
@@ -433,17 +432,17 @@ console.log(JSON.stringify({{
                             return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height };
                           };
                           return {
-                            canvas: box('.canvas-container'),
-                            legend: box('.cyto-legend'),
-                            zoom: box('.zoom-toolbar'),
+                            canvas: box('#ngraph-cy'),
+                            codePane: box('#ngraph-code-pane'),
+                            toolbar: box('.ngraph-toolbar'),
                           };
                         }"""
                     )
                     self.assertGreaterEqual(cg_boxes["canvas"]["left"], 0.0)
                     self.assertGreaterEqual(cg_boxes["canvas"]["width"], 150.0)
                     self.assertFalse(
-                        _rects_overlap(cg_boxes["legend"], cg_boxes["zoom"]),
-                        msg=f"Call graph legend overlaps zoom toolbar: {cg_boxes}",
+                        _rects_overlap(cg_boxes["canvas"], cg_boxes["codePane"]),
+                        msg=f"Call graph canvas overlaps split code pane: {cg_boxes}",
                     )
                     cg_page.close()
                 finally:

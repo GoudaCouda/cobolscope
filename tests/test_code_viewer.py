@@ -390,7 +390,7 @@ class TestCodeViewerAndSplitView(unittest.TestCase):
             ]
         })
         self.assertIn("handleJumpToRoutine", portal_html)
-        self.assertIn("COBOLSCOPE_SELECT_ROUTINE", portal_html)
+        self.assertIn("selectRoutine", portal_html)
 
     def test_data_dictionary_split_code_pane_and_occurrence_highlighting(self):
         """Verify that Data Dictionary HTML includes split code pane, embedded source, and occurrence styles."""

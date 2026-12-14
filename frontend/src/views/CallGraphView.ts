@@ -158,6 +158,24 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
         },
       },
       {
+        selector: "node[fill_color]",
+        style: {
+          "background-color": "data(fill_color)",
+        },
+      },
+      {
+        selector: "node[color]",
+        style: {
+          "border-color": "data(color)",
+        },
+      },
+      {
+        selector: "node[text_color]",
+        style: {
+          color: "data(text_color)",
+        },
+      },
+      {
         selector: "node[is_cluster]",
         style: {
           "background-color": "#f8fafc",
@@ -171,7 +189,7 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
         },
       },
       {
-        selector: "node[node_type = 'entry'], node[is_entry]",
+        selector: "node[node_type = 'entry'], node[is_entry], node[is_entry_point]",
         style: { "border-color": "#16a34a", "border-width": 2.5, "background-color": "#f0fdf4" },
       },
       {
@@ -179,7 +197,7 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
         style: { "border-color": "#dc2626", "border-style": "dotted", "background-color": "#fef2f2" },
       },
       {
-        selector: "node[is_exit], node[is_error_trap]",
+        selector: "node[is_exit], node[is_error_trap], node[is_terminal]",
         style: { "border-color": "#d97706", "background-color": "#fffbeb" },
       },
       {
@@ -195,6 +213,22 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
           "target-arrow-shape": "triangle",
           "curve-style": "bezier",
           "arrow-scale": 0.85,
+        },
+      },
+      {
+        selector: "edge[edge_type = 'FALLTHROUGH']",
+        style: {
+          "line-style": "dashed",
+          "line-color": "#cbd5e1",
+          "target-arrow-color": "#cbd5e1",
+        },
+      },
+      {
+        selector: "edge[edge_type = 'DYNAMIC']",
+        style: {
+          "line-style": "dashed",
+          "line-color": "#6366f1",
+          "target-arrow-color": "#6366f1",
         },
       },
       {

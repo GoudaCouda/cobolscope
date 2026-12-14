@@ -89,10 +89,10 @@ def test_pipeline_cobol_single_file_with_artifacts():
         assert prog_res.status == "SUCCESS"
         assert prog_res.model is not None
         assert "data_dictionary" in prog_res.artifacts
-        assert "call_graph" in prog_res.artifacts
+        assert "unit_data" in prog_res.artifacts
 
         assert (out_path / prog_res.artifacts["data_dictionary"]).exists()
-        assert (out_path / prog_res.artifacts["call_graph"]).exists()
+        assert (out_path / prog_res.artifacts["unit_data"]).exists()
         assert result.portal_index_path is not None
         assert result.portal_index_path.exists()
 
@@ -120,14 +120,16 @@ def test_single_file_graph_and_dict_to_html_file_builds_portal_without_overwrite
         assert out_html.exists()
         portal_text = out_html.read_text(encoding="utf-8")
         assert 'id="tab-dict"' in portal_text
-        assert 'id="content-frame"' in portal_text
+        assert 'id="native-graph-view"' in portal_text
+        assert 'id="content-frame"' not in portal_text
 
         prog_res = list(result.programs.values())[0]
-        assert prog_res.artifacts["call_graph"] == "TSTDIC01_graph.html"
-        assert prog_res.artifacts["data_dictionary_html"] == "TSTDIC01_dict.html"
-        assert (Path(tmp_dir) / "TSTDIC01_graph.html").exists()
-        dict_text = (Path(tmp_dir) / "TSTDIC01_dict.html").read_text(encoding="utf-8")
-        assert 'id="btnExportDictCsv"' in dict_text
+        assert prog_res.artifacts["unit_data"] == "data/TSTDIC01.js"
+        assert not (Path(tmp_dir) / "TSTDIC01_graph.html").exists()
+        assert not (Path(tmp_dir) / "TSTDIC01_dict.html").exists()
+        unit_text = (Path(tmp_dir) / "data" / "TSTDIC01.js").read_text(encoding="utf-8")
+        assert "data_dictionary" in unit_text
+        assert "call_graph" in unit_text
 
 
 def test_single_file_output_dir_defaults_to_full_portal():
@@ -145,8 +147,9 @@ def test_single_file_output_dir_defaults_to_full_portal():
         assert result.success is True
         assert result.portal_index_path == (site_dir / "index.html").resolve()
         assert result.portal_index_path.exists()
-        assert (site_dir / "TSTDIC01.html").exists()
-        assert (site_dir / "TSTDIC01_dict.html").exists()
+        assert (site_dir / "data" / "TSTDIC01.js").exists()
+        assert not (site_dir / "TSTDIC01.html").exists()
+        assert not (site_dir / "TSTDIC01_dict.html").exists()
         assert (site_dir / "portfolio_graph.js").exists()
 
 

@@ -93,27 +93,25 @@ class TestBatchProcessing(unittest.TestCase):
         for prog in manifest["programs"]:
             self.assertEqual(prog["status"], "SUCCESS")
             artifacts = prog["artifacts"]
-            self.assertIn("call_graph", artifacts)
+            self.assertIn("unit_data", artifacts)
             self.assertIn("data_dictionary", artifacts)
-            self.assertIn("data_dictionary_html", artifacts)
             self.assertIn("ir", artifacts)
 
-            self.assertTrue((out_dir / artifacts["call_graph"]).exists())
+            self.assertTrue((out_dir / artifacts["unit_data"]).exists())
             self.assertTrue((out_dir / artifacts["data_dictionary"]).exists())
-            self.assertTrue((out_dir / artifacts["data_dictionary_html"]).exists())
             self.assertTrue((out_dir / artifacts["ir"]).exists())
             self.assertIn("source", artifacts)
             self.assertTrue(artifacts["source"].endswith(".txt"))
             self.assertTrue((out_dir / artifacts["source"]).exists())
 
-            # Verify call graph links to relative external assets
-            cg_html = (out_dir / artifacts["call_graph"]).read_text(encoding="utf-8")
-            self.assertIn('src="assets/cobolscope-viewer.bundle.js"', cg_html)
-            self.assertIn('href="assets/cobolscope-viewer.css"', cg_html)
+            unit_js = (out_dir / artifacts["unit_data"]).read_text(encoding="utf-8")
+            self.assertIn("call_graph", unit_js)
+            self.assertIn("data_dictionary", unit_js)
 
-        # Verify static assets were automatically copied to output directory
-        self.assertTrue((out_dir / "assets" / "cobolscope-viewer.bundle.js").exists())
-        self.assertTrue((out_dir / "assets" / "cobolscope-viewer.css").exists())
+        # Verify portal static assets were automatically copied to output directory
+        self.assertTrue((out_dir / "assets" / "portal.bundle.js").exists())
+        self.assertTrue((out_dir / "assets" / "portal.css").exists())
+        self.assertTrue((out_dir / "assets" / "vendor.bundle.js").exists())
 
 
 

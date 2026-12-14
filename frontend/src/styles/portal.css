@@ -501,15 +501,6 @@
       overflow: hidden;
     }
 
-    iframe#content-frame,
-    iframe.portal-pooled-frame {
-      width: 100%;
-      height: 100%;
-      border: none;
-      display: block;
-      background: #FFFFFF;
-    }
-
     /* Blank Initial State Container: Integrated Workbench Cue */
     .blank-state-container {
       display: flex;

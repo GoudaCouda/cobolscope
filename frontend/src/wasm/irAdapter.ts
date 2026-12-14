@@ -277,6 +277,9 @@ function buildCallGraphAndBindings(
     }
 
     const isEntry = idx === 0;
+    const fillColor = isEntry ? "#f0fdf4" : hasTerminal ? "#fffbeb" : "#ebf4ff";
+    const borderColor = isEntry ? "#16a34a" : hasTerminal ? "#d97706" : "#1A365D";
+    const textColor = isEntry ? "#14532d" : hasTerminal ? "#78350f" : "#1A365D";
     const nodeData: Record<string, unknown> = {
       id: nodeId,
       label: paraName,
@@ -291,6 +294,9 @@ function buildCallGraphAndBindings(
       is_entry_point: isEntry,
       is_exit: hasTerminal,
       is_terminal: hasTerminal,
+      fill_color: fillColor,
+      color: borderColor,
+      text_color: textColor,
       external_calls: externalCalls,
     };
     if (secName && activeSections.has(secName)) {

@@ -77,7 +77,10 @@ def get_portal_js() -> str:
     return ""
 
 
-def copy_static_assets(destination_dir: Union[str, Path]) -> Dict[str, Path]:
+def copy_static_assets(
+    destination_dir: Union[str, Path],
+    portal_only: bool = False,
+) -> Dict[str, Path]:
     """
     Copies pre-bundled CSS and JS assets into the destination directory.
     Typically called during batch documentation generation to populate `site/assets/`.
@@ -91,13 +94,17 @@ def copy_static_assets(destination_dir: Union[str, Path]) -> Dict[str, Path]:
 
     copied: Dict[str, Path] = {}
     files_to_copy = [
-        "cobolscope-viewer.bundle.js",
-        "cobolscope-viewer.css",
-        "cobolscope-viewer.js",
         "vendor.bundle.js",
         "portal.bundle.js",
         "portal.css",
     ]
+    if not portal_only:
+        files_to_copy = [
+            "cobolscope-viewer.bundle.js",
+            "cobolscope-viewer.css",
+            "cobolscope-viewer.js",
+            *files_to_copy,
+        ]
 
     for fname in files_to_copy:
         src = src_dir / fname

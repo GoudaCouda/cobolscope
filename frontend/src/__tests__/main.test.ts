@@ -25,12 +25,10 @@ function setupPortalDom(manifestObj: unknown): void {
           <button id="tab-graph" class="tab-btn"></button>
           <button id="tab-source" class="tab-btn"></button>
           <button id="tab-dict" class="tab-btn"></button>
-          <a id="open-tab-btn" href="#">Open</a>
         </div>
         <div id="program-connections-bar" style="display:none;"></div>
         <div id="single-pane-view">
           <div id="blank-state-container" style="display:flex;"></div>
-          <iframe id="content-frame" src="about:blank" style="display:none;"></iframe>
           <div id="native-graph-view" style="display:none;"></div>
           <div id="native-dict-view" style="display:none;"></div>
           <div id="native-jcl-view" style="display:none;"></div>
@@ -56,7 +54,7 @@ describe("Portal bootstrap (main.ts)", () => {
     window.location.hash = "";
   });
 
-  it("auto-opens a single-program portal with sidebar collapsed and falls back to #content-frame without unit_data", () => {
+  it("auto-opens a single-program portal with sidebar collapsed and shows native error card when unit_data is absent", () => {
     setupPortalDom({
       programs: [
         {
@@ -72,12 +70,11 @@ describe("Portal bootstrap (main.ts)", () => {
 
     const sidebar = document.getElementById("portal-sidebar");
     const blankState = document.getElementById("blank-state-container") as HTMLElement;
-    const frame = document.getElementById("content-frame") as HTMLIFrameElement;
+    const msgContainer = document.getElementById("message-container") as HTMLElement;
 
     expect(sidebar?.classList.contains("collapsed")).toBe(true);
     expect(blankState.style.display).toBe("none");
-    expect(frame.style.display).toBe("block");
-    expect(frame.getAttribute("src")).toBe("SOLO_graph.html");
+    expect(msgContainer.style.display).toBe("flex");
   });
 
   it("starts in blank state when multiple programs exist and no hash is set", () => {
