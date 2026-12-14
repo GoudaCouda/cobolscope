@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -20,17 +21,29 @@ class Source:
     override: bool
 
 
-def _git(path: Path, *args: str) -> str:
+def _git_environment() -> dict[str, str]:
+    # Use this Git version's list of repository-local variables while retaining
+    # transport and credential settings from the caller.
+    local_vars = subprocess.check_output(
+        ["git", "rev-parse", "--local-env-vars"], text=True
+    ).split()
+    env = os.environ.copy()
+    for name in (*local_vars, "GIT_NAMESPACE", "GIT_QUARANTINE_PATH", "GIT_ATTR_SOURCE"):
+        env.pop(name, None)
+    return env
+
+
+def _git(path: Path, *args: str, env: dict[str, str]) -> str:
     command = ["git", "-C", str(path), *args]
-    result = subprocess.run(command, capture_output=True, text=True)
+    result = subprocess.run(command, capture_output=True, text=True, env=env)
     if result.returncode:
         raise RuntimeError(f"git {args[0]} failed in {path}: {result.stderr.strip()}")
     return result.stdout.strip()
 
 
-def _inspect(path: Path, *, override: bool) -> Source:
-    sha = _git(path, "rev-parse", "HEAD")
-    dirty = bool(_git(path, "status", "--porcelain", "--untracked-files=all"))
+def _inspect(path: Path, *, override: bool, env: dict[str, str]) -> Source:
+    sha = _git(path, "rev-parse", "HEAD", env=env)
+    dirty = bool(_git(path, "status", "--porcelain", "--untracked-files=all", env=env))
     if not (path / "Cargo.lock").is_file():
         raise RuntimeError(f"Parser source is missing Cargo.lock: {path}")
     return Source(path=path, sha=sha, dirty=dirty, override=override)
@@ -49,8 +62,9 @@ def resolve(pin: Path, work: Path, source: Path | None, strict: bool) -> Source:
     if match is None:
         raise ValueError(f"Parser pin must contain one lowercase 40-hex SHA: {pin}")
     sha = match[1].decode("ascii")
+    env = _git_environment()
     if source is not None:
-        return _inspect(source.resolve(), override=True)
+        return _inspect(source.resolve(), override=True, env=env)
 
     work = work.resolve()
     work.mkdir(parents=True, exist_ok=True)
@@ -58,10 +72,10 @@ def resolve(pin: Path, work: Path, source: Path | None, strict: bool) -> Source:
     remote = str(mirror) if mirror.exists() or mirror.is_symlink() else REPO_URL
     checkout = Path(tempfile.mkdtemp(prefix="cobol-rs-", dir=work))
     try:
-        _git(checkout, "init", "--template=")
-        _git(checkout, "fetch", "--depth=1", "--no-tags", "--", remote, sha)
-        _git(checkout, "checkout", "--detach", sha)
-        resolved = _inspect(checkout, override=False)
+        _git(checkout, "init", "--template=", env=env)
+        _git(checkout, "fetch", "--depth=1", "--no-tags", "--", remote, sha, env=env)
+        _git(checkout, "checkout", "--detach", sha, env=env)
+        resolved = _inspect(checkout, override=False, env=env)
         if resolved.sha != sha or resolved.dirty:
             raise RuntimeError(f"Expected a clean parser checkout at {sha}: {checkout}")
     except Exception:

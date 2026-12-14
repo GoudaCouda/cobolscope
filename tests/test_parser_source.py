@@ -104,6 +104,29 @@ def test_preserves_existing_checkout(tmp_path, local_origin):
     assert (old_checkout / "local-edit.txt").read_text(encoding="utf-8") == "Keep me"
 
 
+def test_ignores_inherited_git_repository_targets(tmp_path, local_origin, monkeypatch):
+    pin, pinned = local_origin
+    origin = tmp_path / "origin"
+    existing = tmp_path / "existing"
+    git(tmp_path, "clone", str(origin), str(existing))
+    latest = git(existing, "rev-parse", "HEAD")
+    branch = git(existing, "symbolic-ref", "HEAD")
+    index = existing / ".git" / "index"
+    old_index = index.read_bytes()
+    with monkeypatch.context() as env:
+        env.setenv("GIT_DIR", str(existing / ".git"))
+        env.setenv("GIT_WORK_TREE", str(existing))
+        env.setenv("GIT_INDEX_FILE", str(index))
+        result = resolve(pin, tmp_path / "build", None, True)
+
+    assert result.sha == git(result.path, "rev-parse", "HEAD") == pinned
+    assert git(existing, "rev-parse", "HEAD") == latest
+    assert git(existing, "symbolic-ref", "HEAD") == branch
+    assert index.read_bytes() == old_index
+    assert not (existing / "Cargo.lock").exists()
+    assert not (existing / ".git" / "FETCH_HEAD").exists()
+
+
 def test_offline_mirror_materializes_only_the_pin(tmp_path, local_origin, monkeypatch):
     pin, pinned = local_origin
     work = tmp_path / "build"
