@@ -1144,6 +1144,15 @@
   },
   {
     "kind": "module",
+    "key": "scripts/qualify_parser.py",
+    "owner": "CobolScope build and release",
+    "consumer": "CI, Pages, release and local migration qualification",
+    "disposition": "Require a clean checkout, matching parser receipts and the reviewed serial runtime cases.",
+    "evidence": "scripts/parser-qualification-cases.txt, tests/test_parser_qualification.py, tests/test_wasm_portal_e2e.py",
+    "status": "established"
+  },
+  {
+    "kind": "module",
     "key": "scripts/verify_package.py",
     "owner": "CobolScope build and release",
     "consumer": "Wheel builds and parser qualification",
@@ -1501,6 +1510,15 @@
     "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
     "evidence": "tests/test_nist_suite.py",
     "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_parser_qualification.py",
+    "owner": "CobolScope build and release",
+    "consumer": "Runtime qualification gate",
+    "disposition": "Keep failure cases for incomplete JUnit, overrides and dirty qualification inputs.",
+    "evidence": "scripts/qualify_parser.py",
+    "status": "established"
   },
   {
     "kind": "module",

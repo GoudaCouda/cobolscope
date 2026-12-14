@@ -231,3 +231,16 @@ def test_failed_wasm_replacement_leaves_partial_set_without_receipt(build_env, t
     assert loader.read_bytes() == payload
     assert module.read_bytes() == b"old wasm artifact"
     assert not receipt.exists()
+
+def test_verify_wasm_archive_rejects_changed_loader(tmp_path):
+    from scripts.build_wasm import check_wasm_archive
+
+    staged = tmp_path / "wasm"
+    staged.mkdir()
+    loader = staged / "cobol_rs.js"
+    loader.write_bytes(b"old loader")
+    (staged / "cobol_rs_bg.wasm").write_bytes(b"unchanged module")
+    archive = package_wasm_archive(staged, tmp_path / "parser.tar.gz")
+    loader.write_bytes(b"new loader")
+    with pytest.raises(ValueError, match="cobol_rs.js"):
+        check_wasm_archive(staged, archive)

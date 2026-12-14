@@ -239,3 +239,30 @@ def test_strict_setup_rejects_unverified_build(tmp_path, skip, message):
     )
     assert result.returncode != 0
     assert message in result.stderr
+
+@pytest.mark.parametrize(
+    ("load_command", "expected_error"),
+    [
+        ("cmd LC_BUILD_VERSION\n platform MACOS\n minos 11.0\n sdk 26.0", None),
+        ("cmd LC_VERSION_MIN_MACOSX\n version 12.1\n sdk 26.0", "12.1.*macosx_11_0_arm64"),
+        ("cmd LC_BUILD_VERSION\n platform MACOS\n minos 11.0.1\n sdk 26.0", "11.0.1.*macosx_11_0_arm64"),
+        ("cmd LC_BUILD_VERSION\n platform IOS\n minos 11.0\n sdk 26.0", "macOS deployment target"),
+    ],
+)
+def test_wheel_macos_deployment_target(make_wheel, native_receipt, monkeypatch, load_command, expected_error):
+    receipt = json.loads(native_receipt.read_text())
+    receipt["target"] = "aarch64-apple-darwin"
+    native_receipt.write_text(json.dumps(receipt))
+    wheel = make_wheel([(NATIVE_MEMBER, b"verified parser")], "macosx_11_0_arm64")
+
+    def otool(command, **kwargs):
+        assert command[:2] == ["otool", "-l"]
+        assert Path(command[2]).read_bytes() == b"verified parser"
+        return f"Load command 0\n {load_command}\n"
+
+    monkeypatch.setattr(subprocess, "check_output", otool)
+    if expected_error:
+        with pytest.raises(ValueError, match=expected_error):
+            check_package(wheel, native_receipt, check_macos_deployment=True)
+    else:
+        check_package(wheel, native_receipt, check_macos_deployment=True)

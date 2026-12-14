@@ -19,11 +19,11 @@ jobs:
             rust_target: x86_64-unknown-linux-musl
             wheel_plat: manylinux_2_17_x86_64.manylinux2014_x86_64.musllinux_1_1_x86_64
           - os: windows-latest
-            rust_target: ""
+            rust_target: x86_64-pc-windows-msvc
             wheel_plat: ""
           - os: macos-latest
-            rust_target: ""
-            wheel_plat: ""
+            rust_target: aarch64-apple-darwin
+            wheel_plat: macosx_11_0_arm64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -38,25 +38,56 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      - name: Install musl linker
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+
       - name: Stage native cobol-rs parser binary
         env:
           COBOLSCOPE_RUST_TARGET: ${{ matrix.rust_target }}
-        run: python scripts/build_native.py --build --strict
+          MACOSX_DEPLOYMENT_TARGET: ${{ runner.os == 'macOS' && '11.0' || '' }}
+        run: python scripts/build_native.py --strict
 
       - name: Build platform wheel
         env:
           COBOLSCOPE_RUST_TARGET: ${{ matrix.rust_target }}
           COBOLSCOPE_WHEEL_PLAT: ${{ matrix.wheel_plat }}
           COBOLSCOPE_STRICT_BUILD: "1"
+          MACOSX_DEPLOYMENT_TARGET: ${{ runner.os == 'macOS' && '11.0' || '' }}
         run: |
           python -m pip install --upgrade pip setuptools build wheel
           python -m build --wheel --no-isolation
+
+      - name: Verify packaged parser against the native receipt
+        shell: bash
+        run: |
+          set -- dist/*.whl
+          test "$#" -eq 1
+          if [ "$RUNNER_OS" = macOS ]; then
+            python scripts/verify_package.py "$1" --receipt build/provenance/native.json --check-macos-deployment
+          else
+            python scripts/verify_package.py "$1" --receipt build/provenance/native.json
+          fi
+
+      - name: Record the release pin digest
+        shell: bash
+        run: python scripts/qualify_parser.py --pin-digest > build/provenance/pin.sha256
+
+      - name: Upload native parser receipt
+        uses: actions/upload-artifact@v4
+        with:
+          name: receipt-${{ matrix.rust_target }}
+          path: |
+            build/provenance/native.json
+            build/provenance/pin.sha256
+          if-no-files-found: error
 
       - name: Upload wheel artifact
         uses: actions/upload-artifact@v4
         with:
           name: dist-wheel-${{ runner.os }}
           path: dist/*.whl
+          if-no-files-found: error
 
   build-sdist:
     runs-on: ubuntu-latest
@@ -72,13 +103,17 @@ jobs:
           python -m pip install --upgrade pip setuptools build
           python -m build --sdist --no-isolation
 
+      - name: Verify source distribution inputs
+        run: python scripts/verify_package.py dist/*.tar.gz
+
       - name: Upload sdist artifact
         uses: actions/upload-artifact@v4
         with:
           name: dist-sdist
           path: dist/*.tar.gz
+          if-no-files-found: error
 
-  build-wasm:
+  qualify-and-build-wasm:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -93,28 +128,96 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build frontend assets
+        run: |
+          npm --prefix frontend ci
+          npm --prefix frontend run build
+
       - name: Cache wasm-bindgen-cli
         uses: actions/cache@v4
         with:
           path: ~/.cargo/bin/wasm-bindgen
-          key: ${{ runner.os }}-wasm-bindgen-${{ hashFiles('scripts/build_wasm.py') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-wasm-bindgen-${{ hashFiles('scripts/**') }}
+
+      - name: Stage native cobol-rs parser binary
+        run: python scripts/build_native.py --strict
 
       - name: Build cobol-rs WASM bundle
-        run: python scripts/build_wasm.py --archive dist/cobol-rs-wasm.tar.gz
+        run: python scripts/build_wasm.py --strict --archive dist/cobol-rs-wasm.tar.gz
+
+      - name: Install qualification dependencies
+        run: |
+          python -m pip install --upgrade pip setuptools wheel
+          python -m pip install -e . pytest pytest-xdist build playwright
+          python -m playwright install chromium
+
+      - name: Install Playwright Linux dependencies
+        if: runner.os == 'Linux'
+        run: python -m playwright install-deps chromium
+
+      - name: Qualify native and WASM runtimes
+        run: python scripts/qualify_parser.py
+
+      - name: Verify packaged WASM assets against the WASM receipt
+        run: python scripts/build_wasm.py --verify-archive dist/cobol-rs-wasm.tar.gz
+
+      - name: Upload parser qualification evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: qualification-release
+          if-no-files-found: error
+          path: |
+            build/provenance/native.json
+            build/provenance/wasm.json
+            build/provenance/parser.xml
+            build/provenance/qualified.json
 
       - name: Upload WASM artifact
         uses: actions/upload-artifact@v4
         with:
           name: dist-wasm
           path: dist/cobol-rs-wasm.tar.gz
+          if-no-files-found: error
+
+  verify-release:
+    needs: [build-wheels, qualify-and-build-wasm]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: receipt-*
+          path: build/receipts
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: qualification-release
+          path: build/qualification
+
+      - name: Compare pin and lock across release builds
+        run: |
+          python scripts/qualify_parser.py --check-release build/qualification/qualified.json \
+            build/qualification/wasm.json build/receipts/receipt-*/native.json
 
   publish-github-release:
-    needs: [build-wheels, build-sdist, build-wasm]
+    needs: [verify-release, build-sdist]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
+          pattern: dist-*
           path: dist
           merge-multiple: true
 
@@ -125,7 +228,7 @@ jobs:
           generate_release_notes: true
 
   publish-pypi:
-    needs: [build-wheels, build-sdist]
+    needs: [verify-release, build-sdist]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:

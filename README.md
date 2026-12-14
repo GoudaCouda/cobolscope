@@ -68,12 +68,35 @@ pip install git+https://github.com/GoudaCouda/cobolscope.git
 git clone https://github.com/GoudaCouda/cobolscope.git
 cd cobolscope
 
-# Build and stage cobol-rs into cobolscope/bin/ (uses ../cobol-rs if present, else GitHub)
+# Build and stage the parser revision in scripts/cobol-rs.rev
 python scripts/build_native.py
 
 # Install in editable mode
 pip install -e .
 ```
+
+
+### Parser qualification
+
+Use a clean checkout and a Rust toolchain on `PATH`, then run:
+
+```bash
+rustup target add wasm32-unknown-unknown
+npm --prefix frontend ci
+npm --prefix frontend run build
+python scripts/build_native.py --strict
+python scripts/build_wasm.py --strict --archive dist/cobol-rs-wasm.tar.gz
+python -m pip install -e . pytest pytest-xdist build playwright
+python -m playwright install chromium
+python scripts/qualify_parser.py
+python scripts/build_wasm.py --verify-archive dist/cobol-rs-wasm.tar.gz
+```
+
+On Linux, install Chromium's system dependencies with `python -m playwright install-deps chromium`. A successful run writes `build/provenance/qualified.json` and a JUnit report alongside the strict parser receipts. The gate checks the staged executable, JS loader and WASM module, the tracked portal assets, and the exact required case roster. Build a strict wheel with `COBOLSCOPE_STRICT_BUILD=1` in the environment, then run `python scripts/verify_package.py <wheel> --receipt build/provenance/native.json`. The macOS release also checks the executable's deployment minimum against its wheel tag.
+
+Both builders select `cargo` and `rustc` from `PATH`, use that compiler for the build and receipt, and clear Cargo's inherited compiler wrapper overrides. In development, pass `--source PATH` to either builder to test an explicit checkout. Use `COBOLSCOPE_NATIVE_PARSER` only for development runtime overrides. For offline source resolution, put a bare mirror with the pinned commit at `build/parser/offline.git`. Cargo still needs the locked dependencies available.
+
+To upgrade the parser, commit a full lowercase SHA in `scripts/cobol-rs.rev`. In a clean checkout, rebuild both strict targets, rerun qualification, and verify the packages against the new receipts. Record the result and evidence in the migration ledger. A failed run leaves no `qualified.json`. Inspect `parser.xml` and the build receipts, resolve changed bytes, skipped cases or semantic differences, and repeat both builds and qualification. If the candidate revision cannot pass, select another full SHA and repeat the process. Keep performance baselines pending until qualification succeeds.
 
 ---
 

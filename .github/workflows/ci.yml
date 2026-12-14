@@ -22,6 +22,8 @@ jobs:
           cache: "pip"
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -40,18 +42,47 @@ jobs:
           npm --prefix frontend run lint
           npm --prefix frontend test
 
-      - name: Stage native cobol-rs parser binary
-        run: python scripts/build_native.py
+      - name: Build frontend assets
+        run: npm --prefix frontend run build
 
-      - name: Install dependencies
+      - name: Cache wasm-bindgen-cli
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: ${{ runner.os }}-${{ runner.arch }}-wasm-bindgen-${{ hashFiles('scripts/**') }}
+
+      - name: Stage native cobol-rs parser binary
+        run: python scripts/build_native.py --strict
+
+      - name: Build cobol-rs WASM bundle
+        run: python scripts/build_wasm.py --strict
+
+      - name: Install qualification dependencies
         run: |
           python -m pip install --upgrade pip setuptools wheel
-          pip install -e . pytest pytest-xdist ruff build playwright
+          python -m pip install -e . pytest pytest-xdist build playwright
           python -m playwright install chromium
 
-      - name: Install Playwright Linux deps
+      - name: Install Playwright Linux dependencies
         if: runner.os == 'Linux'
         run: python -m playwright install-deps chromium
+
+      - name: Qualify native and WASM runtimes
+        run: python scripts/qualify_parser.py
+
+      - name: Upload parser qualification evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: qualification-${{ runner.os }}
+          if-no-files-found: error
+          path: |
+            build/provenance/native.json
+            build/provenance/wasm.json
+            build/provenance/parser.xml
+            build/provenance/qualified.json
+
+      - name: Install Ruff
+        run: python -m pip install ruff
 
       - name: Lint (ruff)
         run: ruff check cobolscope tests
@@ -60,6 +91,8 @@ jobs:
         run: pytest -q
 
       - name: Build platform wheel
+        env:
+          COBOLSCOPE_STRICT_BUILD: "1"
         run: python -m build --wheel --no-isolation
 
       - name: Upload wheel artifact

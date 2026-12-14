@@ -6,6 +6,7 @@ import argparse
 import json
 import re
 import shutil
+import subprocess
 import tarfile
 import tempfile
 from pathlib import Path, PurePosixPath
@@ -64,7 +65,27 @@ def _check_wheel_platform(path: Path, target: str) -> None:
         raise ValueError(f"Wheel platform tags for {path.name} do not match native target {target}")
 
 
-def _check_wheel(path: Path, receipt: Path) -> None:
+def _check_deployment(wheel: Path, executable: Path) -> None:
+    commands = subprocess.check_output(["otool", "-l", str(executable)], text=True)
+    versions = set()
+    for command in re.split(r"^Load command \d+\s*$", commands, flags=re.MULTILINE):
+        fields = dict(line.split(None, 1) for line in command.splitlines() if len(line.split(None, 1)) == 2)
+        if fields.get("cmd") == "LC_VERSION_MIN_MACOSX":
+            versions.add(fields.get("version", ""))
+        if fields.get("cmd") == "LC_BUILD_VERSION" and fields.get("platform", "").lower() in {"1", "macos"}:
+            versions.add(fields.get("minos", ""))
+    if len(versions) != 1 or not re.fullmatch(r"\d+\.\d+(?:\.\d+)?", next(iter(versions))):
+        raise ValueError("Expected one valid macOS deployment target in the packaged executable")
+    minimum = versions.pop()
+    required = tuple(map(int, (minimum + ".0").split(".")[:3]))
+    tags = wheel.stem.rsplit("-", 1)[-1].split(".")
+    for tag in tags:
+        _, major, minor, _ = tag.split("_", 3)
+        if required > (int(major), int(minor), 0):
+            raise ValueError(f"macOS deployment target {minimum} exceeds wheel tag {tag}")
+
+
+def _check_wheel(path: Path, receipt: Path, check_macos_deployment: bool) -> None:
     with ZipFile(path) as archive:
         entries = [entry for entry in archive.infolist() if PurePosixPath(entry.filename).name in NATIVE_NAMES]
         if len(entries) != 1:
@@ -86,16 +107,20 @@ def _check_wheel(path: Path, receipt: Path) -> None:
             with archive.open(entry) as source, staged.open("wb") as dest:
                 shutil.copyfileobj(source, dest)
             verify(receipt, PIN, target, [staged])
+            if check_macos_deployment:
+                if not target.endswith("-apple-darwin"):
+                    raise ValueError("The macOS deployment check requires a macOS wheel")
+                _check_deployment(path, staged)
 
 
-def check_package(path: Path, receipt: Path | None) -> None:
+def check_package(path: Path, receipt: Path | None, *, check_macos_deployment: bool = False) -> None:
     """Check required source inputs or verify the wheel executable's native receipt."""
     if path.name.endswith(".tar.gz"):
         _check_sdist(path)
     elif path.suffix == ".whl":
         if receipt is None:
             raise ValueError("A native receipt is required to check a wheel")
-        _check_wheel(path, receipt)
+        _check_wheel(path, receipt, check_macos_deployment)
     else:
         raise ValueError(f"Unsupported package type: {path}")
 
@@ -104,10 +129,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("package", type=Path)
     parser.add_argument("--receipt", type=Path)
+    parser.add_argument("--check-macos-deployment", action="store_true")
     args = parser.parse_args()
     try:
-        check_package(args.package, args.receipt)
-    except (OSError, ValueError, tarfile.TarError) as exc:
+        check_package(args.package, args.receipt, check_macos_deployment=args.check_macos_deployment)
+    except (OSError, ValueError, subprocess.CalledProcessError, tarfile.TarError) as exc:
         parser.exit(1, f"{exc}\n")
 
 

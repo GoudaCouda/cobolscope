@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import http.server
+import json
 import threading
 from contextlib import contextmanager
 from pathlib import Path
@@ -13,6 +14,7 @@ import pytest
 
 from cobolscope.assets import get_assets_dir
 from cobolscope.cli import main as cli_main
+from cobolscope.parser import parse
 
 playwright_sync = pytest.importorskip("playwright.sync_api")
 
@@ -63,7 +65,8 @@ def test_demo_portal_lazy_wasm_load_and_sandbox_toggle(tmp_path: Path) -> None:
     exit_code = cli_main(["-I", str(copy_dir), "--demo", "--yes", "--output", str(site_dir), str(cobol_dir)])
     assert exit_code == 0
     assert (site_dir / "index.html").is_file()
-    assert (site_dir / "assets" / "wasm" / "cobol_rs_bg.wasm").is_file()
+    for asset in ("cobol_rs.js", "cobol_rs_bg.wasm"):
+        assert (site_dir / "assets" / "wasm" / asset).read_bytes() == (wasm_dir / asset).read_bytes()
 
     with _serve_directory(site_dir) as base_url, playwright_sync.sync_playwright() as p:
         try:
@@ -219,3 +222,92 @@ def test_demo_portal_lazy_wasm_load_and_sandbox_toggle(tmp_path: Path) -> None:
             assert console_errors == []
         finally:
             browser.close()
+
+@pytest.fixture
+def parser_browser():
+    with playwright_sync.sync_playwright() as playwright:
+        try:
+            browser = playwright.chromium.launch()
+        except playwright_sync.Error as exc:
+            pytest.skip(f"Playwright Chromium failed to launch: {exc}")
+        try:
+            yield browser
+        finally:
+            browser.close()
+
+
+@pytest.mark.parametrize("name", ["HELLO", "NATIVE-SLICE", "unclosed-exec"])
+def test_fixed_parser_parity(name, tmp_path, parser_browser, record_property):
+    wasm_dir = get_assets_dir() / "wasm"
+    if not all((wasm_dir / asset).is_file() for asset in ("cobol_rs.js", "cobol_rs_bg.wasm")):
+        pytest.skip("Prebuilt WASM assets are not present.")
+
+    fixtures = Path(__file__).parent / "grammar_probe" / "fixtures"
+    source = fixtures / f"{name}.cbl"
+    if name == "unclosed-exec":
+        source = tmp_path / source.name
+        source.write_text(
+            "       IDENTIFICATION DIVISION.\n"
+            "       PROGRAM-ID. BROKEN.\n"
+            "       PROCEDURE DIVISION.\n"
+            "           EXEC SQL SELECT 1\n"
+            "           GOBACK.\n",
+            encoding="ascii",
+        )
+    copybooks = {"SAMPLE.cpy": (fixtures / "SAMPLE.cpy").read_text(encoding="ascii")}
+    record_property("chromium", parser_browser.version)
+    with _serve_directory(wasm_dir) as origin:
+        page = parser_browser.new_page()
+        page.goto(f"{origin}/")
+        result = page.evaluate(
+            """async ([source, name, copybooks]) => {
+                const parser = await import("/cobol_rs.js");
+                await parser.default();
+                let ir;
+                try {
+                    ir = parser.parse_cobol(source, name, copybooks, "FIXED", false);
+                } catch (error) {
+                    return {error: String(error)};
+                }
+                return {ir: JSON.parse(ir)};
+            }""",
+            [source.read_text(encoding="ascii"), source.name, json.dumps(copybooks)],
+        )
+
+    if name == "unclosed-exec":
+        category = "missing END_EXEC"
+        with pytest.raises(RuntimeError, match=category):
+            parse(source, copybook_dirs=[fixtures])
+        assert category in result["error"]
+        return
+
+    native = parse(source, copybook_dirs=[fixtures])
+    wasm = result["ir"]
+    assert native == wasm
+    assert native["irSchemaVersion"] == 3
+    assert native["format"] == "FIXED"
+    if name == "HELLO":
+        assert native["programId"] == "hello"
+        assert native["dataDictionary"] == {"workingStorageBytes": 0}
+        return
+
+    assert native["programId"] == "NATIVE-SLICE"
+    declarations = native["dataDictionary"]["workingStorageSection"]
+    assert [field["name"] for field in declarations] == ["WS-GROUP", "WS-N", "WS-TEXT"]
+    assert [field["name"] for field in declarations[0]["children"]] == ["WS-CHILD"]
+    field = declarations[1]
+    assert field["pic"] == "9(2)"
+    assert field["location"] == {
+        "sourceFile": "SAMPLE.cpy", "startLine": 1, "startColumn": 7, "endLine": 1, "endColumn": 23,
+    }
+    main, sub = native["paragraphs"]
+    assert [main["name"], sub["name"]] == ["MAIN-PARA", "SUB-PARA"]
+    move, perform, _stop = main["statements"]
+    display = sub["statements"][0]
+    assert move["targetFieldIds"] == display["sourceFieldIds"] == [field["id"]]
+    assert perform["target"] == "SUB-PARA"
+    for statement, line, end in [(move, 11, 22), (perform, 12, 19), (display, 15, 24)]:
+        assert statement["location"] == {
+            "sourceFile": "NATIVE-SLICE.cbl",
+            "startLine": line, "startColumn": 11, "endLine": line, "endColumn": end,
+        }

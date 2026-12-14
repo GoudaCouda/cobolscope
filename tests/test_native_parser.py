@@ -126,12 +126,13 @@ def test_native_reversed_range(native_parser, tmp_path):
     assert ir["irSchemaVersion"] == 3
 
 
-def test_native_rejects_unclosed_exec(native_parser, tmp_path):
+@pytest.mark.parametrize("fmt", ["FIXED", "VARIABLE", "TANDEM"])
+def test_native_rejects_unclosed_exec(native_parser, tmp_path, fmt):
     source = tmp_path / "unclosed-exec.cbl"
     program = (FIXTURES / "RANGE-EXEC.cbl").read_text(encoding="ascii")
     source.write_text(program.replace("           END-EXEC.\n       MIDDLE", "\n       MIDDLE", 1), encoding="ascii")
     with pytest.raises(RuntimeError, match="missing END_EXEC|EXEC block requires END-EXEC"):
-        parse(source, native_parser=native_parser)
+        parse(source, format=fmt, native_parser=native_parser)
 
 
 @pytest.mark.parametrize(("before", "after"), [
@@ -296,7 +297,7 @@ def test_native_justified_declaration(native_parser, tmp_path):
     assert field["isJustified"] is True
 
 
-@pytest.mark.parametrize("fmt", ["VARIABLE", "TANDEM"])
+@pytest.mark.parametrize("fmt", ["FIXED", "VARIABLE", "TANDEM"])
 def test_native_source_formats(native_parser, fmt):
     source = FIXTURES / "HELLO.cbl"
     native = parse(source, format=fmt, native_parser=native_parser)

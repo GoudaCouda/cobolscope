@@ -15,12 +15,12 @@ if __package__:
     from .parser_build import (
         build_directory, cargo_environment, extract_wasm_bindgen_version, publish_artifacts, tool_version,
     )
-    from .parser_receipt import WASM_TARGET, write_receipt
+    from .parser_receipt import WASM_TARGET, verify, write_receipt
 else:
     from parser_build import (
         build_directory, cargo_environment, extract_wasm_bindgen_version, publish_artifacts, tool_version,
     )
-    from parser_receipt import WASM_TARGET, write_receipt
+    from parser_receipt import WASM_TARGET, verify, write_receipt
 
 ROOT = Path(__file__).resolve().parent.parent
 WASM_OUT_DIR = ROOT / "cobolscope" / "templates" / "assets" / "wasm"
@@ -39,14 +39,22 @@ def package_wasm_archive(out_dir: Path, archive_path: Path) -> Path:
     with tarfile.open(archive_path, "w:gz") as tf:
         for name in WASM_ARTIFACTS:
             tf.add(out_dir / name, arcname=name)
+    check_wasm_archive(out_dir, archive_path)
+    return archive_path
+
+
+def check_wasm_archive(out_dir: Path, archive_path: Path) -> None:
+    """Check that the archive contains only the two staged, regular WASM assets."""
     with tarfile.open(archive_path, "r:gz") as tf:
         if tf.getnames() != list(WASM_ARTIFACTS):
             raise ValueError(f"Unexpected WASM archive file set: {archive_path}")
         for name in WASM_ARTIFACTS:
-            member = tf.extractfile(name)
-            if member is None or member.read() != (out_dir / name).read_bytes():
-                raise ValueError(f"WASM archive bytes differ from staged asset: {name}")
-    return archive_path
+            member = tf.getmember(name)
+            if not member.isfile():
+                raise ValueError(f"WASM archive asset must be a regular file: {name}")
+            with tf.extractfile(member) as contents:
+                if contents.read() != (out_dir / name).read_bytes():
+                    raise ValueError(f"WASM archive bytes differ from staged asset: {name}")
 
 
 def _find_wasm_bindgen_exe() -> str | None:
@@ -202,7 +210,22 @@ def main(argv: list[str] | None = None) -> int:
         help="Optional .tar.gz path to package cobol_rs.js and cobol_rs_bg.wasm.",
     )
     parser.add_argument("--strict", action="store_true", help="Require the pinned source and forbid overrides.")
+    parser.add_argument("--verify-archive", type=Path, help="Verify an archive against the strict staged receipt.")
     args = parser.parse_args(argv)
+    if args.verify_archive is not None:
+        if args.archive is not None or args.source is not None:
+            parser.error("--verify-archive cannot be combined with --archive or --source")
+        try:
+            verify(
+                ROOT / "build" / "provenance" / "wasm.json",
+                ROOT / "scripts" / "cobol-rs.rev",
+                WASM_TARGET,
+                [args.out_dir / name for name in WASM_ARTIFACTS],
+            )
+            check_wasm_archive(args.out_dir, args.verify_archive)
+        except (OSError, ValueError, tarfile.TarError) as exc:
+            parser.exit(1, f"{exc}\n")
+        return 0
 
     build_wasm(
         args.source,

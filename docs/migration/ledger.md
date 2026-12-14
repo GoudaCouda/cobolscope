@@ -70,3 +70,20 @@
 | Tests | Missing pin or helper, substituted pin, LF and CRLF pin endings, stale wheel bytes, absent and multiple native members, duplicate ZIP entries, strict skip, unverified existing parser, active-target selection, Linux ABI and architecture mismatches, the release musl tag set, both macOS architectures from a universal2 default and rejection of an explicit universal2 tag. |
 | Before/after metrics | Unmeasured. Performance baseline after qualification. |
 | Review status | Packaging review findings addressed. Windows wheel verified locally. Real macOS and Linux release builds remain part of release qualification. |
+
+## STAGE1A-005 · Native and browser runtime qualification
+
+| Field | Record |
+| --- | --- |
+| Stage | 1A · Parser qualification |
+| Owner | CobolScope build and release |
+| Old behavior | Browser smoke coverage could skip, publication could proceed without runtime evidence, and staged evidence did not follow the packages. |
+| Change | Require a clean checkout, compare strict native and WASM receipts, check the actual runtime artifacts and require the complete serial JUnit roster to pass. Release jobs verify their packaged bytes, compare pin and lock digests and preserve receipts separately from publishable files. The ARM64 macOS job checks the Mach-O deployment minimum against the wheel tag. |
+| Reason | A release or benchmark needs the build and runtime evidence linked to the exact checkout and parser revision. |
+| Trade-offs | Each CI OS, Pages and release qualification needs Chromium and locked WASM builds. Qualification rejects test and parser overrides and fails on a changed tracked frontend bundle. The product fingerprint uses only committed product paths. The CobolScope commit also binds tests, fixtures and workflow sources. |
+| Independent evidence | The browser fixture checks v3 `hello`, the source declarations and reference spans in NATIVE-SLICE with SAMPLE.cpy, and the missing END-EXEC category. Full IR is compared for both successful cases. Compiler goldens independently check three layout fixtures. |
+| Format scope | Native FIXED, VARIABLE and TANDEM each have an acceptance and a rejection case. The browser portal exercises FIXED. VARIABLE and TANDEM are outside this browser qualification roster and have no browser support claim. |
+| Tests | [Qualification gate](../../tests/test_parser_qualification.py) covers exact case identities, zero skips, overrides, clean tree requirements and committed blob fingerprinting. [Package tests](../../tests/test_parser_packaging.py) cover deployment versions above the macOS wheel tag and invalid Mach-O metadata. |
+| Before/after metrics | Unmeasured. Performance baseline after qualification. |
+| Review status | The 81-case Windows serial runtime suite passed with Chromium 151.0.7922.34. Clean-checkout qualification and matching packaged bytes are pending. The pin remains provisional until that run succeeds. |
+| Recovery | Follow the strict commands in the [README](../../README.md). Inspect parser.xml and the strict receipts after a failure. Resolve the discrepancy or select a new full SHA, then build and qualify again from a clean checkout. |
