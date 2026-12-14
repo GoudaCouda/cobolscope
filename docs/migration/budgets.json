@@ -1,0 +1,32 @@
+{
+  "approved": false,
+  "host": "4a911a0a89e3da4df9ffd2e6fda11cacb6fff7cf34f0181d5b1c6858242d713e",
+  "manifest": "6f3766a3fa6eafd30c030246766ec70544e8be93fd10af0ad6317ea60f270870",
+  "policy": "ef36e794c4dc716d2bf2562d5869801f61bb9e221658d7f736ef8004377f4030",
+  "reference_commit": "aa5ed8bc45fe4782f8d8a62c96743e13efdedc55",
+  "expected_facts": {
+    "layout": "633211513b991995f97494b7530e6661e369a7d334a4f3fb3088e2d34f16dc41"
+  },
+  "limits": {
+    "layout": {
+      "wall_ms": {
+        "limit": 1.03
+      },
+      "rss_bytes": {
+        "limit": 1.05,
+        "cap": 83886080
+      },
+      "artifact_bytes": {
+        "limit": 1.0
+      },
+      "programs_s": {
+        "limit": 1.03
+      }
+    }
+  },
+  "archives": {
+    "layout-c": "a7768662365f08abbc9ed867940a188b116b558f3859c0d37bb38c85b3d59eb5",
+    "layout-d": "e34413fd58d72b0c72bbce5ed312f73d53e6fac1fa62d3cf5583d3e32573ecc9"
+  },
+  "runner": "afd4cf7c7110e2f297e90e2e585bee0ac6ea2227d034b55fc4028036c4566483"
+}

@@ -1,6 +1,7 @@
 """Summarize immutable measurements. A smoke run can never qualify a candidate."""
 
 import argparse
+import hashlib
 import json
 import math
 import random
@@ -64,7 +65,9 @@ def summarize(rows):
 
 
 def report(path: Path, mode: str):
-    rows = [json.loads(line) for line in (path / "raw.jsonl").read_text().splitlines()]
+    raw = (path / "raw.jsonl").read_bytes()
+    rows = [json.loads(line) for line in raw.splitlines()]
+    budgets = json.loads((Path(__file__).resolve().parents[2] / "docs/migration/budgets.json").read_bytes())
     if (
         not rows
         or len(
@@ -82,13 +85,18 @@ def report(path: Path, mode: str):
         expected_count = 1 if mode == "smoke" else 5 if key == "generated-10000" else 30
         if len(group) != expected_count or not all(r["verified"] for r in group):
             raise ValueError("Missing or unverified samples")
+        if mode != "smoke" and key in budgets["limits"]:
+            for r in group:
+                if any(
+                    r[field] != budgets[field] for field in ("host", "manifest", "policy", "reference_commit", "runner")
+                ):
+                    raise ValueError("Run does not match registered conditions")
+            if mode == "baseline" and group[0]["facts"] != budgets["expected_facts"][key]:
+                raise ValueError("Baseline does not match registered output")
         if mode == "paired":
-            budgets = json.loads(Path("docs/migration/budgets.json").read_text())
             if not budgets["approved"]:
                 raise ValueError("No approved limits")
             for r in group:
-                if any(r[field] != budgets[field] for field in ("host", "manifest", "policy", "reference_commit")):
-                    raise ValueError("Run does not match registered conditions")
                 if r["order"] != (["candidate", "reference"] if r["index"] % 2 else ["reference", "candidate"]):
                     raise ValueError("Invalid paired order")
                 for side in ("candidate", "reference"):
@@ -106,6 +114,9 @@ def report(path: Path, mode: str):
             if any(r["status"] != "ok" or r["facts"] != group[0]["facts"] for r in group):
                 raise ValueError("Inconsistent baseline facts")
             output[key] = summarize(group)
+    if mode == "baseline" and path.name in budgets["archives"]:
+        if hashlib.sha256(raw).hexdigest() != budgets["archives"][path.name]:
+            raise ValueError("Archive checksum mismatch")
     return output
 
 

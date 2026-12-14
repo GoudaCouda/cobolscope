@@ -1,2 +1,3 @@
 cobolscope/templates/assets/portal.bundle.js text eol=lf
 cobolscope/templates/assets/portal.css text eol=lf
+docs/migration/evidence/*/raw.jsonl text eol=lf

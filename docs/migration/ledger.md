@@ -114,3 +114,7 @@ The former name-keyed listing map discarded duplicate names and FILLER. Count qu
 ## STAGE1B-003 · First measurements
 
 Use the clean Windows aa5ed8b reference and its strict artifacts for the first dictionary measurements. Keep the unchanged checkout independent of newer harness and graph fixes. Freeze raw corpus hashes and normalized NIST hashes separately. Preserve unsupported outcomes, including missing copybooks. The secret seed is stored outside Git. Its digest alone cannot establish holdout success. Test-only psutil collects sampled process-tree metrics. Short-lived processes and peaks between samples can be missed. No nominal capacity or browser performance claim follows from a smoke run.
+
+## STAGE1B-004 · Measurement review
+
+Initial sets A and B included temporary setup and up to a polling interval of exit detection delay. A separate blocking wait now records child completion while resource sampling proceeds independently. This change justified repeating only the affected dictionary timings. CPU remains a sampled lower bound. Review found a duplicated run could pass a count-only check, so the two replacement archives are bound to distinct hashes and the registered measurement conditions. Replacing one set with the other is a regression case. See [reference results and review limits](reference.md). The limits are pending review. No Rust replacement was measured.
