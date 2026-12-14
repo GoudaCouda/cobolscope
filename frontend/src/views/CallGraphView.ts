@@ -113,9 +113,11 @@ function formatFieldChips(ids: string[] | undefined, emptyText: string): string 
     return `<span class="ngraph-empty-tag">${emptyText}</span>`;
   }
   return ids
-    .slice(0, 12)
-    .map((id) => `<span class="ngraph-dfg-tag">${escapeHtml(id.replace(/^[^_]+_L\d+_/, ""))}</span>`)
-    .join(" ") + (ids.length > 12 ? ` <span class="ngraph-empty-tag">+${ids.length - 12} more</span>` : "");
+    .map((id) => {
+      const name = id.replace(/^[^_]+_L\d+_/, "");
+      return `<button type="button" class="ngraph-dfg-tag" data-field="${escapeHtml(name)}" title="Highlight ${escapeHtml(name)} in COBOL source">${escapeHtml(name)}</button>`;
+    })
+    .join(" ");
 }
 
 export function createCallGraphView(options: CallGraphViewOptions): CallGraphView {
@@ -421,6 +423,23 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
         btn.addEventListener("click", () => {
           const routine = (btn as HTMLElement).dataset.routine;
           if (routine) selectRoutine(routine);
+        });
+      });
+      insp.querySelectorAll(".ngraph-dfg-tag[data-field]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const fieldName = (btn as HTMLElement).dataset.field;
+          if (!fieldName) return;
+          const pane = document.getElementById("ngraph-code-pane");
+          if (pane) pane.style.display = "flex";
+          cy?.resize();
+          if (graphCodeHost) {
+            graphCodeHost.switchTab("__MAIN__", {
+              startLine: d.start_line,
+              endLine: d.end_line || d.start_line,
+              badgeText: `[VAR] ${fieldName}`,
+              highlightField: fieldName,
+            });
+          }
         });
       });
       document.getElementById("ngraph-insp-code")?.addEventListener("click", () => {

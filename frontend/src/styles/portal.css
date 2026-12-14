@@ -1068,12 +1068,19 @@
     .ngraph-dfg-tag {
       display: inline-block;
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: 10px;
-      padding: 1px 5px;
+      font-size: 11px;
+      padding: 2px 6px;
       border-radius: 4px;
       background: #f1f5f9;
       color: #0f172a;
-      border: 1px solid #e2e8f0;
+      border: 1px solid #cbd5e1;
+      cursor: pointer;
+      transition: background 0.12s ease, border-color 0.12s ease;
+    }
+    .ngraph-dfg-tag:hover {
+      background: #ebf3fc;
+      border-color: #0056b3;
+      color: #0056b3;
     }
     .ngraph-empty-tag {
       color: var(--text-muted, #64748b);
