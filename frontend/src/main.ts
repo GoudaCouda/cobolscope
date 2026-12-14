@@ -17,7 +17,7 @@ import { createCodeViewer, formatCodeLineHtml } from "./views/CodeViewer";
 import { createConnectionsBar } from "./views/ConnectionsBar";
 import { createDataDictionaryView } from "./views/DataDictionaryView";
 import { createJclPipelineView } from "./views/JclPipelineView";
-import { createLiveWorkspace } from "./views/LiveWorkspace";
+import { createLiveWorkspace, type LiveWorkspaceController } from "./views/LiveWorkspace";
 import { createTabbedCodeHost } from "./views/TabbedCodeHost";
 import { mountSidebar } from "./views/Sidebar";
 import { createWasmWorkerPool } from "./wasm/workerPool";
@@ -70,6 +70,7 @@ export function bootstrapPortal(): void {
   let activeFrame: HTMLIFrameElement | null = contentFrame;
   let activeCallBindingsOverride: CallBinding[] | null = null;
   let datasetGeneration = 0;
+  let liveWorkspace: LiveWorkspaceController | null = null;
 
   const getProgramIds = () => new Set(store.getState().programs.map((p) => p.program_id));
 
@@ -176,7 +177,12 @@ export function bootstrapPortal(): void {
     return frame;
   }
 
-  function showErrorMessage(title: string, text: string, trace: string | null): void {
+  function showErrorMessage(
+    title: string,
+    text: string,
+    trace: string | null,
+    retryProgramId?: string,
+  ): void {
     hideAllViews();
     if (messageContainer) messageContainer.style.display = "flex";
     if (messageTitle) messageTitle.textContent = title;
@@ -188,6 +194,22 @@ export function bootstrapPortal(): void {
       } else {
         messageTrace.style.display = "none";
       }
+    }
+    const card = document.getElementById("message-card");
+    const existingBtn = document.getElementById("message-retry-btn");
+    if (existingBtn) existingBtn.remove();
+    if (card && retryProgramId && liveWorkspace?.isSandboxMode()) {
+      const btn = document.createElement("button");
+      btn.id = "message-retry-btn";
+      btn.type = "button";
+      btn.className = "btn-primary";
+      btn.style.marginTop = "14px";
+      btn.textContent = "Back to Manage Files to Fix & Retry →";
+      btn.onclick = () => {
+        store.switchArtifact("workspace");
+        liveWorkspace?.openProgramInEditor(retryProgramId);
+      };
+      card.appendChild(btn);
     }
   }
 
@@ -363,8 +385,11 @@ export function bootstrapPortal(): void {
           : "No specific error details reported by parser. Check copybook search paths (-I) or dialect syntax.";
       showErrorMessage(
         `Compilation / Parse Failure: ${prog.program_id}`,
-        `Native COBOL parser (cobol-rs) could not parse ${prog.program_id}. This usually occurs when referenced copybooks are not in the copybook search paths (-I) or dialect syntax differs.`,
-        errDetail
+        liveWorkspace?.isSandboxMode()
+          ? `Could not parse ${prog.program_id}. Open Manage Files to inspect the source, add any missing copybooks, and retry.`
+          : `Native COBOL parser (cobol-rs) could not parse ${prog.program_id}. This usually occurs when referenced copybooks are not in the copybook search paths (-I) or dialect syntax differs.`,
+        errDetail,
+        prog.program_id,
       );
       if (openTabBtn) openTabBtn.style.display = "none";
       return;
@@ -606,6 +631,11 @@ export function bootstrapPortal(): void {
   win.navBack = () => store.navBack();
   win.navForward = () => store.navForward();
   win.selectProgram = (pid: string, tab?: ProgramArtifactType | null) => {
+    if (!tab && store.getState().activeArtifactType === "workspace" && liveWorkspace?.isSandboxMode()) {
+      liveWorkspace.openProgramInEditor(pid);
+      sidebar.collapse();
+      return;
+    }
     store.selectProgram(pid, tab || null);
     sidebar.collapse();
   };
@@ -633,7 +663,7 @@ export function bootstrapPortal(): void {
 
   if (demoControlsEl && liveDrawerEl) {
     const workerPool = createWasmWorkerPool();
-    createLiveWorkspace({
+    liveWorkspace = createLiveWorkspace({
       toggleHostEl: demoControlsEl,
       drawerHostEl: liveDrawerEl,
       unitLoader,

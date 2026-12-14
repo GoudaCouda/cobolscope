@@ -39,6 +39,7 @@ interface CyInstance {
   add: (elements: Record<string, unknown>[]) => void;
   resize: () => void;
   fit: (eles?: unknown, padding?: number) => void;
+  zoom: (level?: number) => number;
   center: (eles?: unknown) => void;
   layout: (opts: Record<string, unknown>) => { run: () => void };
   nodes: () => CyCollection;
@@ -326,10 +327,18 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
     }
     try {
       cy.layout(opts).run();
-      cy.fit(undefined, 32);
+      cy.fit(undefined, 40);
+      if (typeof cy.zoom === "function" && cy.zoom() > 1.15) {
+        cy.zoom(1.15);
+        cy.center();
+      }
     } catch {
       cy.layout({ name: "breadthfirst", directed: true, padding: 28, animate: false }).run();
-      cy.fit(undefined, 32);
+      cy.fit(undefined, 40);
+      if (typeof cy.zoom === "function" && cy.zoom() > 1.15) {
+        cy.zoom(1.15);
+        cy.center();
+      }
     }
   }
 

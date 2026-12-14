@@ -469,7 +469,7 @@ export function createLiveWorkspaceState(options: LiveWorkspaceStateOptions) {
       callBindings: [...sandboxCallBindings],
       activeProgramId: lastSandboxProgramId,
       isSandbox: true,
-      openPortal: sandboxPrograms.length > 0,
+      openPortal: getParsedProgramCount() > 0,
     });
   }
 
@@ -484,6 +484,24 @@ export function createLiveWorkspaceState(options: LiveWorkspaceStateOptions) {
       callBindings: [...(manifest.portfolio?.call_bindings || [])],
       isSandbox: false,
     });
+  }
+
+  function getParsedProgramCount(): number {
+    return sandboxPrograms.filter((p) => p.status !== "FAILED").length;
+  }
+
+  function getProgramSourceById(programId: string): { name: string; content: string } | null {
+    const upper = programId.toUpperCase();
+    for (const [name, content] of sandboxCobolSources.entries()) {
+      if (deriveProgramStem(name) === upper) {
+        return { name, content };
+      }
+    }
+    const unit = sandboxUnits.get(`program:${programId}`);
+    if (unit && typeof unit.source === "string") {
+      return { name: `${programId}.cbl`, content: unit.source };
+    }
+    return null;
   }
 
   return {
@@ -503,6 +521,7 @@ export function createLiveWorkspaceState(options: LiveWorkspaceStateOptions) {
       activeFileKind = kind;
     },
     getCobolSources: () => sandboxCobolSources,
+    getProgramSourceById,
     getCopybooks: () => sandboxCopybooks,
     setCopybook: (name: string, content: string) => {
       sandboxCopybooks[name] = content;
@@ -511,8 +530,7 @@ export function createLiveWorkspaceState(options: LiveWorkspaceStateOptions) {
       sandboxCobolSources.set(name, content);
     },
     hasPrograms: () => sandboxPrograms.length > 0,
-    getParsedProgramCount: () =>
-      sandboxPrograms.filter((p) => p.status !== "FAILED").length,
+    getParsedProgramCount,
     parseSingleSource,
     runBatchOverMap,
     handleUploadedFiles,

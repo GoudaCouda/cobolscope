@@ -22,6 +22,7 @@ export interface LiveWorkspaceController {
   isSandboxMode: () => boolean;
   enterSandbox: () => Promise<void>;
   exitSandbox: () => void;
+  openProgramInEditor: (programId: string) => void;
   destroy: () => void;
 }
 
@@ -58,6 +59,7 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
       isSandboxMode: () => false,
       enterSandbox: async () => {},
       exitSandbox: () => {},
+      openProgramInEditor: () => {},
       destroy: () => {},
     };
   }
@@ -81,6 +83,7 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
   let continueBtn: HTMLButtonElement | null = null;
   let filesBarEl: HTMLElement | null = null;
   let editorPaneEl: HTMLElement | null = null;
+  let editorBadgeEl: HTMLElement | null = null;
   let toggleEditorBtn: HTMLButtonElement | null = null;
   let fileInputEl: HTMLInputElement | null = null;
   let folderInputEl: HTMLInputElement | null = null;
@@ -101,7 +104,18 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
 
     const item = document.createElement("div");
     item.className = `live-log-entry is-${level}`;
-    item.textContent = `[${stamp}] ${message}`;
+    if (level === "err" && message.includes(" -> ")) {
+      const splitIdx = message.indexOf(" -> ");
+      const titleEl = document.createElement("div");
+      titleEl.className = "live-log-err-title";
+      titleEl.textContent = `[${stamp}] ${message.slice(0, splitIdx)}`;
+      const detailEl = document.createElement("pre");
+      detailEl.className = "live-log-err-detail";
+      detailEl.textContent = message.slice(splitIdx + 4);
+      item.append(titleEl, detailEl);
+    } else {
+      item.textContent = `[${stamp}] ${message}`;
+    }
     logListEl.appendChild(item);
     while (logListEl.childElementCount > 200 && logListEl.firstElementChild) {
       logListEl.removeChild(logListEl.firstElementChild);
@@ -168,6 +182,7 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
   function openEditorWithFile(name: string, content: string, kind: "cobol" | "copybook"): void {
     state.setActiveFile(name, kind);
     if (editorPaneEl) editorPaneEl.hidden = false;
+    if (editorBadgeEl) editorBadgeEl.textContent = name;
     if (toggleEditorBtn) toggleEditorBtn.textContent = "Hide Editor";
     suppressEditorChange = true;
     try {
@@ -176,6 +191,17 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
       suppressEditorChange = false;
     }
     renderFilesBar();
+  }
+
+  function openProgramInEditor(programId: string): void {
+    const found = state.getProgramSourceById(programId);
+    if (found) {
+      openEditorWithFile(found.name, found.content, "cobol");
+    } else {
+      if (editorPaneEl) editorPaneEl.hidden = false;
+      if (editorBadgeEl) editorBadgeEl.textContent = `${programId}.cbl`;
+      if (toggleEditorBtn) toggleEditorBtn.textContent = "Hide Editor";
+    }
   }
 
   const state = createLiveWorkspaceState({
@@ -316,14 +342,14 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
 
     runAllBtn = document.createElement("button");
     runAllBtn.type = "button";
-    runAllBtn.className = "tab-btn";
+    runAllBtn.className = "btn-secondary";
     runAllBtn.textContent = "Re-parse All";
     runAllBtn.hidden = true;
     runAllBtn.onclick = reparseCurrentFiles;
 
     downloadZipBtn = document.createElement("button");
     downloadZipBtn.type = "button";
-    downloadZipBtn.className = "tab-btn live-download-btn";
+    downloadZipBtn.className = "btn-primary";
     downloadZipBtn.textContent = "Download Portal (.zip)";
     downloadZipBtn.disabled = true;
     downloadZipBtn.onclick = () => {
@@ -342,10 +368,22 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
     editorPaneEl = editorPane;
 
     const editorBar = document.createElement("div");
-    editorBar.className = "live-editor-bar";
+    editorBar.className = "ndict-code-header";
+
+    editorBadgeEl = document.createElement("span");
+    editorBadgeEl.className = "ndict-code-badge";
+    editorBadgeEl.textContent = state.getActiveSourceName();
+
+    const editorBarActions = document.createElement("div");
+    editorBarActions.style.display = "flex";
+    editorBarActions.style.gap = "6px";
+    editorBarActions.style.alignItems = "center";
+
     const runFileBtn = document.createElement("button");
     runFileBtn.type = "button";
-    runFileBtn.className = "live-try-cta live-continue-btn";
+    runFileBtn.className = "btn-primary";
+    runFileBtn.style.padding = "3px 10px";
+    runFileBtn.style.fontSize = "11px";
     runFileBtn.textContent = "Parse & Generate Docs";
     runFileBtn.onclick = () => {
       if (!state.isSandboxActive() || !editorViewer) return;
@@ -362,7 +400,20 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
         void state.parseSingleSource(src, name);
       }
     };
-    editorBar.appendChild(runFileBtn);
+
+    const closeEditorBtn = document.createElement("button");
+    closeEditorBtn.type = "button";
+    closeEditorBtn.className = "btn-secondary";
+    closeEditorBtn.style.padding = "2px 8px";
+    closeEditorBtn.style.fontSize = "11px";
+    closeEditorBtn.textContent = "Close";
+    closeEditorBtn.onclick = () => {
+      if (editorPaneEl) editorPaneEl.hidden = true;
+      if (toggleEditorBtn) toggleEditorBtn.textContent = "Paste / Write COBOL";
+    };
+
+    editorBarActions.append(runFileBtn, closeEditorBtn);
+    editorBar.append(editorBadgeEl, editorBarActions);
 
     const editorHost = document.createElement("div");
     editorHost.className = "live-editor-host";
@@ -427,24 +478,27 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
 
     const pickFilesBtn = document.createElement("button");
     pickFilesBtn.type = "button";
-    pickFilesBtn.className = "tab-btn";
+    pickFilesBtn.className = "btn-secondary";
     pickFilesBtn.textContent = "Upload Files";
     pickFilesBtn.onclick = () => fileInputEl?.click();
 
     const pickFolderBtn = document.createElement("button");
     pickFolderBtn.type = "button";
-    pickFolderBtn.className = "tab-btn";
+    pickFolderBtn.className = "btn-secondary";
     pickFolderBtn.textContent = "Upload Folder";
     pickFolderBtn.onclick = () => folderInputEl?.click();
 
     toggleEditorBtn = document.createElement("button");
     toggleEditorBtn.type = "button";
-    toggleEditorBtn.className = "tab-btn";
+    toggleEditorBtn.className = "btn-secondary";
     toggleEditorBtn.textContent = "Paste / Write COBOL";
     toggleEditorBtn.onclick = () => {
       if (!editorPaneEl || !toggleEditorBtn) return;
       const show = editorPaneEl.hidden;
       editorPaneEl.hidden = !show;
+      if (show && editorBadgeEl) {
+        editorBadgeEl.textContent = state.getActiveSourceName();
+      }
       toggleEditorBtn.textContent = show ? "Hide Editor" : "Paste / Write COBOL";
     };
 
@@ -560,6 +614,7 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
     isSandboxMode: state.isSandboxActive,
     enterSandbox,
     exitSandbox,
+    openProgramInEditor,
     destroy,
   };
 }
