@@ -135,8 +135,10 @@ pub fn generate(
         // Program IDs are user input. Keep them out of filesystem paths.
         let url = format!("data/{i}.js");
         let mut out = BufWriter::new(fs::File::create_new(output.join(&url))?);
-        let graph = graphs.then(|| graph::build(&program));
-        dictionary::with_dictionary(&program, &source, hide_fillers, |dict, bytes| {
+        let mut resolved = crate::references::resolve(&program, graphs);
+        let graph =
+            graphs.then(|| graph::with_access(&program, std::mem::take(&mut resolved.by_routine)));
+        dictionary::with_dictionary(&program, &source, hide_fillers, &resolved, |dict, bytes| {
             write_unit(
                 &mut out,
                 &program,

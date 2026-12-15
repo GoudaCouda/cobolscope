@@ -53,7 +53,7 @@ pub fn paragraph_locations(program: &ProgramAsg) -> BTreeMap<String, Span> {
         .iter()
         .map(|s| (&s.name, &s.location))
         .chain(procedure.paragraphs.iter().map(|p| (&p.name, &p.location)));
-    locations
+    let mut spans: BTreeMap<_, _> = locations
         .map(|(name, loc)| {
             (
                 name.to_ascii_uppercase(),
@@ -63,5 +63,18 @@ pub fn paragraph_locations(program: &ProgramAsg) -> BTreeMap<String, Span> {
                 },
             )
         })
-        .collect()
+        .collect();
+    if let (Some(first), Some(last)) = (
+        procedure.top_level_statements.first(),
+        procedure.top_level_statements.last(),
+    ) {
+        spans.insert(
+            "(PROCEDURE ENTRY)".into(),
+            Span {
+                start_line: first.location.start_line,
+                end_line: last.location.end_line,
+            },
+        );
+    }
+    spans
 }

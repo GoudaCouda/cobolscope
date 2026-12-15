@@ -2,12 +2,22 @@
 // statements as JSON values. Keep that API detail out of dictionary formatting.
 use cobol_rs::asg::{
     data_extractor::{DataFieldIr as Field, ExtractedDataDivision},
-    procedure::ProcedureDivisionAsg,
+    procedure::{ParagraphAsg, ProcedureDivisionAsg},
     procedure_extractor::extract_procedure_division,
 };
+use serde::Serialize;
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
+#[derive(Default, Serialize)]
+pub struct Access {
+    pub source_field_ids: BTreeSet<String>,
+    pub target_field_ids: BTreeSet<String>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub sql_host_ids: BTreeSet<String>,
+}
+
+pub type ByRoutine = HashMap<(usize, String), Access>;
 pub type Index = HashMap<String, Vec<String>>;
 type Fields<'a> = HashMap<&'a str, &'a Field>;
 
@@ -96,11 +106,12 @@ fn collect<'a>(
     fields: &Fields<'a>,
     used: &mut HashSet<&'a str>,
     hosts: &mut Vec<&'a str>,
+    mut access: Option<&mut Access>,
 ) {
     match node {
         Value::Array(items) => {
             for item in items {
-                collect(item, fields, used, hosts);
+                collect(item, fields, used, hosts, access.as_deref_mut());
             }
         }
         Value::Object(object) => {
@@ -108,6 +119,14 @@ fn collect<'a>(
                 if let Some(text) = node["rawPayload"].as_str() {
                     hosts.extend(sql_hosts(text));
                 }
+            }
+            if let Some(roles) = &mut access {
+                roles
+                    .source_field_ids
+                    .extend(ids(&node["sourceFieldIds"]).map(str::to_owned));
+                roles
+                    .target_field_ids
+                    .extend(ids(&node["targetFieldIds"]).map(str::to_owned));
             }
             used.extend(ids(&node["sourceFieldIds"]));
             used.extend(ids(&node["targetFieldIds"]));
@@ -120,7 +139,7 @@ fn collect<'a>(
             }
             for value in object.values() {
                 if value.is_array() || value.is_object() {
-                    collect(value, fields, used, hosts);
+                    collect(value, fields, used, hosts, access.as_deref_mut());
                 }
             }
         }
@@ -128,7 +147,38 @@ fn collect<'a>(
     }
 }
 
-pub fn build(procedure: &ProcedureDivisionAsg, data: &ExtractedDataDivision) -> Index {
+pub struct Resolved<'a> {
+    pub primary: &'a str,
+    pub data: ExtractedDataDivision,
+    pub by_field: Index,
+    pub by_routine: ByRoutine,
+}
+
+pub fn resolve(program: &cobol_rs::ProgramAsg, include_roles: bool) -> Resolved<'_> {
+    let primary = std::path::Path::new(&program.source_map.primary_source_file)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+    let data = cobol_rs::asg::data_extractor::extract_data_division(&program.data, primary);
+    let mut by_routine = ByRoutine::new();
+    let by_field = build(
+        &program.procedure,
+        &data,
+        include_roles.then_some(&mut by_routine),
+    );
+    Resolved {
+        primary,
+        data,
+        by_field,
+        by_routine,
+    }
+}
+
+fn build(
+    procedure: &ProcedureDivisionAsg,
+    data: &ExtractedDataDivision,
+    mut routines: Option<&mut ByRoutine>,
+) -> Index {
     let resolved = extract_procedure_division(procedure, data);
     let mut fields = Fields::new();
     for (_, _, roots) in &data.file_section {
@@ -140,7 +190,26 @@ pub fn build(procedure: &ProcedureDivisionAsg, data: &ExtractedDataDivision) -> 
 
     let mut index = Index::new();
     let mut sql_refs = Vec::new();
-    for block in resolved.paragraphs.iter().chain(&resolved.sections) {
+    // The public extractor only emits named blocks. Give the entry statements
+    // their own paragraph without changing the program or cloning its other routines.
+    let entry = procedure.top_level_statements.first().map(|stmt| {
+        let wrapper = ProcedureDivisionAsg {
+            paragraphs: vec![ParagraphAsg {
+                name: "(procedure entry)".into(),
+                location: stmt.location.clone(),
+                section_parent: None,
+                statements: procedure.top_level_statements.clone(),
+            }],
+            ..Default::default()
+        };
+        extract_procedure_division(&wrapper, data)
+    });
+    for block in resolved
+        .paragraphs
+        .iter()
+        .chain(&resolved.sections)
+        .chain(entry.iter().flat_map(|e| &e.paragraphs))
+    {
         let name = block["name"].as_str().unwrap_or_default().trim();
         let label = match block["sectionParent"].as_str().map(str::trim) {
             Some(section) if !section.is_empty() && !section.eq_ignore_ascii_case(name) => {
@@ -150,10 +219,23 @@ pub fn build(procedure: &ProcedureDivisionAsg, data: &ExtractedDataDivision) -> 
         };
         let mut used = HashSet::new();
         let mut hosts = Vec::new();
-        collect(&block["statements"], &fields, &mut used, &mut hosts);
+        let line = block["location"]["startLine"].as_u64().unwrap_or_default() as usize;
+        let mut access = routines
+            .as_deref_mut()
+            .map(|map| map.entry((line, name.to_ascii_uppercase())).or_default());
+        collect(
+            &block["statements"],
+            &fields,
+            &mut used,
+            &mut hosts,
+            access.as_deref_mut(),
+        );
         for host in hosts {
             let chain: Vec<_> = host.rsplit('.').collect();
             if let Some(symbol) = data.symbol_table.resolve(&chain) {
+                if let Some(roles) = &mut access {
+                    roles.sql_host_ids.insert(symbol.field_id.clone());
+                }
                 sql_refs.push((symbol.field_id, label.clone()));
             }
         }

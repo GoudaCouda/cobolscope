@@ -1,8 +1,5 @@
 use crate::references;
-use cobol_rs::{
-    asg::data_extractor::{extract_data_division, DataFieldIr as Field},
-    ProgramAsg,
-};
+use cobol_rs::{asg::data_extractor::DataFieldIr as Field, ProgramAsg};
 use serde::Serialize;
 use std::{collections::HashMap, io::Write, path::Path};
 
@@ -270,6 +267,7 @@ pub fn write(
         program,
         source,
         hide_fillers,
+        &references::resolve(program, false),
         |dict, ws_bytes| match format {
             crate::DictionaryFormat::Json => Ok(serde_json::to_writer_pretty(out, dict)?),
             crate::DictionaryFormat::Html => {
@@ -283,22 +281,18 @@ pub fn with_dictionary(
     program: &ProgramAsg,
     source: &str,
     hide_fillers: bool,
+    resolved: &references::Resolved<'_>,
     render: impl FnOnce(&Dictionary<'_>, i64) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
-    let primary = Path::new(&program.source_map.primary_source_file)
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or_default();
-    let data = extract_data_division(&program.data, primary);
-    let references = references::build(&program.procedure, &data);
+    let data = &resolved.data;
     let mut layout = Layout {
         dictionary: Dictionary {
             program_id: &program.program_id,
             fields: Vec::new(),
         },
-        primary,
+        primary: resolved.primary,
         copies: copy_lines(source),
-        references: &references,
+        references: &resolved.by_field,
         hide_fillers,
         parents: vec![],
         overlays: vec![],

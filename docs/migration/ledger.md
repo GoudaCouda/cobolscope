@@ -1,5 +1,19 @@
 # Migration ledger
 
+## Remaining work by workflow
+
+The [reference inventory](inventory.json) covers every tracked Python file at the field-navigation integration, 56 CLI flags and 16 artifact categories. Keep its original dispositions intact. This map groups remaining responsibilities by the user outcome that warrants integration testing. Legacy formats and experimental features still need a keep, replace or retire decision before removing their Python implementation.
+
+| Workflow | Existing native coverage and remaining Python responsibilities | Evidence at integration |
+| --- | --- | --- |
+| Inspect a program | Rust provides layout, direct routine links, reachability and local flow. Resolve remaining parser ambiguities, copybook locations and expanded source tabs, derived field impacts, condition names, error and termination rules, dynamic target heuristics, complexity, grouped blocks, clustering and clones. Keep grammar and symbol resolution in cobol-rs, analysis in CobolScope and rendering in TS. | Qualified and ambiguous fixtures, independent control paths, layout oracle, source and field round trips |
+| Export and share a team portal | Native JSON, HTML and script-loaded units exist. Review raw IR, graph and transition exports, Markdown, CSV, reconstructed copybooks, XLSX, SVG and DOT. Complete offline ZIP, asset modes, public demo and SEO packaging where retained. | Compare artifact contents and open extracted output offline |
+| Generate and refresh a portfolio | Native recursive generation and literal links exist. Address CLI defaults and diagnostics, rules configuration, progress, partial failures, parallelism, cache invalidation, source and dependency changes. | Cold, warm and edited inputs, clean rebuild equality, equivalent-work timings |
+| Trace impact across programs | Review argument and linkage mapping, shared copybooks, DB2 and Adabas, records, datastore lineage, impact reports and experimental JCL parsing, job graphs, utilities and dataset flows together. No enterprise UI commitment. | Hand-labelled caller, dataset and datastore paths with negative cases |
+| Install and run without Python | Replace Python packaging and parser runner, keep the verified revision shared with optional WASM, review browser feature limits, build scripts, release validation and screenshot tooling. Retain the frozen Python oracle independently of the shipped runtime. | Clean native install, local generation without Python or WASM, optional browser build on the same pin |
+
+Use focused tests while editing. Run the relevant end-to-end comparisons and full repository checks at an integrated workflow boundary. Record intentional changes here. Leave the benchmark definitions and independent oracles intact.
+
 ## STAGE1A-001 · Implicit parser selection
 
 | Field | Record |
@@ -216,3 +230,11 @@ Compared with the Python view, individual statements replace grouped basic block
 The first run changed INQCUST's continuation at line 250 to the loop retest instead of line 255 after the PERFORM. Separating the next instruction from the source continuation fixed this and a regression covers it. Comparing every graph after removing only the new flow field now matches the prior 20 graphs. All 2,740 branch destinations across 2,620 instructions in 242 routines passed structural checks. Hand-labelled tests cover terminal paths, IF, EVALUATE, READ AT END, computed jumps and both kinds of loop. Structural checks alone cannot establish the correctness of every destination.
 
 Bank of Z program scripts grew from 3,195,677 to 3,375,358 bytes (5.6%) with graph output enabled. This is an artifact size comparison, not a timing result. No benchmark workloads or thresholds changed. Chromium, Firefox and WebKit opened the XFRFUN chart offline and verified the two targets of the line 289 condition at lines 290 and 296, then opened the linear A999 view. Chromium repeated this after correcting the INQCUST continuation.
+
+## STAGE2-010 · Inspect fields across a program
+
+Rust uses one resolved data division for the portal dictionary and routine roles. The graph lists direct parser source and target IDs from nested statements, including possible mutations through reference arguments. The dictionary retains its broader projection of overlapping storage for group moves. A projected leaf is not necessarily a named operand. SQL hosts have a separate list with unknown direction. No inferred SQL writes, CICS directions or cross-program mutation guarantees follow.
+
+The public parser extractor omits procedure statements preceding the first named block. The adapter supplies just those statements as a temporary paragraph to the same extractor. This adds previously missing dictionary references to (procedure entry) and makes the entry navigable. Named routines use their source start line and name for matching. Repeated names on one mapped source line can still collide. The pinned symbol resolver can fall back to the first declaration. The portal flags repeated visible field names for review, including qualified references. This warning cannot detect every unresolved qualifier. Keep general symbol resolution in cobol-rs.
+
+The TS inspector uses dictionary IDs to select qualified rows. Where-used navigation now selects the routine when its guarded view finishes mounting, replacing a fixed delay. Fields without a visible row retain source highlighting. The 20 Bank of Z units have 773 read, 1,052 possible write and 257 SQL host links. All resolve to rows with matching reverse references. Removing just these role lists recovers the previous unit payloads. This checks consistency, not direction. Hand-labelled cases check both WS-CODE declarations, nested reads, a MOVE before a named routine and quoted SQL text. Chromium opened DFHCOMMAREA.COMM-AMT from XFRFUN A010 offline and returned via the PREMIERE reference. The dictionary test covers a duplicate leaf beyond row 250.

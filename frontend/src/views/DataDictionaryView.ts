@@ -14,7 +14,8 @@ export interface DataDictionaryView {
     container: HTMLElement,
     payload: DataDictionaryPayload,
     sourceText: string,
-    copybookSources?: Record<string, string>
+    copybookSources?: Record<string, string>,
+    fieldId?: string
   ) => void;
 }
 
@@ -58,7 +59,7 @@ export function createDataDictionaryView(
   let currentRows: DictionaryRow[] = [];
   let filteredRows: DictionaryRow[] = [];
   let codeHost: TabbedCodeHost | null = null;
-  let activeRowIdx = -1;
+  let activeRow: DictionaryRow | undefined;
   let renderLimit = INITIAL_ROW_LIMIT;
 
   function buildShell(container: HTMLElement): void {
@@ -282,7 +283,7 @@ export function createDataDictionaryView(
     });
   }
 
-  function applyFilter(): void {
+  function applyFilter(selected?: DictionaryRow): void {
     const searchEl = document.getElementById("ndict-search") as HTMLInputElement | null;
     const secEl = document.getElementById("ndict-section") as HTMLSelectElement | null;
     const typeEl = document.getElementById("ndict-type") as HTMLSelectElement | null;
@@ -298,6 +299,10 @@ export function createDataDictionaryView(
       return hay.includes(q);
     });
 
+    if (selected) {
+      activeRow = selected;
+      renderLimit = Math.max(renderLimit, filteredRows.indexOf(selected) + 1);
+    }
     const recBar = document.getElementById("ndict-record-bar");
     const recTitle = document.getElementById("ndict-record-title");
     const recMeta = document.getElementById("ndict-record-meta");
@@ -347,7 +352,7 @@ export function createDataDictionaryView(
     `;
   }
 
-  function buildRowEl(r: DictionaryRow, idx: number): HTMLTableRowElement {
+  function buildRowEl(r: DictionaryRow): HTMLTableRowElement {
     const tr = document.createElement("tr");
     const isGrp = Boolean(r.has_children);
     const classes = [r.level === 1 ? "ndict-row-root" : isGrp ? "ndict-row-group" : "ndict-row-leaf"];
@@ -355,7 +360,7 @@ export function createDataDictionaryView(
     if (r.is_filler) classes.push("ndict-filler-row");
     if (r.in_redefines) classes.push("ndict-redef-member");
     if (r.is_redefines_root) classes.push("ndict-redef-root");
-    if (idx === activeRowIdx) classes.push("active");
+    if (r === activeRow) classes.push("active");
     tr.className = classes.join(" ");
 
     const startPos = r.start_pos ?? 0;
@@ -423,7 +428,7 @@ export function createDataDictionaryView(
         openCodeForRow(r, usageLine, `[USED IN ${para}] L${usageLine}`, usageLine, "__MAIN__");
         return;
       }
-      activeRowIdx = idx;
+      activeRow = r;
       if (r.is_from_copybook) {
         const cpyKey = r.source_file || "";
         if (cpyKey && codeHost?.hasTabSource(cpyKey)) {
@@ -459,7 +464,7 @@ export function createDataDictionaryView(
     if (!tbody) return;
     const visible = filteredRows.slice(0, renderLimit);
     const frag = document.createDocumentFragment();
-    visible.forEach((r, idx) => frag.appendChild(buildRowEl(r, idx)));
+    visible.forEach(r => frag.appendChild(buildRowEl(r)));
     if (filteredRows.length > visible.length) {
       const moreTr = document.createElement("tr");
       const td = document.createElement("td");
@@ -511,13 +516,13 @@ export function createDataDictionaryView(
   }
 
   return {
-    mount(container, payload, sourceText, copybookSources = {}) {
+    mount(container, payload, sourceText, copybookSources = {}, fieldId) {
       if (!container || !payload) return;
       buildShell(container);
       currentPayload = payload;
       currentSource = sourceText || "";
       currentRows = payload.dictionary_rows || [];
-      activeRowIdx = -1;
+      activeRow = undefined;
       renderLimit = INITIAL_ROW_LIMIT;
 
       codeHost?.setSources({
@@ -557,8 +562,12 @@ export function createDataDictionaryView(
       }
 
       const searchEl = document.getElementById("ndict-search") as HTMLInputElement | null;
-      if (searchEl) searchEl.value = "";
-      applyFilter();
+      const selected = fieldId ? currentRows.find(r => r.id === fieldId) : undefined;
+      if (searchEl) searchEl.value = selected?.qualified_name || selected?.name || "";
+      applyFilter(selected);
+      if (selected) {
+        document.querySelector("#ndict-tbody tr.active")?.scrollIntoView?.({ block: "center" });
+      }
     },
   };
 }

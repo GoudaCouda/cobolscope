@@ -110,7 +110,13 @@ export function bootstrapPortal(): void {
     },
   });
 
+  let pendingField: string | undefined;
+  let pendingRoutine: string | undefined;
   const callGraphView = createCallGraphView({
+    onSelectField: id => {
+      pendingField = id;
+      store.switchArtifact("data_dictionary");
+    },
     getProgramIds,
     onSelectProgram: (pid) => {
       store.selectProgram(pid);
@@ -266,6 +272,10 @@ export function bootstrapPortal(): void {
   }
 
   function renderActiveProgram(prog: ProgramEntry): void {
+    // Capture the destination in this guarded mount, even for a delayed unit load.
+    const field = pendingField;
+    const routine = pendingRoutine;
+    pendingField = pendingRoutine = undefined;
     if (tabGraph) tabGraph.textContent = "Call Graph";
     if (tabDict) tabDict.textContent = "Data Dictionary";
     if (tabSource) tabSource.textContent = "Source Code";
@@ -332,7 +342,11 @@ export function bootstrapPortal(): void {
             payload.call_graph,
             payload.source || "",
             payload.copybook_sources || {},
+            payload.data_dictionary?.dictionary_rows,
           );
+          if (ok && routine && !callGraphView.selectRoutine(routine)) {
+            callGraphView.selectRoutine(routine.split(" > ").at(-1)!);
+          }
           if (!ok) shell.hideAllViews();
           return ok;
         },
@@ -354,6 +368,7 @@ export function bootstrapPortal(): void {
             dictionaryPayload(payload.data_dictionary),
             payload.source || "",
             payload.copybook_sources || {},
+            field,
           );
           return true;
         },
@@ -438,14 +453,10 @@ export function bootstrapPortal(): void {
     }
   }
 
-  function handleJumpToRoutine(routine: string, _section?: string): void {
+  function handleJumpToRoutine(routine: string, section?: string): void {
     if (!routine) return;
+    pendingRoutine = section ? `${section} > ${routine}` : routine;
     store.switchArtifact("call_graph");
-    if (callGraphView.isAvailable()) {
-      window.setTimeout(() => {
-        callGraphView.selectRoutine(routine);
-      }, 60);
-    }
   }
 
   if (sidebarSplitter && portalSidebar) {

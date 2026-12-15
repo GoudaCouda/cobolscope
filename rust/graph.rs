@@ -34,6 +34,8 @@ pub struct Node {
     pub node_type: profile::Role,
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub io_summary: std::collections::BTreeMap<&'static str, usize>,
+    #[serde(flatten)]
+    pub access: crate::references::Access,
     pub calls: Vec<Call>,
     pub external_calls: Vec<String>,
     pub successors: Vec<String>,
@@ -323,6 +325,13 @@ impl Symbols {
 }
 
 pub fn build(program: &ProgramAsg) -> Graph {
+    with_access(
+        program,
+        crate::references::resolve(program, true).by_routine,
+    )
+}
+
+pub fn with_access(program: &ProgramAsg, mut access: crate::references::ByRoutine) -> Graph {
     let routines = routines(&program.procedure);
     let symbols = Symbols::new(&routines);
     let (analysis, charts) = flow::analyze(&routines, &symbols);
@@ -352,6 +361,7 @@ pub fn build(program: &ProgramAsg) -> Graph {
         let is_entry = i == 0 && !r.declarative;
         nodes.push(Node {
             id: sites.source.clone(),
+            access: access.remove(&(r.start, name.clone())).unwrap_or_default(),
             name,
             label,
             section: r.section.map(str::to_owned),
@@ -364,6 +374,7 @@ pub fn build(program: &ProgramAsg) -> Graph {
             reachability: analysis.status(i, r.declarative),
             statement_count: sites.count,
             flow,
+
             calls: sites.calls,
             external_calls,
             successors: vec![],

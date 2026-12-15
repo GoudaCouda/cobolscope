@@ -1,4 +1,4 @@
-import type { CallGraphPayload, ParagraphLocation, ProcedureTransfer } from "../types/portal";
+import type { CallGraphPayload, DictionaryRow, ParagraphLocation, ProcedureTransfer } from "../types/portal";
 import { escapeHtml } from "../utils/html";
 import { openLevel3FlowchartModal, type LinearStatement } from "./Level3FlowchartModal";
 import { createTabbedCodeHost, type TabbedCodeHost } from "./TabbedCodeHost";
@@ -34,6 +34,7 @@ interface CyNodeData {
   transfers?: string[];
   called_by?: string[];
   successors?: string[];
+  sql_host_ids?: string[];
   source_field_ids?: string[];
   target_field_ids?: string[];
   is_cfg_eligible?: boolean;
@@ -117,6 +118,7 @@ interface CyInstance {
 type CyFactory = (opts: Record<string, unknown>) => CyInstance;
 
 export interface CallGraphViewOptions {
+  onSelectField?: (id: string) => void;
   getProgramIds: () => Set<string>;
   onSelectProgram: (progId: string) => void;
 }
@@ -127,7 +129,8 @@ export interface CallGraphView {
     container: HTMLElement,
     payload: CallGraphPayload,
     sourceText: string,
-    copybookSources?: Record<string, string>
+    copybookSources?: Record<string, string>,
+    fields?: DictionaryRow[]
   ) => boolean;
   selectRoutine: (routineName: string) => boolean;
   toggleCodePane: () => void;
@@ -155,23 +158,29 @@ function formatRoutineLabel(ele: { data: () => CyNodeData }): string {
   return lines.join("\n");
 }
 
-function formatFieldChips(ids: string[] | undefined, emptyText: string): string {
-  if (!Array.isArray(ids) || ids.length === 0) {
-    return `<span class="ngraph-empty-tag">${emptyText}</span>`;
-  }
-  return ids
-    .map((id) => {
-      const name = id.replace(/^[^_]+_L\d+_/, "");
-      return `<button type="button" class="ngraph-dfg-tag" data-field="${escapeHtml(name)}" title="Highlight ${escapeHtml(name)} in COBOL source">${escapeHtml(name)}</button>`;
-    })
-    .join(" ");
-}
-
 export function createCallGraphView(options: CallGraphViewOptions): CallGraphView {
   let cy: CyInstance | null = null;
   let graphCodeHost: TabbedCodeHost | null = null;
   let currentEngine = "dagre";
   let sourceLines: string[] = [];
+
+  const fieldRows = new Map<string, DictionaryRow>();
+  const repeatedNames = new Set<string>();
+
+  function formatFieldChips(ids: string[] = []): string {
+    if (!ids.length) return '<span class="ngraph-empty-tag">None recorded</span>';
+    return ids.map(id => {
+      const row = fieldRows.get(id);
+      if (row && options.onSelectField) {
+        const label = row.qualified_name || row.name || id;
+        const duplicate = repeatedNames.has(row.name || "");
+        const hint = duplicate ? "Repeated name. Verify the qualifier in source." : "Open dictionary field";
+        return `<button type="button" class="ngraph-dfg-tag" data-field-id="${escapeHtml(id)}" title="${hint}">${escapeHtml(label)}${duplicate ? " ?" : ""}</button>`;
+      }
+      const name = id.replace(/^[^_]+_L\d+_/, "");
+      return `<button type="button" class="ngraph-dfg-tag" data-field="${escapeHtml(name)}" title="Highlight in COBOL source">${escapeHtml(name)}</button>`;
+    }).join(" ");
+  }
 
   function buildShell(container: HTMLElement): void {
     if (container.dataset.initialized === "1") return;
@@ -536,10 +545,14 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
         <div class="ngraph-insp-sec"><span class="ngraph-insp-lbl">Invoked By</span><div class="ngraph-insp-tags">${callerTags}</div></div>
         <div class="ngraph-insp-sec"><span class="ngraph-insp-lbl">Calls</span><div class="ngraph-insp-tags">${succTags}</div></div>
         ${siteDetails}
-        ${d.source_field_ids || d.target_field_ids ? `<div class="ngraph-insp-sec"><span class="ngraph-insp-lbl">Reads</span><div class="ngraph-insp-tags">${formatFieldChips(d.source_field_ids, "None")}</div></div>
-        <div class="ngraph-insp-sec"><span class="ngraph-insp-lbl">Writes</span><div class="ngraph-insp-tags">${formatFieldChips(d.target_field_ids, "None")}</div></div>` : ""}
+        ${d.source_field_ids || d.target_field_ids ? `<div class="ngraph-insp-sec"><span class="ngraph-insp-lbl">Reads</span><div class="ngraph-insp-tags">${formatFieldChips(d.source_field_ids)}</div></div>
+        <div class="ngraph-insp-sec"><span class="ngraph-insp-lbl">Possible writes</span><div class="ngraph-insp-tags">${formatFieldChips(d.target_field_ids)}</div></div>` : ""}
+        ${d.sql_host_ids?.length ? `<div class="ngraph-insp-sec"><span class="ngraph-insp-lbl">SQL hosts · direction unknown</span><div class="ngraph-insp-tags">${formatFieldChips(d.sql_host_ids)}</div></div>` : ""}
       `;
       insp.style.display = "block";
+      insp.querySelectorAll<HTMLElement>("[data-field-id]").forEach(btn => {
+        btn.onclick = () => options.onSelectField?.(btn.dataset.fieldId!);
+      });
       document.getElementById("ngraph-insp-close")?.addEventListener("click", () => {
         insp.style.display = "none";
       });
@@ -634,9 +647,19 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
   return {
     isAvailable: () => typeof window.cytoscape === "function",
     toggleCodePane,
-    mount(container, payload, sourceText, copybookSources = {}) {
+    mount(container, payload, sourceText, copybookSources = {}, fields = []) {
       if (!container || !payload || typeof window.cytoscape !== "function") return false;
       buildShell(container);
+      fieldRows.clear();
+      repeatedNames.clear();
+      const names = new Set<string>();
+      for (const row of fields) {
+        if (row.id) fieldRows.set(row.id, row);
+        if (row.name) {
+          if (names.has(row.name)) repeatedNames.add(row.name);
+          names.add(row.name);
+        }
+      }
       sourceLines = (sourceText || "").split(/\r?\n/);
       const g = payload.graph || {};
       const rawNodes = g.nodes as unknown;

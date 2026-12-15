@@ -14,6 +14,7 @@ describe("DataDictionaryView", () => {
     const container = document.getElementById("native-dict-view") as HTMLElement;
 
     const rows = Array.from({ length: 300 }, (_, i) => ({
+      id: "field-" + i,
       level: i === 0 ? 1 : 5,
       name: i === 0 ? "WS-ROOT" : `WS-FIELD-${i}`,
       qualified_name: i === 0 ? "WS-ROOT" : `WS-ROOT.WS-FIELD-${i}`,
@@ -105,6 +106,17 @@ describe("DataDictionaryView", () => {
     expect(document.getElementById("ndict-line-3")?.classList.contains("line-highlighted")).toBe(true);
     expect(document.getElementById("ndict-peek-pane")).toBeNull();
     expect(document.getElementById("ndict-jump-copy")).toBeNull();
+
+    // Both declarations share a leaf name, and the selected declaration is
+    // beyond the initial window. Its ID must survive a later filter change.
+    rows[299].name = rows[1].name;
+    rows[299].qualified_name = "OTHER-ROOT.WS-FIELD-1";
+    view.mount(container, payload, srcLines.join("\n"), copybookSources, "field-299");
+    expect(document.querySelector("#ndict-tbody tr.active .ndict-fname")?.textContent).toBe("WS-FIELD-1");
+    expect((document.getElementById("ndict-search") as HTMLInputElement).value).toBe("OTHER-ROOT.WS-FIELD-1");
+    secSelect.value = "WORKING-STORAGE";
+    secSelect.dispatchEvent(new Event("change"));
+    expect(document.querySelector("#ndict-tbody tr.active")).toBeNull();
   });
 });
 

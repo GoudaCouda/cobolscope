@@ -689,3 +689,45 @@ fn range_loop_retests_before_resuming_the_next_statement() {
     assert_eq!(target(test, "done"), target(0, "skip"));
     assert_eq!(chart[target(test, "done")].line, 7);
 }
+
+#[test]
+fn field_access_keeps_qualified_reads_writes_and_sql_hosts_separate() {
+    let source = include_str!("../tests/grammar_probe/fixtures/QUALIFIED-FLOW.cbl");
+    let fields = rows(source, "graph.cbl", false);
+    let g = graph_for(source);
+    let left = fields[1]["id"].as_str().unwrap();
+    let right = fields[3]["id"].as_str().unwrap();
+    let main = &g.nodes[0].access;
+    assert!(main.source_field_ids.contains(left));
+    assert!(main.source_field_ids.contains(right));
+    assert_eq!(json!(main.target_field_ids), json!([right]));
+    assert_eq!(json!(g.nodes[1].access.source_field_ids), json!([left]));
+    assert!(g.nodes[1].access.target_field_ids.is_empty());
+
+    let source = "       IDENTIFICATION DIVISION.
+       PROGRAM-ID. SIMPLE.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01 VAL-A PIC X.
+       01 VAL-B PIC X.
+       PROCEDURE DIVISION.
+           MOVE VAL-A TO VAL-B.
+       READ-DB SECTION.
+           EXEC SQL SELECT ':VAL-B' INTO :VAL-A FROM T END-EXEC.";
+    let g = graph_for(source);
+    let fields = rows(source, "graph.cbl", false);
+    assert_eq!(
+        json!(g.nodes[0].access.source_field_ids),
+        json!([fields[0]["id"]])
+    );
+    assert_eq!(
+        json!(g.nodes[0].access.target_field_ids),
+        json!([fields[1]["id"]])
+    );
+    assert_eq!(
+        json!(g.nodes[1].access.sql_host_ids),
+        json!([fields[0]["id"]])
+    );
+    assert!(g.nodes[1].access.target_field_ids.is_empty());
+    assert_eq!(fields[1]["references"], json!(["(procedure entry)"]));
+}
