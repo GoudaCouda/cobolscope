@@ -189,6 +189,18 @@ fn dispatch_targets_first_paragraph_and_keeps_out_of_range_fallthrough() {
     );
     assert_eq!(graph.edges[1].transfer.operand, "WORK-SEC");
     assert!(graph.unresolved.is_empty());
+    assert_eq!(
+        graph
+            .analysis
+            .fallthrough
+            .iter()
+            .copied()
+            .collect::<Vec<_>>(),
+        // WORK-SEC reaches CHOICE-A and GOBACK before the computed GO TO.
+        [(0, 1), (3, 4)]
+    );
+    assert!(graph.analysis.returns.is_empty());
+    assert_eq!(json!(graph.nodes[2].reachability), "unreachable");
 }
 
 #[test]
@@ -196,6 +208,15 @@ fn range_end_is_not_a_second_call_or_a_fixed_return_edge() {
     let g = graph_for(include_str!(
         "../tests/grammar_probe/fixtures/RANGE-EXEC.cbl"
     ));
+    let ret = g.analysis.returns.first().unwrap();
+    assert_eq!(
+        (ret.caller, ret.call_line, ret.end, ret.resume_line),
+        (0, 8, 3, Some(9))
+    );
+    assert_eq!(
+        g.analysis.fallthrough.iter().copied().collect::<Vec<_>>(),
+        [(1, 2), (2, 3)]
+    );
     assert_eq!(g.nodes[0].successors, ["FIRST-PARA"]);
     assert_eq!(g.edges[0].transfer.edge_type, graph::Kind::PerformThru);
     assert_eq!(g.edges[0].transfer.thru.as_deref(), Some("LAST-PARA"));
@@ -249,4 +270,230 @@ fn declaratives_are_not_program_entry_or_ordinary_fallthrough() {
     );
     let handler = g.nodes.iter().find(|n| n.name == "ERROR-LOG-PARA").unwrap();
     assert!(handler.is_declarative && handler.called_by.is_empty());
+}
+
+#[test]
+fn repeated_performs_resume_at_distinct_continuations() {
+    let g = graph_for(
+        "       IDENTIFICATION DIVISION.
+       PROGRAM-ID. RETURNS.
+       PROCEDURE DIVISION.
+       MAIN.
+           PERFORM WORKER
+           PERFORM WORKER
+           GOBACK.
+       WORKER.
+           EXIT.
+       STRANDED.
+           STOP RUN.",
+    );
+    let sites: Vec<_> = g
+        .analysis
+        .returns
+        .iter()
+        .map(|r| (r.caller, r.call_line, r.end, r.resume_line))
+        .collect();
+    assert_eq!(sites, [(0, 5, 1, Some(6)), (0, 6, 1, Some(7))]);
+    assert!(g.analysis.fallthrough.is_empty());
+    assert_eq!(json!(g.nodes[2].reachability), "unreachable");
+}
+
+#[test]
+fn performed_sections_return_only_from_their_end() {
+    let g = graph_for(
+        "       IDENTIFICATION DIVISION.
+       PROGRAM-ID. SECTIONS.
+       PROCEDURE DIVISION.
+       MAIN.
+           PERFORM CALC
+           PERFORM FINISH
+           PERFORM AFTER-STOP.
+       CALC SECTION.
+       FIRST-PARA.
+           DISPLAY 'X'.
+       LAST-PARA.
+           EXIT.
+       FINISH SECTION.
+           STOP RUN.
+       AFTER-STOP.
+           DISPLAY 'Y'.",
+    );
+    assert_eq!(g.analysis.returns.len(), 1);
+    let ret = g.analysis.returns.first().unwrap();
+    assert_eq!(g.nodes[ret.end].name, "LAST-PARA");
+    assert_eq!(ret.resume_line, Some(6));
+    assert_eq!(
+        g.analysis.fallthrough.iter().copied().collect::<Vec<_>>(),
+        [(1, 2)]
+    );
+    assert_eq!(json!(g.nodes.last().unwrap().reachability), "unreachable");
+}
+
+#[test]
+fn recursive_return_requires_a_base_case() {
+    let source = "       IDENTIFICATION DIVISION.
+       PROGRAM-ID. RECUR.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01 FLAG-VALUE PIC X.
+       PROCEDURE DIVISION.
+       MAIN.
+           PERFORM WORKER
+           GO TO DONE-PARA.
+       WORKER.
+           IF FLAG-VALUE = 'Y'
+               PERFORM WORKER
+           END-IF.
+       DONE-PARA.
+           STOP RUN.";
+    let g = graph_for(source);
+    assert_eq!(g.analysis.returns.len(), 2);
+    assert_eq!(json!(g.nodes[2].reachability), "reachable");
+    let no_base = graph_for(
+        &source
+            .replace("IF FLAG-VALUE = 'Y'", "")
+            .replace("PERFORM WORKER\n           END-IF.", "PERFORM WORKER."),
+    );
+    assert!(no_base.analysis.returns.is_empty());
+    assert_eq!(json!(no_base.nodes[2].reachability), "unreachable");
+}
+
+#[test]
+fn exhaustive_single_call_graphs_match_a_stack_interpreter() {
+    use cobol_rs::asg::procedure::ParagraphAsg;
+    use std::collections::BTreeSet;
+    let mut program = cobol_rs::analyze_str(
+        "       IDENTIFICATION DIVISION.
+       PROGRAM-ID. SMALL.
+       PROCEDURE DIVISION.
+       MAIN.
+           PERFORM WORKER
+           GOBACK.
+       WORKER.
+           EXIT.",
+        "small.cbl",
+        &ParseOptions::default(),
+    )
+    .unwrap();
+    let prototype = program.procedure.paragraphs[0].clone();
+    // Entry ends in GOBACK. A repeated active routine in this deterministic
+    // subset can only recurse forever, so the interpreter never unwinds it.
+    for n in 1usize..=4 {
+        for mut code in 0..(n + 1).pow(n as u32) {
+            let targets: Vec<_> = (0..n)
+                .map(|_| {
+                    let target = code % (n + 1);
+                    code /= n + 1;
+                    (target < n).then_some(target)
+                })
+                .collect();
+            let mut stack = vec![0];
+            let mut reached = BTreeSet::from([0]);
+            let mut returns = BTreeSet::new();
+            loop {
+                let top = *stack.last().unwrap();
+                if let Some(next) = targets[top] {
+                    if !reached.insert(next) {
+                        break;
+                    }
+                    stack.push(next);
+                } else {
+                    while let Some(child) = stack.pop() {
+                        if let Some(&parent) = stack.last() {
+                            returns.insert((parent, child));
+                        }
+                    }
+                    break;
+                }
+            }
+            program.procedure.paragraphs = targets
+                .iter()
+                .enumerate()
+                .map(|(i, target)| {
+                    let mut statements = Vec::new();
+                    if let Some(j) = target {
+                        let mut call = prototype.statements[0].clone();
+                        call.details.target = Some(format!("P{j}"));
+                        statements.push(call);
+                    }
+                    if i == 0 {
+                        statements.push(prototype.statements[1].clone());
+                    }
+                    ParagraphAsg {
+                        name: format!("P{i}"),
+                        statements,
+                        ..prototype.clone()
+                    }
+                })
+                .collect();
+            let g = graph::build(&program);
+            let actual: BTreeSet<_> = g
+                .nodes
+                .iter()
+                .enumerate()
+                .filter_map(|(i, node)| (json!(node.reachability) == "reachable").then_some(i))
+                .collect();
+            assert_eq!(actual, reached, "{targets:?}");
+            assert_eq!(
+                g.analysis
+                    .returns
+                    .iter()
+                    .map(|r| (r.caller, r.end))
+                    .collect::<BTreeSet<_>>(),
+                returns,
+                "{targets:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn unresolved_jump_does_not_prove_dead_code() {
+    let g = graph_for(
+        "       IDENTIFICATION DIVISION.
+       PROGRAM-ID. UNKNOWN-JUMP.
+       PROCEDURE DIVISION.
+       FIRST-PARA.
+           GO TO MISSING-PARA.
+       LAST-PARA.
+           STOP RUN.",
+    );
+    assert_eq!(json!(g.nodes[1].reachability), "unknown");
+    assert!(g.analysis.uncertain_lines.contains(&5));
+}
+
+#[test]
+fn cics_abend_handlers_are_not_ordinary_dead_code() {
+    let g = graph_for(
+        "       IDENTIFICATION DIVISION.
+       PROGRAM-ID. HANDLER.
+       PROCEDURE DIVISION.
+       START-PARA.
+           EXEC CICS HANDLE ABEND LABEL(HANDLER-PARA) END-EXEC
+           EXEC CICS RETURN END-EXEC.
+       HANDLER-PARA.
+           GOBACK.",
+    );
+    assert_eq!(json!(g.nodes[1].reachability), "unknown");
+    assert!(g.analysis.uncertain_lines.contains(&5));
+    assert!(g.analysis.fallthrough.is_empty());
+}
+
+#[test]
+fn cross_range_diagnostic_points_to_the_transfer_only() {
+    let g = graph_for(
+        "       IDENTIFICATION DIVISION.
+       PROGRAM-ID. CROSSING.
+       PROCEDURE DIVISION.
+       MAIN.
+           PERFORM WORKER
+           GOBACK.
+       WORKER.
+           GO TO OUTSIDE-PARA.
+       OUTSIDE-PARA.
+           DISPLAY 'OUTSIDE'
+           GOBACK.",
+    );
+    assert_eq!(json!(g.analysis.uncertain_lines), json!([8]));
+    assert!(g.analysis.returns.is_empty());
 }

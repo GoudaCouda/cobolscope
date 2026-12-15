@@ -21,6 +21,7 @@ interface CyNodeData {
   is_terminal?: boolean;
   is_exit?: boolean;
   is_dead?: boolean;
+  reachability?: "reachable" | "unreachable" | "unknown";
   start_line?: number;
   end_line?: number;
   statement_count?: number;
@@ -55,13 +56,21 @@ function procedureElements(nodes: CyNodeData[], graph: NonNullable<CallGraphPayl
     return { data: { ...transfer, id: "e" + i } };
   });
   for (const item of graph.unresolved ?? []) describe(item, true);
+  for (const ret of graph.analysis?.returns ?? []) {
+    const caller = nodes[ret.caller]?.id;
+    if (!caller) continue;
+    const entries = sites.get(caller) ?? [];
+    const resume = ret.resume_line === null ? "routine end" : "L" + ret.resume_line;
+    entries.push(`L${ret.call_line} returns from ${nodes[ret.end]?.label} to ${resume}`);
+    sites.set(caller, entries);
+  }
   return [
     ...nodes.map(node => {
       const transfers = sites.get(node.id ?? "") ?? [];
       for (const call of node.calls ?? []) {
         transfers.push(`L${call.line_number} CALL ${call.program}${call.dynamic ? " (dynamic)" : ""}`);
       }
-      return { data: { ...node, transfers } };
+      return { data: { ...node, transfers, is_dead: node.reachability === "unreachable" } };
     }),
     ...edges,
   ];
@@ -167,7 +176,7 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
             <option value="elk">ELK (Layered)</option>
             <option value="breadthfirst">Breadthfirst</option>
           </select>
-          <button type="button" id="ngraph-zoom-out" class="btn-secondary" style="padding:4px 8px;font-size:12px;" title="Zoom Out">âˆ’</button>
+          <button type="button" id="ngraph-zoom-out" class="btn-secondary" style="padding:4px 8px;font-size:12px;" title="Zoom Out">Ã¢Ë†â€™</button>
           <button type="button" id="ngraph-zoom-in" class="btn-secondary" style="padding:4px 8px;font-size:12px;" title="Zoom In">+</button>
           <button type="button" id="ngraph-fit" class="btn-secondary" style="padding:4px 10px;font-size:12px;">Fit</button>
           <button type="button" id="ngraph-zoom-reset" class="btn-secondary" style="padding:4px 8px;font-size:12px;" title="Reset 1:1">1:1</button>
@@ -499,9 +508,10 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
               ${d.type_label ? `<span class="ngraph-badge-type">${escapeHtml(d.type_label)}</span>` : ""}
             </div>
           </div>
-          <button type="button" id="ngraph-insp-close" class="btn-secondary" style="padding:2px 6px;font-size:11px;">Ã—</button>
+          <button type="button" id="ngraph-insp-close" class="btn-secondary" style="padding:2px 6px;font-size:11px;">Ãƒâ€”</button>
         </div>
         <div class="ngraph-insp-meta">
+          ${d.reachability ? `<span>Control flow: <b>${escapeHtml(d.reachability)}</b></span>` : ""}
           ${d.section ? `<span>Section: <b>${escapeHtml(d.section)}</b></span>` : ""}
           ${d.cluster_name ? `<span>Cluster: <b>${escapeHtml(String(d.cluster_name))}</b></span>` : ""}
           ${d.start_line ? `<span>Lines: <b>${d.start_line}-${d.end_line || d.start_line}</b></span>` : ""}
@@ -650,8 +660,10 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
         const nodeCount = normalizedNodes.length;
         const edgeCount = Array.isArray(g.edges) ? g.edges.length : 0;
         const missing = g.unresolved?.length ?? 0;
+        const uncertain = g.analysis?.uncertain_lines ?? [];
         statsEl.innerHTML = `<span><b>${nodeCount}</b> routines</span><span><b>${edgeCount}</b> edges</span>`
-          + (missing ? `<span><b>${missing}</b> unresolved</span>` : "");
+          + (missing ? `<span><b>${missing}</b> unresolved</span>` : "")
+          + (uncertain.length ? `<span title="Check source lines ${escapeHtml(uncertain.join(", "))}">Partial flow analysis</span>` : "");
       }
 
       const rawEng = payload.initialEnginePreference || "dagre";

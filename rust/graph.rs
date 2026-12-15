@@ -1,5 +1,5 @@
-//! Structural procedure transfers. These are possible transitions, not a
-//! reachability analysis: PERFORM returns depend on the active call stack.
+//! Keep syntactic transfers separate from executable paths through PERFORM ranges.
+mod flow;
 use cobol_rs::{
     asg::{procedure::ProcedureDivisionAsg, statement_asg::StatementAsg, visitor::walk_statement},
     AsgVisitor, ProgramAsg,
@@ -13,6 +13,7 @@ pub struct Graph {
     pub nodes: Vec<Node>,
     pub edges: Vec<Edge>,
     pub unresolved: Vec<Transfer>,
+    pub analysis: flow::Analysis,
 }
 
 #[derive(Serialize)]
@@ -25,6 +26,7 @@ pub struct Node {
     pub end_line: usize,
     pub is_entry: bool,
     pub is_declarative: bool,
+    pub reachability: flow::Reachability,
     pub statement_count: usize,
     pub calls: Vec<Call>,
     pub external_calls: Vec<String>,
@@ -175,16 +177,8 @@ impl AsgVisitor for Sites {
                 }
             }
             "GO_TO" => {
-                if let Some(target) = &d.target {
+                for target in goto_targets(stmt) {
                     add(Kind::GoTo, target);
-                } else if let Some(dispatch) = &d.depending_on {
-                    // cobol-rs supplies this operand as a single phrase.
-                    for target in dispatch
-                        .split_whitespace()
-                        .take_while(|s| !s.eq_ignore_ascii_case("DEPENDING"))
-                    {
-                        add(Kind::GoTo, target.trim_end_matches(','));
-                    }
                 }
             }
             "CALL" => {
@@ -205,14 +199,60 @@ impl AsgVisitor for Sites {
     }
 }
 
+fn goto_targets(stmt: &StatementAsg) -> impl Iterator<Item = &str> {
+    let d = &stmt.details;
+    d.target.as_deref().into_iter().chain(
+        d.depending_on
+            .as_deref()
+            .into_iter()
+            .flat_map(str::split_whitespace)
+            .take_while(|s| !s.eq_ignore_ascii_case("DEPENDING"))
+            .map(|target| target.trim_end_matches(',')),
+    )
+}
+
+// Consecutive CICS blocks can share one ASG statement. Only inspect command
+// positions so HANDLE ABEND and fields named RETURN do not terminate a path.
+fn cics_commands(stmt: &StatementAsg) -> impl Iterator<Item = &str> {
+    let mut words = stmt
+        .details
+        .raw_payload
+        .as_deref()
+        .unwrap_or_default()
+        .split_whitespace();
+    let mut start = true;
+    std::iter::from_fn(move || {
+        while let Some(word) = words.next() {
+            if start
+                && word.eq_ignore_ascii_case("EXEC")
+                && words.next()?.eq_ignore_ascii_case("CICS")
+            {
+                start = false;
+                return words.next();
+            }
+            start = word.eq_ignore_ascii_case("END-EXEC");
+        }
+        None
+    })
+}
+
+fn terminal(stmt: &StatementAsg) -> bool {
+    let mut words = stmt.raw_text.split_whitespace().skip(1);
+    match stmt.stmt_type.as_str() {
+        "GOBACK" => true,
+        "STOP" => words.next().is_some_and(|w| w.eq_ignore_ascii_case("RUN")),
+        "EXIT" => words
+            .next()
+            .is_some_and(|w| w.eq_ignore_ascii_case("PROGRAM")),
+        "EXEC_CICS" => cics_commands(stmt)
+            .any(|w| w.eq_ignore_ascii_case("RETURN") || w.eq_ignore_ascii_case("ABEND")),
+        _ => false,
+    }
+}
+
 fn falls_through(body: &[StatementAsg]) -> bool {
     body.iter().all(|s| match s.stmt_type.as_str() {
-        "GOBACK" => false,
-        "STOP" => !s
-            .raw_text
-            .split_whitespace()
-            .nth(1)
-            .is_some_and(|v| v.eq_ignore_ascii_case("RUN")),
+        _ if terminal(s) => false,
         "GO_TO" => s.details.depending_on.is_some(),
         "IF" => {
             falls_through(&s.details.then_statements) || falls_through(&s.details.else_statements)
@@ -228,21 +268,56 @@ fn falls_through(body: &[StatementAsg]) -> bool {
     })
 }
 
-pub fn build(program: &ProgramAsg) -> Graph {
-    let routines = routines(&program.procedure);
-    let mut names = HashMap::<String, Vec<usize>>::new();
-    for (i, r) in routines.iter().enumerate() {
-        for name in std::iter::once(r.name).chain(r.alias) {
-            let indices = names.entry(name.to_ascii_uppercase()).or_default();
-            if indices.last() != Some(&i) {
-                indices.push(i);
+struct Symbols {
+    names: HashMap<String, Vec<usize>>,
+    section_ends: HashMap<String, usize>,
+}
+
+impl Symbols {
+    fn new(routines: &[Routine<'_>]) -> Self {
+        let mut names = HashMap::<String, Vec<usize>>::new();
+        let mut section_ends = HashMap::new();
+        for (i, r) in routines.iter().enumerate() {
+            for name in std::iter::once(r.name).chain(r.alias) {
+                let indices = names.entry(name.to_ascii_uppercase()).or_default();
+                if indices.last() != Some(&i) {
+                    indices.push(i);
+                }
+            }
+            if let Some(section) = r.section {
+                section_ends.insert(section.to_ascii_uppercase(), i);
             }
         }
+        Self {
+            names,
+            section_ends,
+        }
     }
-    let resolve = |name: &str| match names.get(name)?.as_slice() {
-        [index] => Some(*index),
-        _ => None,
-    };
+
+    fn resolve(&self, name: &str) -> Option<usize> {
+        match self.names.get(&name.to_ascii_uppercase())?.as_slice() {
+            [index] => Some(*index),
+            _ => None,
+        }
+    }
+
+    fn range(&self, name: &str, thru: Option<&str>) -> Option<(usize, usize)> {
+        let start = self.resolve(name)?;
+        let last = thru.unwrap_or(name);
+        let target = self.resolve(last)?;
+        let end = self
+            .section_ends
+            .get(&last.to_ascii_uppercase())
+            .copied()
+            .unwrap_or(target);
+        (start <= end).then_some((start, end))
+    }
+}
+
+pub fn build(program: &ProgramAsg) -> Graph {
+    let routines = routines(&program.procedure);
+    let symbols = Symbols::new(&routines);
+    let analysis = flow::analyze(&routines, &symbols);
     let mut nodes = Vec::new();
     let mut links = Vec::new();
     let mut unresolved = Vec::new();
@@ -261,7 +336,7 @@ pub fn build(program: &ProgramAsg) -> Graph {
             }
         }
         let name = r.name.to_ascii_uppercase();
-        let label = if resolve(&name).is_some() {
+        let label = if symbols.resolve(&name).is_some() {
             name.clone()
         } else {
             format!("{} > {name}", r.section.unwrap_or_default())
@@ -275,6 +350,7 @@ pub fn build(program: &ProgramAsg) -> Graph {
             end_line: r.end,
             is_entry: i == 0 && !r.declarative,
             is_declarative: r.declarative,
+            reachability: analysis.status(i, r.declarative),
             statement_count: sites.count,
             calls: sites.calls,
             external_calls,
@@ -282,11 +358,9 @@ pub fn build(program: &ProgramAsg) -> Graph {
             called_by: vec![],
         });
         for transfer in sites.transfers {
-            let target = resolve(&transfer.operand);
-            let end = transfer.thru.as_deref().map_or(target, &resolve);
-            match (target, end) {
-                (Some(j), Some(k)) if j <= k => links.push((i, j, transfer)),
-                _ => unresolved.push(transfer),
+            match symbols.range(&transfer.operand, transfer.thru.as_deref()) {
+                Some((j, _)) => links.push((i, j, transfer)),
+                None => unresolved.push(transfer),
             }
         }
         if let Some(next) = routines.get(i + 1) {
@@ -324,5 +398,6 @@ pub fn build(program: &ProgramAsg) -> Graph {
         nodes,
         edges,
         unresolved,
+        analysis,
     }
 }

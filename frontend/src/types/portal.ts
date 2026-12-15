@@ -269,6 +269,11 @@ export interface CallGraphPayload {
     nodes?: unknown[];
     edges?: unknown[];
     unresolved?: ProcedureTransfer[];
+    analysis?: {
+      returns: Array<{ caller: number; call_line: number; call_column: number; end: number; resume_line: number | null }>;
+      fallthrough: Array<[number, number]>;
+      uncertain_lines: number[];
+    };
   };
   cytoElements?: Record<string, unknown>[];
   canonicalElements?: Record<string, unknown>[];
