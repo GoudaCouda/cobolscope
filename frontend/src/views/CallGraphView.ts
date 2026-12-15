@@ -15,6 +15,7 @@ interface CyNodeData {
   type_label?: string;
   lines?: string;
   io_badge?: string;
+  io_summary?: Record<string, number>;
   node_type?: string;
   is_entry?: boolean;
   is_entry_point?: boolean;
@@ -70,7 +71,12 @@ function procedureElements(nodes: CyNodeData[], graph: NonNullable<CallGraphPayl
       for (const call of node.calls ?? []) {
         transfers.push(`L${call.line_number} CALL ${call.program}${call.dynamic ? " (dynamic)" : ""}`);
       }
-      return { data: { ...node, transfers, is_dead: node.reachability === "unreachable" } };
+      const io = Object.entries(node.io_summary ?? {}).map(([verb, count]) => `${verb}: ${count}`);
+      return { data: {
+        ...node, transfers, is_dead: node.reachability === "unreachable",
+        type_label: node.node_type?.replaceAll("_", " "),
+        io_badge: io.join(" | "),
+      } };
     }),
     ...edges,
   ];
@@ -516,6 +522,7 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
           ${d.cluster_name ? `<span>Cluster: <b>${escapeHtml(String(d.cluster_name))}</b></span>` : ""}
           ${d.start_line ? `<span>Lines: <b>${d.start_line}-${d.end_line || d.start_line}</b></span>` : ""}
           ${d.statement_count !== undefined ? `<span>Stmts: <b>${d.statement_count}</b></span>` : ""}
+          ${d.io_summary && d.io_badge ? `<span>Parsed operations <b>${escapeHtml(d.io_badge)}</b></span>` : ""}
           ${d.cyclomatic_complexity !== undefined ? `<span>CC: <b>${d.cyclomatic_complexity}</b></span>` : ""}
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">

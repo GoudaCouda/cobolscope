@@ -474,6 +474,7 @@ fn cics_abend_handlers_are_not_ordinary_dead_code() {
        HANDLER-PARA.
            GOBACK.",
     );
+    assert_eq!(g.nodes[0].io_summary["CICS"], 2);
     assert_eq!(json!(g.nodes[1].reachability), "unknown");
     assert!(g.analysis.uncertain_lines.contains(&5));
     assert!(g.analysis.fallthrough.is_empty());
@@ -496,4 +497,65 @@ fn cross_range_diagnostic_points_to_the_transfer_only() {
     );
     assert_eq!(json!(g.analysis.uncertain_lines), json!([8]));
     assert!(g.analysis.returns.is_empty());
+}
+
+#[test]
+fn routine_roles_respect_precedence_and_count_nested_operations() {
+    let graph = graph_for(
+        "       IDENTIFICATION DIVISION.
+       PROGRAM-ID. ROLES.
+       PROCEDURE DIVISION.
+       START-HERE.
+           PERFORM CHECK-RECORDS.
+       CHECK-RECORDS.
+           IF 1 = 1
+               READ CUSTOMER-FILE
+               WRITE CUSTOMER-REC
+               REWRITE CUSTOMER-REC
+               CALL 'LOGIT'
+           END-IF.
+       CHECK-SUBSYSTEM.
+           EXEC CICS SYNCPOINT END-EXEC.
+       REPORT-DB2.
+           EXEC SQL COMMIT END-EXEC.
+       LOOKUP-PRICE.
+           DISPLAY 'A'.
+       CALCULATE.
+           DISPLAY 'READ WRITE ERROR'.
+       FINISH-WORK.
+           GOBACK.
+       ERROR-RECOVERY SECTION.
+       INIT-DB2.
+           DISPLAY 'ERROR'.
+       DONE-HERE.
+           EXIT.",
+    );
+    let nodes = json!(graph.nodes);
+    let roles: Vec<_> = nodes
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["node_type"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        roles,
+        [
+            "MAIN_DRIVER",
+            "FILE_IO",
+            "DATABASE_IO",
+            "DATABASE_IO",
+            "TABLE_LOOKUP",
+            "BUSINESS_LOGIC",
+            "TERMINATION",
+            "ERROR_HANDLING",
+            "ROUTINE_EXIT"
+        ]
+    );
+    assert_eq!(
+        nodes[1]["io_summary"],
+        json!({"READ":1,"WRITE":1,"REWRITE":1,"CALL":1})
+    );
+    assert_eq!(nodes[2]["io_summary"], json!({"CICS":1}));
+    assert_eq!(nodes[3]["io_summary"], json!({"SQL":1}));
+    assert!(nodes[5]["io_summary"].is_null());
 }

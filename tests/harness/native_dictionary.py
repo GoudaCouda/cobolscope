@@ -98,9 +98,16 @@ def check_bank_sites(site):
         script = (site / program["artifacts"]["unit_data"]).read_text(encoding="utf-8")
         graph = json.loads(script.split(", ", 1)[1].strip().removesuffix(");"))["call_graph"]["graph"]
         expected = Counter()
+        commands = Counter()
+        in_procedure = False
         for i, line in enumerate(paths[name].read_text(encoding="utf-8").splitlines(), 1):
             if len(line) < 8 or line[6] in "*/":
                 continue
+            code = line[7:72].strip().upper()
+            if code.startswith("PROCEDURE DIVISION"):
+                in_procedure = True
+            if in_procedure and (command := re.match(r"EXEC\s+(CICS|SQL)\b", code)):
+                commands[command[1]] += 1
             match = re.match(r"\s*(PERFORM|GO\s+TO)\s+([A-Z0-9-]+)", line[7:72].upper())
             if match and match[2] not in {"UNTIL", "VARYING", "WITH", "FOREVER"} and not match[2].isdigit():
                 verb = "PERFORM" if match[1] == "PERFORM" else "GO_TO"
@@ -109,6 +116,12 @@ def check_bank_sites(site):
             (e["line_number"], e["edge_type"], e["operand"])
             for e in graph["edges"] if e["edge_type"] != "FALLTHROUGH"
         )
+        observed = Counter()
+        for node in graph["nodes"]:
+            observed.update(node.get("io_summary", {}))
+        for verb in ("CICS", "SQL"):
+            if observed[verb] != commands[verb]:
+                raise ValueError(f"{name} {verb} expected {commands[verb]}, observed {observed[verb]}")
         ids = {node["id"] for node in graph["nodes"]}
         if len(ids) != len(graph["nodes"]) or any(
             e["source"] not in ids or e["target"] not in ids for e in graph["edges"]

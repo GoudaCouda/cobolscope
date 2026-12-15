@@ -1,5 +1,6 @@
 //! Keep syntactic transfers separate from executable paths through PERFORM ranges.
 mod flow;
+mod profile;
 use cobol_rs::{
     asg::{procedure::ProcedureDivisionAsg, statement_asg::StatementAsg, visitor::walk_statement},
     AsgVisitor, ProgramAsg,
@@ -28,6 +29,9 @@ pub struct Node {
     pub is_declarative: bool,
     pub reachability: flow::Reachability,
     pub statement_count: usize,
+    pub node_type: profile::Role,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub io_summary: std::collections::BTreeMap<&'static str, usize>,
     pub calls: Vec<Call>,
     pub external_calls: Vec<String>,
     pub successors: Vec<String>,
@@ -143,6 +147,7 @@ fn routines(proc: &ProcedureDivisionAsg) -> Vec<Routine<'_>> {
 
 #[derive(Default)]
 struct Sites {
+    profile: profile::Profile,
     source: String,
     count: usize,
     transfers: Vec<Transfer>,
@@ -152,6 +157,7 @@ struct Sites {
 impl AsgVisitor for Sites {
     fn visit_statement(&mut self, stmt: &StatementAsg) {
         self.count += 1;
+        self.profile.observe(stmt);
         let d = &stmt.details;
         let line_number = stmt.location.start_line;
         let mut add = |edge_type, target: &str| {
@@ -341,6 +347,7 @@ pub fn build(program: &ProgramAsg) -> Graph {
         } else {
             format!("{} > {name}", r.section.unwrap_or_default())
         };
+        let is_entry = i == 0 && !r.declarative;
         nodes.push(Node {
             id: sites.source.clone(),
             name,
@@ -348,7 +355,9 @@ pub fn build(program: &ProgramAsg) -> Graph {
             section: r.section.map(str::to_owned),
             start_line: r.start,
             end_line: r.end,
-            is_entry: i == 0 && !r.declarative,
+            is_entry,
+            node_type: sites.profile.role(r, is_entry, sites.count),
+            io_summary: sites.profile.operations,
             is_declarative: r.declarative,
             reachability: analysis.status(i, r.declarative),
             statement_count: sites.count,
