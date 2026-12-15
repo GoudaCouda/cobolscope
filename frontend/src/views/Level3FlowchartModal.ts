@@ -9,6 +9,7 @@ export interface LinearStatement {
 }
 
 export interface RoutineFlowData {
+  flow_note?: string;
   label?: string;
   name?: string;
   section?: string;
@@ -192,7 +193,8 @@ export function openLevel3FlowchartModal(node: RoutineFlowData): void {
         ${isCfg ? `Logic Flowchart: ${escapeHtml(name)}` : `Linear Procedure: ${escapeHtml(name)}`}
       </h3>
       <div style="font-size:12px;color:var(--text-secondary);margin-top:2px;">
-        Section: ${escapeHtml(node.section || "DEFAULT")} | Complexity (CC): ${node.cyclomatic_complexity ?? 1} | Statements: ${node.statement_count ?? stmts.length}
+        Section: ${escapeHtml(node.section || "DEFAULT")}${node.cyclomatic_complexity == null ? "" : ` | Complexity (CC): ${node.cyclomatic_complexity}`} | Statements: ${node.statement_count ?? stmts.length}
+        ${node.flow_note ? `<div>${escapeHtml(node.flow_note)}</div>` : ""}
       </div>
     </div>
     <div style="display:flex;align-items:center;gap:6px;">

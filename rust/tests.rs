@@ -559,3 +559,133 @@ fn routine_roles_respect_precedence_and_count_nested_operations() {
     assert_eq!(nodes[3]["io_summary"], json!({"SQL":1}));
     assert!(nodes[5]["io_summary"].is_null());
 }
+
+#[test]
+fn chart_preserves_branch_destinations_and_stopping_paths() {
+    let g = graph_for(
+        "       IDENTIFICATION DIVISION.
+       PROGRAM-ID. PATHS.
+       PROCEDURE DIVISION.
+       START-HERE.
+           IF 1 = 1
+               DISPLAY 'YES'
+           ELSE
+               STOP RUN
+           END-IF
+           PERFORM 2 TIMES
+               DISPLAY 'BODY'
+           END-PERFORM
+           GOBACK.",
+    );
+    let flow = &g.nodes[0].flow;
+    let paths = |line| {
+        let step = flow
+            .iter()
+            .find(|s| s.line == line && s.verb != "REPEAT")
+            .unwrap();
+        step.branches
+            .iter()
+            .map(|b| (b.via.as_str(), flow[b.to.unwrap()].line))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(flow[0].line, 5);
+    assert_eq!(paths(5), [("true", 6), ("false", 8)]);
+    assert_eq!(paths(6), [("", 10)]);
+    assert!(paths(8).is_empty());
+    assert_eq!(paths(10), [("body", 11)]);
+    let back = &flow[flow.iter().find(|s| s.line == 11).unwrap().branches[0]
+        .to
+        .unwrap()];
+    assert_eq!(back.verb, "REPEAT");
+    assert_eq!(
+        back.branches
+            .iter()
+            .map(|b| (b.via.as_str(), flow[b.to.unwrap()].line))
+            .collect::<Vec<_>>(),
+        [("repeat", 11), ("done", 13)]
+    );
+    assert!(paths(13).is_empty());
+}
+
+#[test]
+fn chart_keeps_computed_jump_exits_distinct_from_normal_completion() {
+    let g = graph_for(include_str!(
+        "../tests/grammar_probe/fixtures/SECTION-DISPATCH.cbl"
+    ));
+    let flow = &g.nodes.iter().find(|n| n.name == "MAIN-PARA").unwrap().flow;
+    assert_eq!(flow[0].branches[0].via, "if returns");
+    assert_eq!(flow[0].branches[0].to, Some(1));
+    assert_eq!(
+        json!(flow[1].branches),
+        json!([
+            {"via":"CHOICE-A","to":null},{"via":"CHOICE-B","to":null},{"via":"out of range","to":2}
+        ])
+    );
+}
+
+#[test]
+fn evaluate_and_read_paths_rejoin_only_after_nonterminal_arms() {
+    let g = graph_for(
+        "       IDENTIFICATION DIVISION.
+       PROGRAM-ID. ARMS.
+       PROCEDURE DIVISION.
+       START-HERE.
+           EVALUATE TRUE
+             WHEN 1 = 2 STOP RUN
+             WHEN 1 = 3 DISPLAY 'NEXT'
+             WHEN OTHER DISPLAY 'DEFAULT'
+           END-EVALUATE
+           READ INPUT-FILE
+             AT END GOBACK
+           END-READ
+           DISPLAY 'DONE'.",
+    );
+    let flow = &g.nodes[0].flow;
+    let destinations = |line| {
+        let step = flow.iter().find(|s| s.line == line).unwrap();
+        step.branches
+            .iter()
+            .map(|b| flow.get(b.to.unwrap()).map(|s| s.line))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(destinations(5), [Some(8), Some(6), Some(7)]);
+    assert!(destinations(6).is_empty());
+    assert_eq!(destinations(7), [Some(10)]);
+    assert_eq!(destinations(8), [Some(10)]);
+    assert_eq!(destinations(10), [Some(13), Some(11)]);
+    assert!(destinations(11).is_empty());
+    assert_eq!(destinations(13), [None]);
+}
+
+#[test]
+fn range_loop_retests_before_resuming_the_next_statement() {
+    let g = graph_for(
+        "       IDENTIFICATION DIVISION.
+       PROGRAM-ID. RETEST.
+       PROCEDURE DIVISION.
+       START-HERE.
+           PERFORM TASK-PARA
+             UNTIL 1 = 2
+           GOBACK.
+       TASK-PARA.
+           DISPLAY 'BODY'.",
+    );
+    assert_eq!(g.analysis.returns.len(), 1);
+    assert_eq!(g.analysis.returns.first().unwrap().resume_line, Some(7));
+    let chart = &g.nodes[0].flow;
+    let target = |i: usize, label: &str| {
+        chart[i]
+            .branches
+            .iter()
+            .find(|b| b.via == label)
+            .unwrap()
+            .to
+            .unwrap()
+    };
+    let call = target(0, "body");
+    let test = target(call, "if returns");
+    assert_eq!(chart[test].verb, "REPEAT");
+    assert_eq!(target(test, "repeat"), call);
+    assert_eq!(target(test, "done"), target(0, "skip"));
+    assert_eq!(chart[target(test, "done")].line, 7);
+}

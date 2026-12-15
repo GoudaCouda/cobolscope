@@ -45,12 +45,47 @@ impl Analysis {
 
 type Pc = usize;
 type Range = (usize, usize);
+// Local chart destinations are zero-based instruction indices. The index
+// immediately past the last instruction means normal completion of the routine.
+#[derive(Serialize)]
+pub struct Instruction {
+    pub line: usize,
+    pub column: usize,
+    pub verb: String,
+    pub branches: Vec<Branch<Option<usize>>>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub uncertain: bool,
+}
+
+#[derive(Serialize)]
+pub struct Branch<T = Pc> {
+    pub to: T,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub via: String,
+}
+
+impl Branch {
+    fn new(to: Pc, via: impl Into<String>) -> Self {
+        Self {
+            to,
+            via: via.into(),
+        }
+    }
+}
+
 enum Op {
     End,
-    Next(Vec<Pc>),
-    Perform(Range, Pc),
+    Next(Vec<Branch>),
+    // A looping call returns to its test, but the source continuation
+    // displayed in the caller is after the entire PERFORM statement.
+    Perform {
+        range: Range,
+        resume: Pc,
+        continuation: Pc,
+    },
 }
 struct Step {
+    verb: String,
     owner: usize,
     line: usize,
     column: usize,
@@ -75,6 +110,7 @@ impl Flow {
         for (i, r) in routines.iter().enumerate() {
             flow.entries.push(i);
             flow.steps.push(Step {
+                verb: String::new(),
                 owner: i,
                 line: r.start,
                 column: 0,
@@ -88,6 +124,7 @@ impl Flow {
         for (i, r) in routines.iter().enumerate() {
             let end = flow.steps.len();
             flow.steps.push(Step {
+                verb: String::new(),
                 owner: i,
                 line: r.end,
                 column: 0,
@@ -95,7 +132,7 @@ impl Flow {
                 uncertain: false,
             });
             let first = flow.sequence(i, r.body, end, symbols);
-            flow.steps[i].op = Op::Next(vec![first]);
+            flow.steps[i].op = Op::Next(vec![Branch::new(first, "")]);
         }
         flow
     }
@@ -116,90 +153,77 @@ impl Flow {
                 _ if terminal(stmt) => Op::Next(vec![]),
                 "ENTRY" => {
                     self.roots.push(next);
-                    Op::Next(vec![next])
+                    Op::Next(vec![Branch::new(next, "")])
                 }
                 "GO_TO" => {
                     let mut branches = vec![];
                     for target in goto_targets(stmt) {
                         if let Some(index) = symbols.resolve(target) {
-                            branches.push(self.entries[index]);
+                            branches.push(Branch::new(self.entries[index], target));
                         } else {
                             uncertain = true;
                         }
                     }
                     if d.depending_on.is_some() {
-                        branches.push(next);
+                        branches.push(Branch::new(next, "out of range"));
                     }
                     uncertain |= branches.is_empty();
                     Op::Next(branches)
                 }
-                "PERFORM" => {
-                    let times = d
-                        .times_expr
-                        .as_deref()
-                        .and_then(|s| s.split_whitespace().next()?.parse::<usize>().ok());
-                    let optional = d.perform_type.is_some() && times.is_none();
-                    let start = if times == Some(0) {
-                        next
-                    } else if d.is_inline {
-                        self.sequence(owner, &d.nested_statements, next, symbols)
-                    } else if let Some(range) = d
-                        .target
-                        .as_deref()
-                        .and_then(|name| symbols.range(name, d.thru.as_deref()))
-                    {
-                        let pc = self.steps.len();
-                        self.steps.push(Step {
-                            owner,
-                            line: stmt.location.start_line,
-                            column: stmt.location.start_column,
-                            op: Op::Perform(range, next),
-                            uncertain: false,
-                        });
-                        pc
-                    } else {
-                        uncertain = true;
-                        next
-                    };
-                    if optional {
-                        Op::Next(vec![start, next])
-                    } else {
-                        Op::Next(vec![start])
-                    }
-                }
+                "PERFORM" => self.perform(owner, stmt, next, symbols).unwrap_or_else(|| {
+                    uncertain = true;
+                    Op::Next(vec![Branch::new(next, "if returns")])
+                }),
                 "IF" => Op::Next(vec![
-                    self.sequence(owner, &d.then_statements, next, symbols),
-                    self.sequence(owner, &d.else_statements, next, symbols),
+                    Branch::new(
+                        self.sequence(owner, &d.then_statements, next, symbols),
+                        "true",
+                    ),
+                    Branch::new(
+                        self.sequence(owner, &d.else_statements, next, symbols),
+                        "false",
+                    ),
                 ]),
                 "EVALUATE" => {
-                    let mut branches =
-                        vec![self.sequence(owner, &d.when_other_statements, next, symbols)];
+                    let mut branches = vec![Branch::new(
+                        self.sequence(owner, &d.when_other_statements, next, symbols),
+                        "otherwise",
+                    )];
                     for arm in &d.when_branches {
-                        branches.push(self.sequence(owner, &arm.statements, next, symbols));
+                        branches.push(Branch::new(
+                            self.sequence(owner, &arm.statements, next, symbols),
+                            format!("when {}", arm.conditions.join(" / ")),
+                        ));
                     }
                     Op::Next(branches)
                 }
                 _ => {
-                    let mut branches = vec![next];
+                    let mut branches = vec![Branch::new(next, "")];
                     for arm in &d.search_when_branches {
-                        branches.push(self.sequence(owner, &arm.statements, next, symbols));
+                        branches.push(Branch::new(
+                            self.sequence(owner, &arm.statements, next, symbols),
+                            format!("when {}", arm.condition.as_deref().unwrap_or("")),
+                        ));
                     }
-                    for handler in [
-                        &d.invalid_key_statements,
-                        &d.not_invalid_key_statements,
-                        &d.on_exception_statements,
-                        &d.not_on_exception_statements,
-                        &d.at_end_statements,
-                        &d.not_at_end_statements,
-                        &d.on_size_error_statements,
-                        &d.not_on_size_error_statements,
-                        &d.on_overflow_statements,
-                        &d.not_on_overflow_statements,
-                        &d.aux_nested_statements,
-                        &d.nested_statements,
+                    for (label, handler) in [
+                        ("invalid key", &d.invalid_key_statements),
+                        ("not invalid key", &d.not_invalid_key_statements),
+                        ("on exception", &d.on_exception_statements),
+                        ("not on exception", &d.not_on_exception_statements),
+                        ("at end", &d.at_end_statements),
+                        ("not at end", &d.not_at_end_statements),
+                        ("on size error", &d.on_size_error_statements),
+                        ("not on size error", &d.not_on_size_error_statements),
+                        ("on overflow", &d.on_overflow_statements),
+                        ("not on overflow", &d.not_on_overflow_statements),
+                        ("aux nested", &d.aux_nested_statements),
+                        ("nested", &d.nested_statements),
                     ] {
                         if !handler.is_empty() {
-                            branches.push(self.sequence(owner, handler, next, symbols));
+                            branches.push(Branch::new(
+                                self.sequence(owner, handler, next, symbols),
+                                label,
+                            ));
                         }
                     }
                     uncertain |= stmt.stmt_type == "ALTER"
@@ -208,16 +232,93 @@ impl Flow {
                     Op::Next(branches)
                 }
             };
-            next = self.steps.len();
-            self.steps.push(Step {
-                owner,
-                line: stmt.location.start_line,
-                column: stmt.location.start_column,
-                op,
-                uncertain,
-            });
+            next = self.emit(owner, stmt, &stmt.stmt_type, op, uncertain);
         }
         next
+    }
+
+    fn emit(
+        &mut self,
+        owner: usize,
+        stmt: &StatementAsg,
+        verb: &str,
+        op: Op,
+        uncertain: bool,
+    ) -> Pc {
+        let pc = self.steps.len();
+        self.steps.push(Step {
+            verb: verb.into(),
+            owner,
+            line: stmt.location.start_line,
+            column: stmt.location.start_column,
+            op,
+            uncertain,
+        });
+        pc
+    }
+
+    // None means the range could not be resolved. A positive literal TIMES
+    // must enter the body. Subsequent trips share a test without unrolling.
+    fn perform(
+        &mut self,
+        owner: usize,
+        stmt: &StatementAsg,
+        next: Pc,
+        symbols: &Symbols,
+    ) -> Option<Op> {
+        let d = &stmt.details;
+        let times = d
+            .times_expr
+            .as_deref()
+            .and_then(|s| s.split_whitespace().next()?.parse::<usize>().ok());
+        if times == Some(0) {
+            return Some(Op::Next(vec![Branch::new(next, "zero times")]));
+        }
+        let optional = d.perform_type.is_some() && times.is_none();
+        let repeat = optional || times.is_some_and(|n| n > 1);
+        let range = if d.is_inline {
+            None
+        } else {
+            let range = symbols.range(d.target.as_deref()?, d.thru.as_deref())?;
+            if !repeat {
+                return Some(Op::Perform {
+                    range,
+                    resume: next,
+                    continuation: next,
+                });
+            }
+            Some(range)
+        };
+        let resume = if repeat {
+            self.emit(owner, stmt, "REPEAT", Op::Next(vec![]), false)
+        } else {
+            next
+        };
+        let start = match range {
+            Some(range) => self.emit(
+                owner,
+                stmt,
+                "INVOKE RANGE",
+                Op::Perform {
+                    range,
+                    resume,
+                    continuation: next,
+                },
+                false,
+            ),
+            None => self.sequence(owner, &d.nested_statements, resume, symbols),
+        };
+        if repeat {
+            self.steps[resume].op = Op::Next(vec![
+                Branch::new(start, "repeat"),
+                Branch::new(next, "done"),
+            ]);
+        }
+        let mut paths = vec![Branch::new(start, "body")];
+        if optional {
+            paths.push(Branch::new(next, "skip"));
+        }
+        Some(Op::Next(paths))
     }
 
     fn solve(&self, routines: &[Routine<'_>]) -> Analysis {
@@ -238,7 +339,7 @@ impl Flow {
             }
             match &step.op {
                 Op::Next(branches) => {
-                    for &to in branches {
+                    for &Branch { to, .. } in branches {
                         if let Some((start, end)) = context {
                             if (start..=end).contains(&i)
                                 && !(start..=end).contains(&self.steps[to].owner)
@@ -249,9 +350,13 @@ impl Flow {
                         work.push((context, to));
                     }
                 }
-                Op::Perform(range, resume) => {
+                Op::Perform {
+                    range,
+                    resume,
+                    continuation,
+                } => {
                     if returned.contains(range) {
-                        let dest = &self.steps[*resume];
+                        let dest = &self.steps[*continuation];
                         analysis.returns.insert(Return {
                             caller: i,
                             call_line: step.line,
@@ -290,6 +395,45 @@ impl Flow {
     }
 }
 
-pub(super) fn analyze(routines: &[Routine<'_>], symbols: &Symbols) -> Analysis {
-    Flow::compile(routines, symbols).solve(routines)
+pub(super) fn analyze(
+    routines: &[Routine<'_>],
+    symbols: &Symbols,
+) -> (Analysis, Vec<Vec<Instruction>>) {
+    let flow = Flow::compile(routines, symbols);
+    let analysis = flow.solve(routines);
+    // Compilation emits each routine contiguously, from its end towards its
+    // entry. Reuse those same branches, discarding the solver's entry stubs.
+    let mut charts: Vec<Vec<Instruction>> = (0..routines.len()).map(|_| Vec::new()).collect();
+    for (pc, step) in flow
+        .steps
+        .into_iter()
+        .enumerate()
+        .skip(routines.len())
+        .rev()
+    {
+        let chart = &mut charts[step.owner];
+        let first = pc + chart.len();
+        let branches = match step.op {
+            Op::End => continue,
+            Op::Next(paths) => paths,
+            Op::Perform { resume, .. } => vec![Branch::new(resume, "if returns")],
+        };
+        // A jump to a routine entry leaves this chart, even for a self-jump.
+        // Preserve its operand and use null instead of a local index.
+        let branches = branches
+            .into_iter()
+            .map(|branch| Branch {
+                to: (branch.to >= routines.len()).then(|| first - branch.to),
+                via: branch.via,
+            })
+            .collect();
+        chart.push(Instruction {
+            line: step.line,
+            column: step.column,
+            verb: step.verb,
+            branches,
+            uncertain: step.uncertain,
+        });
+    }
+    (analysis, charts)
 }

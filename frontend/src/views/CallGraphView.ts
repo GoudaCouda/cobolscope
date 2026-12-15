@@ -2,8 +2,10 @@ import type { CallGraphPayload, ParagraphLocation, ProcedureTransfer } from "../
 import { escapeHtml } from "../utils/html";
 import { openLevel3FlowchartModal, type LinearStatement } from "./Level3FlowchartModal";
 import { createTabbedCodeHost, type TabbedCodeHost } from "./TabbedCodeHost";
+import { routineChart, type Instruction } from "./routineChart";
 
 interface CyNodeData {
+  flow?: Instruction[];
   id?: string;
   label?: string;
   name?: string;
@@ -169,6 +171,7 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
   let cy: CyInstance | null = null;
   let graphCodeHost: TabbedCodeHost | null = null;
   let currentEngine = "dagre";
+  let sourceLines: string[] = [];
 
   function buildShell(container: HTMLElement): void {
     if (container.dataset.initialized === "1") return;
@@ -501,7 +504,7 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
         ? successors.map((s) => `<button type="button" class="conn-pill ngraph-jump-routine" data-routine="${escapeHtml(s)}">${escapeHtml(s)}</button>`).join(" ")
         : '<span class="ngraph-empty-tag">None</span>';
       const hasFlowData = Boolean(
-        (d.is_cfg_eligible && Array.isArray(d.cfg_elements) && d.cfg_elements.length > 0) ||
+        d.flow?.length || (d.is_cfg_eligible && Array.isArray(d.cfg_elements) && d.cfg_elements.length > 0) ||
           (Array.isArray(d.cfg_linear_statements) && d.cfg_linear_statements.length > 0),
       );
 
@@ -578,7 +581,7 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
         }
       });
       document.getElementById("ngraph-insp-flow")?.addEventListener("click", () => {
-        openLevel3FlowchartModal(d);
+        openLevel3FlowchartModal(d.flow?.length ? { ...d, ...routineChart(d.flow, sourceLines) } : d);
       });
     }
 
@@ -634,6 +637,7 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
     mount(container, payload, sourceText, copybookSources = {}) {
       if (!container || !payload || typeof window.cytoscape !== "function") return false;
       buildShell(container);
+      sourceLines = (sourceText || "").split(/\r?\n/);
       const g = payload.graph || {};
       const rawNodes = g.nodes as unknown;
       const normalizedNodes: CyNodeData[] = Array.isArray(rawNodes)

@@ -29,6 +29,8 @@ pub struct Node {
     pub is_declarative: bool,
     pub reachability: flow::Reachability,
     pub statement_count: usize,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub flow: Vec<flow::Instruction>,
     pub node_type: profile::Role,
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub io_summary: std::collections::BTreeMap<&'static str, usize>,
@@ -323,11 +325,11 @@ impl Symbols {
 pub fn build(program: &ProgramAsg) -> Graph {
     let routines = routines(&program.procedure);
     let symbols = Symbols::new(&routines);
-    let analysis = flow::analyze(&routines, &symbols);
+    let (analysis, charts) = flow::analyze(&routines, &symbols);
     let mut nodes = Vec::new();
     let mut links = Vec::new();
     let mut unresolved = Vec::new();
-    for (i, r) in routines.iter().enumerate() {
+    for (i, (r, flow)) in routines.iter().zip(charts).enumerate() {
         let mut sites = Sites {
             source: format!("r{i}"),
             ..Default::default()
@@ -361,6 +363,7 @@ pub fn build(program: &ProgramAsg) -> Graph {
             is_declarative: r.declarative,
             reachability: analysis.status(i, r.declarative),
             statement_count: sites.count,
+            flow,
             calls: sites.calls,
             external_calls,
             successors: vec![],
