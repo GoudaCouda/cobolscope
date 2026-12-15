@@ -1771,5 +1771,14 @@
     "disposition": "Test-only. Keep independent of product logic.",
     "evidence": "tests/harness/migration_browser.py",
     "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/harness/native_dictionary.py",
+    "owner": "CobolScope verification",
+    "consumer": "Native dictionary comparison",
+    "disposition": "Test-only. Retire with the frozen reference.",
+    "evidence": "tests/harness/native_dictionary.py",
+    "status": "verification"
   }
 ]

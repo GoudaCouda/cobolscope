@@ -79,11 +79,14 @@ fn occurs(field: &Field) -> String {
 }
 
 fn file_manager_type(field: &Field) -> &'static str {
-    let usage = &field.usage;
+    let usage = field.usage.replace('-', "_");
     let pic = field.pic.as_deref().unwrap_or_default();
-    if usage.contains("COMP-3") || usage.contains("PACKED") {
+    if matches!(usage.as_str(), "COMP_3" | "COMPUTATIONAL_3") || usage.contains("PACKED") {
         "PD"
-    } else if usage.contains("COMP-1") || usage.contains("COMP-2") {
+    } else if matches!(
+        usage.as_str(),
+        "COMP_1" | "COMP_2" | "COMPUTATIONAL_1" | "COMPUTATIONAL_2"
+    ) {
         "FP"
     } else if usage.contains("COMP") || usage.contains("BINARY") {
         "BI"
@@ -121,6 +124,7 @@ fn copy_lines(source: &str) -> HashMap<String, usize> {
 struct Layout<'a> {
     dictionary: Dictionary<'a>,
     references: &'a references::Index,
+    primary: &'a str,
     copies: HashMap<String, usize>,
     hide_fillers: bool,
     parents: Vec<&'a str>,
@@ -157,10 +161,7 @@ impl<'a> Layout<'a> {
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or_default();
-        let program_id = self.dictionary.program_id;
-        let is_from_copybook = !source_file.is_empty()
-            && !source_file.eq_ignore_ascii_case(program_id)
-            && !stem.eq_ignore_ascii_case(program_id);
+        let is_from_copybook = !source_file.is_empty() && source_file != self.primary;
         let copy_line = if is_from_copybook {
             self.copies
                 .get(&stem.to_ascii_uppercase())
@@ -275,6 +276,7 @@ pub fn write(
             program_id: &program.program_id,
             fields: Vec::new(),
         },
+        primary,
         copies: copy_lines(source),
         references: &references,
         hide_fillers,

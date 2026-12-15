@@ -75,3 +75,42 @@ fn sql_hosts_and_indicators_exclude_quoted_text() {
     assert_eq!(fields[1]["references"], json!(["LOOKUP-PARA"]));
     assert_eq!(fields[2]["references"], json!([]));
 }
+
+#[test]
+fn source_identity_uses_the_input_file_not_program_id_or_stem() {
+    let path = PathBuf::from("tests/fixtures/bank_of_z/cobol/GETCOMPY.cbl");
+    let opts = ParseOptions {
+        copybook_dirs: vec!["tests/fixtures/bank_of_z/copy".into()],
+        ..Default::default()
+    };
+    let program = analyze_file(&path, &opts).unwrap();
+    let mut bytes = Vec::new();
+    dictionary::write(
+        &program,
+        &fs::read_to_string(path).unwrap(),
+        false,
+        &mut bytes,
+    )
+    .unwrap();
+    let data: Value = serde_json::from_slice(&bytes).unwrap();
+    let fields = &data["fields"];
+    assert_eq!(fields[0]["is_from_copybook"], false);
+    assert_eq!(fields[1]["source_file"], "GETCOMPY.cpy");
+    assert_eq!(fields[1]["is_from_copybook"], true);
+    assert_eq!(fields[1]["copy_line"], 31);
+}
+
+#[test]
+fn packed_and_floating_types_on_a_renamed_main_file() {
+    let fields = rows(
+        include_str!("../tests/fixtures/TEST-DATA-DICT.cbl"),
+        "different.cbl",
+        false,
+    );
+    let fm = |name: &str| &fields.iter().find(|f| f["name"] == name).unwrap()["fm_type"];
+    assert_eq!(fm("WS-COMP3-PACKED-ODD"), "PD");
+    assert_eq!(fm("WS-COMP-1-FLOAT"), "FP");
+    assert_eq!(fm("WS-COMP-2-FLOAT"), "FP");
+    assert_eq!(fm("WS-COMP-HALFWORD"), "BI");
+    assert!(fields.iter().all(|f| f["is_from_copybook"] == false));
+}
