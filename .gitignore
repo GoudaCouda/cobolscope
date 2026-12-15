@@ -30,3 +30,4 @@ new_site/
 cobolscope/bin/
 node_modules/
 cobolscope/templates/assets/wasm/
+/target/

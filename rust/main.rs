@@ -1,0 +1,82 @@
+#![forbid(unsafe_code)]
+mod dictionary;
+mod references;
+
+use clap::Parser;
+use cobol_rs::{analyze_file, ParseOptions, SourceFormat};
+use std::{
+    fs,
+    io::{BufWriter, Write},
+    path::PathBuf,
+    process::ExitCode,
+};
+
+/// Export a COBOL data dictionary as JSON. This command always parses fresh input.
+#[derive(Parser)]
+struct Cli {
+    source: PathBuf,
+    #[arg(short, long)]
+    output: PathBuf,
+    #[arg(short = 'I', long = "copybook-dir")]
+    includes: Vec<PathBuf>,
+    #[arg(long = "copybook-ext")]
+    extensions: Vec<String>,
+    #[arg(short, long, default_value = "FIXED", value_parser = SourceFormat::from_arg)]
+    format: SourceFormat,
+    #[arg(long)]
+    ignore_syntax_errors: bool,
+    #[arg(long)]
+    hide_fillers: bool,
+    #[arg(long, required = true)]
+    dict: bool,
+    #[arg(long, default_value = "json", value_parser = ["json"])]
+    dict_format: String,
+    #[arg(long)]
+    no_cache: bool,
+}
+
+fn run(cli: Cli) -> Result<(), String> {
+    let mut options = ParseOptions {
+        format: cli.format,
+        copybook_dirs: cli.includes,
+        ignore_syntax_errors: cli.ignore_syntax_errors,
+        ..Default::default()
+    };
+    if !cli.extensions.is_empty() {
+        options.copybook_extensions = cli.extensions;
+    }
+    let program = analyze_file(&cli.source, &options)
+        .map_err(|e| format!("{}: {e}", cli.source.display()))?;
+    let source = fs::read(&cli.source).map_err(|e| format!("{}: {e}", cli.source.display()))?;
+    let output_error = |e: std::io::Error| format!("{}: {e}", cli.output.display());
+    let mut out = BufWriter::new(fs::File::create_new(&cli.output).map_err(output_error)?);
+    dictionary::write(
+        &program,
+        &String::from_utf8_lossy(&source),
+        cli.hide_fillers,
+        &mut out,
+    )
+    .map_err(|e| format!("{}: {e}", cli.output.display()))?;
+    out.flush().map_err(output_error)
+}
+
+fn main() -> ExitCode {
+    match run(Cli::parse()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("cobolscope: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[test]
+fn parser_matches_the_verified_build_pin() {
+    let pin = include_str!("../scripts/cobol-rs.rev").trim();
+    assert!(include_str!("../Cargo.lock").contains(&format!(
+        "git+https://github.com/GoudaCouda/cobol-rs.git?rev={pin}#{pin}"
+    )));
+}
+
+#[cfg(test)]
+mod tests;
