@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 mod dictionary;
+mod html;
 mod references;
 
 use clap::Parser;
@@ -11,7 +12,13 @@ use std::{
     process::ExitCode,
 };
 
-/// Export a COBOL data dictionary as JSON. This command always parses fresh input.
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum DictionaryFormat {
+    Json,
+    Html,
+}
+
+/// Export a COBOL dictionary. Offline HTML includes the main source. This command always parses fresh input.
 #[derive(Parser)]
 struct Cli {
     source: PathBuf,
@@ -29,8 +36,8 @@ struct Cli {
     hide_fillers: bool,
     #[arg(long, required = true)]
     dict: bool,
-    #[arg(long, default_value = "json", value_parser = ["json"])]
-    dict_format: String,
+    #[arg(long, default_value = "json", value_enum)]
+    dict_format: DictionaryFormat,
     #[arg(long)]
     no_cache: bool,
 }
@@ -54,6 +61,7 @@ fn run(cli: Cli) -> Result<(), String> {
         &program,
         &String::from_utf8_lossy(&source),
         cli.hide_fillers,
+        cli.dict_format,
         &mut out,
     )
     .map_err(|e| format!("{}: {e}", cli.output.display()))?;

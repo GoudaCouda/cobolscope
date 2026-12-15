@@ -92,3 +92,22 @@ describe("Portal bootstrap (main.ts)", () => {
     expect(blankState.style.display).toBe("flex");
   });
 });
+
+it("opens an offline native dictionary without a batch manifest or browser parser", () => {
+  document.body.innerHTML = '<main id="native-dict-view"></main><script type="application/json" id="cobolscope-dictionary"></script>';
+  document.getElementById("cobolscope-dictionary")!.textContent = JSON.stringify({
+    program_id: "REC",
+    source: "       01 CODE PIC X.",
+    ws_bytes: 1,
+    fields: [
+      { name: "CODE", section: "WORKING-STORAGE", logical_type: "Alphanumeric", byte_length: 1 },
+      { name: "ALIAS", section: "WORKING-STORAGE", logical_type: "Alphanumeric", is_redefines_root: true, byte_length: 1 },
+    ],
+  });
+  bootstrapPortal();
+  expect(document.title).toContain("REC");
+  expect(document.getElementById("ndict-stats")?.textContent).toContain("1 WS bytes");
+  expect(document.querySelectorAll("#ndict-tbody tr")).toHaveLength(2);
+  expect(document.querySelectorAll("#ndict-section option")).toHaveLength(2);
+  expect(document.querySelectorAll("#ndict-type option")).toHaveLength(2);
+});

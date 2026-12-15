@@ -1,4 +1,5 @@
 import "./styles/portal.css";
+import { mountNativeDictionary } from "./views/NativeDictionary";
 import { createPortalStore } from "./state/store";
 import { createUnitLoader } from "./state/unitLoader";
 import type {
@@ -25,7 +26,12 @@ import { createWasmWorkerPool } from "./wasm/workerPool";
 
 export function bootstrapPortal(): void {
   const manifestEl = document.getElementById("cobolscope-manifest");
-  if (!manifestEl) return;
+  if (!manifestEl) {
+    const data = document.getElementById("cobolscope-dictionary");
+    const view = document.getElementById("native-dict-view");
+    if (data?.textContent && view) mountNativeDictionary(view, JSON.parse(data.textContent));
+    return;
+  }
 
   let manifestData: ManifestData = {};
   try {

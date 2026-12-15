@@ -263,8 +263,9 @@ pub fn write(
     program: &ProgramAsg,
     source: &str,
     hide_fillers: bool,
+    format: crate::DictionaryFormat,
     out: impl Write,
-) -> serde_json::Result<()> {
+) -> std::io::Result<()> {
     let primary = Path::new(&program.source_map.primary_source_file)
         .file_name()
         .and_then(|s| s.to_str())
@@ -296,5 +297,14 @@ pub fn write(
     layout.section("WORKING-STORAGE", &data.working_storage);
     layout.section("LINKAGE", &data.linkage);
     layout.section("LOCAL-STORAGE", &data.local_storage);
-    serde_json::to_writer_pretty(out, &layout.dictionary)
+    match format {
+        crate::DictionaryFormat::Json => Ok(serde_json::to_writer_pretty(out, &layout.dictionary)?),
+        crate::DictionaryFormat::Html => crate::html::write(
+            out,
+            &layout.dictionary,
+            program,
+            source,
+            data.working_storage_bytes,
+        ),
+    }
 }

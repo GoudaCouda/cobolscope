@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 fn rows(source: &str, name: &str, hide: bool) -> Vec<Value> {
     let program = cobol_rs::analyze_str(source, name, &ParseOptions::default()).unwrap();
     let mut bytes = Vec::new();
-    dictionary::write(&program, source, hide, &mut bytes).unwrap();
+    dictionary::write(&program, source, hide, DictionaryFormat::Json, &mut bytes).unwrap();
     serde_json::from_slice::<Value>(&bytes).unwrap()["fields"]
         .as_array()
         .unwrap()
@@ -89,6 +89,7 @@ fn source_identity_uses_the_input_file_not_program_id_or_stem() {
         &program,
         &fs::read_to_string(path).unwrap(),
         false,
+        DictionaryFormat::Json,
         &mut bytes,
     )
     .unwrap();
@@ -113,4 +114,33 @@ fn packed_and_floating_types_on_a_renamed_main_file() {
     assert_eq!(fm("WS-COMP-2-FLOAT"), "FP");
     assert_eq!(fm("WS-COMP-HALFWORD"), "BI");
     assert!(fields.iter().all(|f| f["is_from_copybook"] == false));
+}
+
+#[test]
+fn html_keeps_source_as_inert_json() {
+    let source = "       IDENTIFICATION DIVISION.
+       PROGRAM-ID. SAFE.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01 TEXT-FIELD PIC X(9) VALUE '</script>'.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           DISPLAY TEXT-FIELD
+           GOBACK.";
+    let program = cobol_rs::analyze_str(source, "safe.cbl", &ParseOptions::default()).unwrap();
+    let mut html = Vec::new();
+    dictionary::write(&program, source, false, DictionaryFormat::Html, &mut html).unwrap();
+    let html = String::from_utf8(html).unwrap();
+    let json = html
+        .split_once("type=\"application/json\">")
+        .unwrap()
+        .1
+        .split_once("</script>")
+        .unwrap()
+        .0;
+    let data: Value = serde_json::from_str(json).unwrap();
+    assert_eq!(data["source"], source);
+    assert_eq!(data["ws_bytes"], 9);
+    assert_eq!(data["paragraph_locations"]["MAIN-PARA"]["start_line"], 7);
+    assert_eq!(data["fields"][0]["references"], json!(["MAIN-PARA"]));
 }

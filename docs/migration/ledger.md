@@ -138,3 +138,17 @@ The parser emits COMP_3, COMP_1 and COMP_2. Checking only hyphen spellings sent 
 The untimed differential compares every row against the reference with only the specified expected corrections. It passed for 597 fields across the 14 listed programs, including the independent compiler layout check for TEST-COMPLEX-LAYOUT. The original benchmark requires exact frozen facts. Review the corrections before introducing any revised performance comparison. Python remains available.
 
 The unchanged paired runner stopped on pair zero in build/migration/layout-native-corrected-1. Both commands exited successfully and passed the compiler layout check. The candidate fingerprint 1e34777661b16c0bf2452ed10cbbc49d2db695d1a1973209f37c138e08176006 differs from the frozen one as expected. No timing result was accepted for this build.
+
+## STAGE2-003 · Offline dictionary view
+
+Use cargo build --release --locked and run the command below with a fresh output path. The HTML contains the main COBOL source, including comments, so treat it as source code when sharing. JSON remains the default and contains no separate source or parser artifact.
+
+~~~sh
+target/release/cobolscope tests/fixtures/TEST-COMPLEX-LAYOUT.cbl --dict --dict-format html -o layout.html
+~~~
+
+The native command embeds the existing TypeScript portal bundle and CSS. Rebuild them with npm run build in frontend before compiling Rust when the frontend changes. This adds about 491 KB of uncompressed assets per standalone page and avoids a separate frontend build configuration. Use the same dictionary rows for both formats. The parser supplies storage totals and paragraph spans. TypeScript derives the filter lists and display counts. No WASM, server or network request is required. This is a single-program view. It omits workbook and copybook downloads, separate copybook sources, graph navigation and the batch manifest. Copybook clicks fall back to the main source. Repeated paragraph names across sections remain ambiguous in the existing name-keyed viewer.
+
+Local file smoke checks on Chromium, Firefox and WebKit blocked network access, compared all 48 embedded fields with native JSON, filtered to WS-STANDALONE-COUNT and opened the source pane. Wait for filtering to finish before counting rows. The first check read the count before the debounce elapsed. Firefox required browser execution outside the sandbox. The untimed 14-program differential still passed.
+
+For review, applying only STAGE2-002 to the frozen layout JSON independently produced fingerprint 1e34777661b16c0bf2452ed10cbbc49d2db695d1a1973209f37c138e08176006. The 52 changes were exactly 48 main-source flags from true to false and four packed codes from BI to PD. The benchmark still requires the original fingerprint. No corrected timing has been accepted.
