@@ -91,3 +91,23 @@ def test_shared_copybook_edit_matches_fresh_parse(tmp_path):
     assert after == read(None)
     assert {name for name in before if before[name] != after[name]} == {"A", "B"}
     assert [after[name]["dataDictionary"]["workingStorageBytes"] for name in programs] == [9, 9, 5]
+
+
+def test_corrected_archive_requires_distinct_reviewed_facts(tmp_path):
+    import json
+    from pathlib import Path
+
+    from tests.harness.migration_report import report
+
+    archive = Path("docs/migration/evidence/layout-corrected-1")
+    assert set(report(archive, "corrected")["layout"].values()) == {"pass"}
+    with pytest.raises(ValueError, match="mislabeled"):
+        report(archive, "paired")
+
+    lines = (archive / "raw.jsonl").read_text().splitlines()
+    for side, other in [("reference", "candidate"), ("candidate", "reference")]:
+        pair = json.loads(lines[0])
+        pair[side]["facts"] = pair[other]["facts"]
+        (tmp_path / "raw.jsonl").write_text("\n".join([json.dumps(pair), *lines[1:]]))
+        with pytest.raises(ValueError, match="Incorrect result"):
+            report(tmp_path, "corrected")

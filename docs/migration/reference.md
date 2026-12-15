@@ -68,10 +68,30 @@ The ratio of median times was 8.50. Python wrote two additional files and used W
 python -m tests.harness.migration_report --mode paired --input docs/migration/evidence/layout-native-1
 ~~~
 
-These results apply exclusively to the exact-match comparison commit. STAGE2-002 changes the dictionary facts and requires separate review before performance qualification. Run the untimed comparison from the repository root with the qualified reference available.
+These results apply exclusively to the exact-match comparison commit. The separately approved STAGE2-002 results follow below. Run the untimed comparison from the repository root with the qualified reference available.
 
 ~~~sh
 cargo test --release --locked
 cargo build --release --locked
 python -m tests.harness.native_dictionary target/release/cobolscope.exe
+~~~
+
+## Corrected native dictionary · 2026-12-15
+
+All [30 alternating pairs](evidence/layout-corrected-1/raw.jsonl) passed the four registered limits. The Rust code at 35e0cfb was built with cargo build --release --locked --offline. Commit 1d7d424 registered the corrected comparison before measurement. Each run validated the compiler-derived layout and the full JSON fingerprint assigned to its side. The 14-program check also passed on all 597 fields with only the [approved differences](ledger.md).
+
+| Median | Frozen Python aa5ed8b | Rust 35e0cfb |
+| --- | ---: | ---: |
+| Elapsed | 685.12 ms | 85.32 ms |
+| Programs per second | 1.46 | 11.72 |
+| Sampled peak RSS in bytes | 73,902,080 | 18,546,688 |
+| All output bytes | 105,550 | 59,667 |
+
+The ratio of median times was 8.03 within this run. Both commands were substantially faster than during the previous session on the same registered host. The cause is unknown. Avoid comparing absolute times across sessions. The Rust workflow writes only JSON. Python also writes the source and parser IR. The highest sampled candidate RSS was 19,513,344 bytes. Sampling can miss short peaks. This result covers one 48-field export, with no claim about batch capacity, browser speed or release readiness.
+
+The local raw log in build/migration/layout-corrected-1 has SHA-256 25a26c5daff28e2ad1ece9f1311a4eea93534fdca37ee87e7bf9dbeab522235b. Only absolute command paths were replaced in the archive. To verify the archive or collect a fresh run with the qualified reference on the registered host, use the following commands.
+
+~~~sh
+python -m tests.harness.migration_report --mode corrected --input docs/migration/evidence/layout-corrected-1
+python -m tests.harness.migration_runner --mode corrected --case layout --candidate target/release/cobolscope.exe --out build/migration/fresh-corrected
 ~~~
