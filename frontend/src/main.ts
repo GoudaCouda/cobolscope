@@ -1,5 +1,5 @@
 import "./styles/portal.css";
-import { mountNativeDictionary } from "./views/NativeDictionary";
+import { dictionaryPayload, mountNativeDictionary } from "./views/NativeDictionary";
 import { createPortalStore } from "./state/store";
 import { createUnitLoader } from "./state/unitLoader";
 import type {
@@ -273,7 +273,7 @@ export function bootstrapPortal(): void {
 
     const artifacts = prog.artifacts || {};
     const hasUnit = Boolean(artifacts.unit_data);
-    const hasGraph = Boolean(hasUnit || artifacts.call_graph);
+    const hasGraph = prog.has_call_graph ?? Boolean(hasUnit || artifacts.call_graph);
     const hasSource = Boolean(hasUnit || artifacts.source);
     const hasDict = Boolean(hasUnit || artifacts.data_dictionary_html || artifacts.data_dictionary);
     if (tabGraph) tabGraph.disabled = !hasGraph;
@@ -351,7 +351,7 @@ export function bootstrapPortal(): void {
           shell.showNativeDict();
           dataDictView.mount(
             dictEl,
-            payload.data_dictionary,
+            dictionaryPayload(payload.data_dictionary),
             payload.source || "",
             payload.copybook_sources || {},
           );

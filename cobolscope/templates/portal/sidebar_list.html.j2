@@ -1,0 +1,25 @@
+        <div class="sidebar-search-box">
+          <div class="search-input-wrapper">
+            <input type="search" id="prog-search" placeholder="Search programs (ID, name)..." autocomplete="off" />
+            <button class="search-clear-btn" id="search-clear" onclick="clearSearch()" title="Clear">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="sidebar-filter-bar">
+          <div class="filter-tags">
+            <button class="filter-chip active" id="filter-all" onclick="setStatusFilter('all')">All</button>
+            <button class="filter-chip" id="filter-success" onclick="setStatusFilter('success')">OK</button>
+            <button class="filter-chip" id="filter-failed" onclick="setStatusFilter('failed')">Failed</button>
+          </div>
+          <span id="prog-count-label"></span>
+        </div>
+
+        <div class="program-list" id="program-list">
+          <!-- Dynamically populated via JS from embedded manifest -->
+        </div>
+      </aside>
+
+      <!-- Resizable Sidebar Splitter -->
+      <div class="portal-splitter" id="sidebar-splitter" title="Drag to resize sidebar"></div>

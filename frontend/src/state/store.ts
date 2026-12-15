@@ -95,7 +95,7 @@ export function createPortalStore(manifest: ManifestData): PortalStore {
 
     const artifacts = prog.artifacts || {};
     const hasUnit = Boolean(artifacts.unit_data);
-    const hasGraph = Boolean(hasUnit || artifacts.call_graph);
+    const hasGraph = prog.has_call_graph ?? Boolean(hasUnit || artifacts.call_graph);
     const hasSource = Boolean(hasUnit || artifacts.source);
     const hasDict = Boolean(hasUnit || artifacts.data_dictionary_html || artifacts.data_dictionary);
 
@@ -118,10 +118,10 @@ export function createPortalStore(manifest: ManifestData): PortalStore {
       state.activeArtifactType = targetArt as ProgramArtifactType;
     } else if (hasGraph) {
       state.activeArtifactType = "call_graph";
-    } else if (hasSource) {
-      state.activeArtifactType = "source";
     } else if (hasDict) {
       state.activeArtifactType = "data_dictionary";
+    } else if (hasSource) {
+      state.activeArtifactType = "source";
     } else {
       state.activeArtifactType = "call_graph";
     }

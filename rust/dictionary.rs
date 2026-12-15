@@ -299,6 +299,13 @@ pub fn write(
     layout.section("LOCAL-STORAGE", &data.local_storage);
     match format {
         crate::DictionaryFormat::Json => Ok(serde_json::to_writer_pretty(out, &layout.dictionary)?),
+        crate::DictionaryFormat::Unit => crate::portal::write_unit(
+            out,
+            program,
+            source,
+            data.working_storage_bytes,
+            &layout.dictionary.fields,
+        ),
         crate::DictionaryFormat::Html => crate::html::write(
             out,
             &layout.dictionary,

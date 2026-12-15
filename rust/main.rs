@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 mod dictionary;
 mod html;
+mod portal;
 mod references;
 
 use clap::Parser;
@@ -16,9 +17,11 @@ use std::{
 enum DictionaryFormat {
     Json,
     Html,
+    #[value(skip)]
+    Unit,
 }
 
-/// Export a COBOL dictionary. Offline HTML includes the main source. This command always parses fresh input.
+/// Export a COBOL dictionary or a team portal. HTML and portal exports include source code.
 #[derive(Parser)]
 struct Cli {
     source: PathBuf,
@@ -34,8 +37,11 @@ struct Cli {
     ignore_syntax_errors: bool,
     #[arg(long)]
     hide_fillers: bool,
-    #[arg(long, required = true)]
+    #[arg(long, required_unless_present = "portal", conflicts_with = "portal")]
     dict: bool,
+    /// Recursively build an offline source and dictionary portal in a new directory.
+    #[arg(long, conflicts_with = "dict_format")]
+    portal: bool,
     #[arg(long, default_value = "json", value_enum)]
     dict_format: DictionaryFormat,
     #[arg(long)]
@@ -51,6 +57,10 @@ fn run(cli: Cli) -> Result<(), String> {
     };
     if !cli.extensions.is_empty() {
         options.copybook_extensions = cli.extensions;
+    }
+    if cli.portal {
+        return portal::generate(&cli.source, &cli.output, &options, cli.hide_fillers)
+            .map_err(|e| format!("{}: {e}", cli.output.display()));
     }
     let program = analyze_file(&cli.source, &options)
         .map_err(|e| format!("{}: {e}", cli.source.display()))?;

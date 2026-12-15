@@ -3,7 +3,7 @@ use serde::Serialize;
 use std::{collections::BTreeMap, io::Write};
 
 #[derive(Serialize)]
-struct Span {
+pub(crate) struct Span {
     start_line: usize,
     end_line: usize,
 }
@@ -24,27 +24,11 @@ pub fn write(
     source: &str,
     ws_bytes: i64,
 ) -> std::io::Result<()> {
-    let procedure = &program.procedure;
-    let locations = procedure
-        .sections
-        .iter()
-        .map(|s| (&s.name, &s.location))
-        .chain(procedure.paragraphs.iter().map(|p| (&p.name, &p.location)));
     let page = Page {
         dictionary,
         source,
         ws_bytes,
-        paragraph_locations: locations
-            .map(|(name, loc)| {
-                (
-                    name.to_ascii_uppercase(),
-                    Span {
-                        start_line: loc.start_line,
-                        end_line: loc.end_line,
-                    },
-                )
-            })
-            .collect(),
+        paragraph_locations: paragraph_locations(program),
     };
     // HTML parses script end tags even in a non-executable JSON block.
     let json = serde_json::to_string(&page)?.replace('<', r"\u003c");
@@ -60,4 +44,24 @@ pub fn write(
 <script id="cobolscope-dictionary" type="application/json">{json}</script>
 <script>{script}</script></body></html>"#
     )
+}
+
+pub fn paragraph_locations(program: &ProgramAsg) -> BTreeMap<String, Span> {
+    let procedure = &program.procedure;
+    let locations = procedure
+        .sections
+        .iter()
+        .map(|s| (&s.name, &s.location))
+        .chain(procedure.paragraphs.iter().map(|p| (&p.name, &p.location)));
+    locations
+        .map(|(name, loc)| {
+            (
+                name.to_ascii_uppercase(),
+                Span {
+                    start_line: loc.start_line,
+                    end_line: loc.end_line,
+                },
+            )
+        })
+        .collect()
 }

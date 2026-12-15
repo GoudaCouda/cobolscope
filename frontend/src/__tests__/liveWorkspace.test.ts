@@ -1,8 +1,14 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, onTestFinished, describe, expect, it, vi } from "vitest";
 import { createUnitLoader } from "../state/unitLoader";
 import type { CobolRsIr, ManifestData } from "../types/portal";
-import { createLiveWorkspace, type WorkspaceDataset } from "../views/LiveWorkspace";
+import { createLiveWorkspace as mountWorkspace, type LiveWorkspaceOptions, type WorkspaceDataset } from "../views/LiveWorkspace";
 import type { BatchParseResult, WasmWorkerPool } from "../wasm/workerPool";
+
+function createLiveWorkspace(options: LiveWorkspaceOptions) {
+  const workspace = mountWorkspace(options);
+  onTestFinished(() => workspace.destroy());
+  return workspace;
+}
 
 function makeSampleIr(programId = "SANDBOX"): CobolRsIr {
   return {

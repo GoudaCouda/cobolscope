@@ -120,3 +120,17 @@ describe("PortalStore", () => {
     expect(onMounted).not.toHaveBeenCalled();
   });
 });
+
+it("opens dictionary-only units without assuming a graph and keeps the source tab across programs", () => {
+  const store = createPortalStore({
+    programs: ["ONE", "TWO"].map((program_id) => ({
+      program_id, status: "SUCCESS", has_call_graph: false,
+      artifacts: { unit_data: program_id + ".js", source: "#source", data_dictionary: "#dict" },
+    })),
+  });
+  store.selectProgram("ONE", "call_graph");
+  expect(store.getState().activeArtifactType).toBe("data_dictionary");
+  store.switchArtifact("source");
+  store.selectProgram("TWO");
+  expect(store.getState().activeArtifactType).toBe("source");
+});

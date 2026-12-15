@@ -31,6 +31,7 @@ export interface ProgramEntry {
   error?: string;
   total_paragraphs?: number;
   total_statements?: number;
+  has_call_graph?: boolean;
   jcl_invocations?: JclInvocation[];
   file_mappings?: Record<string, unknown>[];
   artifacts?: ProgramArtifacts;

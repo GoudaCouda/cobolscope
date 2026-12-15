@@ -1,0 +1,179 @@
+use crate::{dictionary, html, DictionaryFormat};
+use cobol_rs::{analyze_file, ParseOptions, ProgramAsg};
+use serde::Serialize;
+use serde_json::json;
+use std::{
+    collections::{BTreeMap, HashMap},
+    fs,
+    io::{self, BufWriter, Write},
+    path::{Path, PathBuf},
+};
+
+#[derive(Serialize)]
+struct Dictionary<'a, Rows> {
+    program_id: &'a str,
+    dictionary_rows: &'a Rows,
+    summary: serde_json::Value,
+    paragraph_locations: BTreeMap<String, html::Span>,
+}
+
+#[derive(Serialize)]
+struct Unit<'a, Rows> {
+    unit_type: &'static str,
+    program_id: &'a str,
+    source: &'a str,
+    data_dictionary: Dictionary<'a, Rows>,
+}
+
+// A local script works on file:// URLs where browsers restrict JSON fetches.
+pub fn write_unit(
+    mut out: impl Write,
+    program: &ProgramAsg,
+    source: &str,
+    ws_bytes: i64,
+    rows: &impl Serialize,
+) -> io::Result<()> {
+    let id = &program.program_id;
+    let unit = Unit {
+        unit_type: "program",
+        program_id: id,
+        source,
+        data_dictionary: Dictionary {
+            program_id: id,
+            dictionary_rows: rows,
+            summary: json!({"ws_bytes": ws_bytes}),
+            paragraph_locations: html::paragraph_locations(program),
+        },
+    };
+    write!(
+        out,
+        "window.__COBOLSCOPE_LOAD_UNIT__({}, ",
+        serde_json::to_string(&format!("program:{id}"))?
+    )?;
+    serde_json::to_writer(&mut out, &unit)?;
+    writeln!(out, ");")
+}
+
+fn discover(dir: &Path, files: &mut Vec<PathBuf>) -> io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        let path = entry.path();
+        if kind.is_dir() {
+            discover(&path, files)?;
+        } else if kind.is_file()
+            && path
+                .extension()
+                .and_then(|s| s.to_str())
+                .is_some_and(|ext| {
+                    ["cbl", "cob", "cobol"]
+                        .iter()
+                        .any(|x| ext.eq_ignore_ascii_case(x))
+                })
+        {
+            files.push(path);
+        }
+    }
+    Ok(())
+}
+
+pub fn generate(
+    input: &Path,
+    output: &Path,
+    options: &ParseOptions,
+    hide_fillers: bool,
+) -> io::Result<()> {
+    let mut paths = Vec::new();
+    discover(input, &mut paths)?;
+    if paths.is_empty() {
+        return Err(io::Error::other(format!(
+            "no COBOL programs in {}",
+            input.display()
+        )));
+    }
+    paths.sort();
+    fs::create_dir(output)?;
+    fs::create_dir(output.join("data"))?;
+    let mut programs = Vec::new();
+    let mut seen = HashMap::new();
+    let mut failures = 0;
+    for (i, path) in paths.iter().enumerate() {
+        let relative = path.strip_prefix(input).unwrap_or(path);
+        let parsed = analyze_file(path, options);
+        let id = match &parsed {
+            Ok(program) => program.program_id.clone(),
+            Err(_) => relative.to_string_lossy().into_owned(),
+        };
+        if let Some(previous) = seen.insert(id.to_ascii_uppercase(), relative) {
+            return Err(io::Error::other(format!(
+                "duplicate program ID {id} in {} and {}",
+                previous.display(),
+                relative.display()
+            )));
+        }
+        let program = match parsed {
+            Ok(program) => program,
+            Err(error) => {
+                failures += 1;
+                eprintln!("{}: {error}", relative.display());
+                programs.push(json!({"program_id": id, "status": "FAILED", "error": error}));
+                continue;
+            }
+        };
+        let source = fs::read_to_string(path)?;
+        // Program IDs are user input. Keep them out of filesystem paths.
+        let url = format!("data/{i}.js");
+        let mut out = BufWriter::new(fs::File::create_new(output.join(&url))?);
+        dictionary::write(
+            &program,
+            &source,
+            hide_fillers,
+            DictionaryFormat::Unit,
+            &mut out,
+        )?;
+        out.flush()?;
+        programs.push(json!({
+            "program_id": id, "status": "SUCCESS", "has_call_graph": false,
+            "total_paragraphs": program.procedure.paragraphs.len(),
+            "artifacts": {
+                "unit_data": url,
+                "source": format!("#program={id}&tab=source"),
+                "data_dictionary": format!("#program={id}&tab=data_dictionary")
+            }
+        }));
+    }
+    let manifest = serde_json::to_string(&json!({"programs": programs, "jobs": []}))?;
+    fs::write(output.join("manifest.json"), &manifest)?;
+    fs::create_dir(output.join("assets"))?;
+    fs::write(
+        output.join("assets/portal.css"),
+        include_bytes!("../cobolscope/templates/assets/portal.css"),
+    )?;
+    fs::write(
+        output.join("assets/portal.bundle.js"),
+        include_bytes!("../cobolscope/templates/assets/portal.bundle.js"),
+    )?;
+    let header = include_str!("../cobolscope/templates/portal/sidebar_header.html.j2");
+    let list = include_str!("../cobolscope/templates/portal/sidebar_list.html.j2");
+    let viewer = include_str!("../cobolscope/templates/portal/viewer.html.j2");
+    let manifest = manifest.replace('<', r"\u003c");
+    let index = format!(
+        r#"<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CobolScope documentation portal</title>
+<link rel="stylesheet" href="assets/portal.css"></head>
+<body><main class="portal-main"><div id="viewer-container" style="display:flex;width:100%;height:100%">
+{header}{list}{viewer}</div></main>
+<script id="cobolscope-manifest" type="application/json">{manifest}</script>
+<script src="assets/portal.bundle.js"></script></body></html>"#
+    );
+    fs::write(output.join("index.html"), index)?;
+    if failures > 0 {
+        return Err(io::Error::other(format!(
+            "{failures} of {} programs failed. See index.html",
+            paths.len()
+        )));
+    }
+    Ok(())
+}

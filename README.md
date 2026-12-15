@@ -106,6 +106,21 @@ To upgrade the parser, commit a full lowercase SHA in `scripts/cobol-rs.rev`. In
 
 ## Usage
 
+### Native Rust preview
+
+Build from the repository root with Cargo. The CLI uses the pinned cobol-rs parser and the bundled TypeScript viewer. Generate a team portal from the example programs with the following commands.
+
+```sh
+cargo build --release --locked
+target/release/cobolscope tests/fixtures/bank_of_z/cobol --portal -I tests/fixtures/bank_of_z/copy -o bank-portal
+```
+
+Open `bank-portal/index.html` locally. Keep the folder together when sharing it. **The portal includes the COBOL source.** It works offline without Python, WASM or a web server.
+
+Use a new output directory for each run. The CLI scans subdirectories for `.cbl`, `.cob` and `.cobol` files. Repeat `-I` to specify additional copybook directories. A parse failure appears in the program list and causes a nonzero exit. Duplicate program IDs stop generation before publication of the index.
+
+The native portal supports source and dictionary views. Use the Python CLI below for graphs, JCL and other features. For a single source file, use `--dict --dict-format json` or `--dict --dict-format html` with `-o` pointing to a new file.
+
 ### 1. Repository-Level Batch Processing (Recommended)
 
 Run CobolScope with `--graph` and `--dict` on a folder of COBOL programs, copybooks, and JCL streams to generate a standalone interactive **HTML documentation portal**:

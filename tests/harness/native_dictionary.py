@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from tests.harness.migration_corpus import REFERENCE
+from tests.harness.migration_corpus import REFERENCE, generate
 from tests.harness.migration_runner import BANK, FIXTURES, LAYOUT, dictionary_facts
 
 PROBES = Path("tests/grammar_probe/fixtures")
@@ -43,7 +43,53 @@ def compare(candidate, source, include):
         print(f"{source.name} matched {len(actual['fields'])} fields")
 
 
+def check_portal(source, site):
+    expected = json.loads(source.with_suffix(".expected.json").read_bytes())
+    programs = json.loads((site / "manifest.json").read_bytes())["programs"]
+    if sorted(p["program_id"] for p in programs) != sorted(expected):
+        raise ValueError("Wrong native program roster")
+    for program in programs:
+        name = program["program_id"]
+        script = (site / program["artifacts"]["unit_data"]).read_text(encoding="utf-8").strip()
+        prefix = f'window.__COBOLSCOPE_LOAD_UNIT__("program:{name}", '
+        unit = json.loads(script.removeprefix(prefix).removesuffix(");"))
+        if unit["program_id"] != name or unit["source"] != (source / f"{name}.cbl").read_bytes().decode():
+            raise ValueError(f"Wrong program identity or source for {name}")
+        rows = unit["data_dictionary"]["dictionary_rows"]
+        spec = expected[name]
+        fields = [(f"F{i}", width) for i, width in enumerate(spec["widths"])]
+        if spec["shared"]:
+            fields.insert(0, ("SHARED-VALUE", 5))
+        if [(r["name"], r["byte_length"]) for r in rows] != fields:
+            raise ValueError(f"Wrong fields for {name}")
+    print(f"Verified {len(expected)} native portal units")
+
+
+def portal_smoke(candidate):
+    with TemporaryDirectory() as folder:
+        source = Path(folder) / "src"
+        generate(3, 42, source)
+        args = [candidate, source, "--portal", "-I", source, "-o"]
+        site = Path(folder) / "site"
+        subprocess.run([*args, site], check=True)
+        check_portal(source, site)
+        nested = source / "nested"
+        nested.mkdir()
+        duplicate = nested / "another.COB"
+        duplicate.write_bytes((source / "P0000000.cbl").read_bytes())
+        result = subprocess.run([*args, Path(folder) / "duplicate"], capture_output=True)
+        if result.returncode == 0 or b"duplicate program ID" not in result.stderr:
+            raise ValueError("Duplicate program ID accepted")
+        duplicate.write_bytes(b"       IDENTIFICATION DIVISION.\n       PROGRAM-ID. INVALID.\n       COPY MISSINGBOOK.\n")
+        partial = Path(folder) / "partial"
+        result = subprocess.run([*args, partial], capture_output=True)
+        entries = json.loads((partial / "manifest.json").read_bytes())["programs"]
+        if result.returncode == 0 or sorted(p["status"] for p in entries) != ["FAILED"] + ["SUCCESS"] * 3:
+            raise ValueError("Missing copybook was not reported alongside successful programs")
+
+
 if __name__ == "__main__":
     for directory, include, names in CASES:
         for name in names.split():
             compare(Path(sys.argv[1]).resolve(), directory / f"{name}.cbl", include)
+    portal_smoke(Path(sys.argv[1]).resolve())
