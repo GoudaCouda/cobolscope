@@ -28,5 +28,9 @@
     "layout-c": "a7768662365f08abbc9ed867940a188b116b558f3859c0d37bb38c85b3d59eb5",
     "layout-d": "e34413fd58d72b0c72bbce5ed312f73d53e6fac1fa62d3cf5583d3e32573ecc9"
   },
-  "runner": "afd4cf7c7110e2f297e90e2e585bee0ac6ea2227d034b55fc4028036c4566483"
+  "runner": "a15c9f5a5c00d314a847bfdf1ae4132581d50c353fb25529aed2a4ba1af3939e",
+  "original_runner": "afd4cf7c7110e2f297e90e2e585bee0ac6ea2227d034b55fc4028036c4566483",
+  "corrected_facts": {
+    "layout": "1e34777661b16c0bf2452ed10cbbc49d2db695d1a1973209f37c138e08176006"
+  }
 }

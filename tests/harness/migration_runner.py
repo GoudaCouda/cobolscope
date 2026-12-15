@@ -241,13 +241,13 @@ def prepare(name, work, manifest):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=["smoke", "baseline", "paired"], required=True)
+    parser.add_argument("--mode", choices=["smoke", "baseline", "paired", "corrected"], required=True)
     parser.add_argument("--case", default="layout")
     parser.add_argument("--candidate", type=Path)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
-    if (args.mode == "paired") != bool(args.candidate):
-        parser.error("--candidate required only in paired mode")
+    if (args.mode in ("paired", "corrected")) != bool(args.candidate):
+        parser.error("--candidate required only in paired or corrected mode")
     manifest = json.loads(MANIFEST.read_bytes())
     policy = json.loads(POLICY.read_bytes())
     if reference(REFERENCE, REFERENCE / "build/provenance/qualified.json") != manifest["reference"]:
@@ -260,10 +260,16 @@ def main():
     host = fingerprint([platform.platform(), platform.processor(), os.cpu_count(), psutil.virtual_memory().total])
     command = [sys.executable, "-m", "cobolscope.cli"]
     runs = 1 if args.mode == "smoke" else policy["capacity_runs" if args.case == "generated-10000" else "primary_runs"]
-    if args.mode == "paired":
+    if args.mode in ("paired", "corrected"):
         budgets = json.loads((ROOT / "docs/migration/budgets.json").read_bytes())
         if not budgets["approved"] or args.case not in budgets["limits"]:
             raise ValueError("no approved limits for this workload")
+        expected = {"reference": budgets["expected_facts"][args.case]}
+        expected["candidate"] = (
+            budgets["corrected_facts"][args.case] if args.mode == "corrected" else expected["reference"]
+        )
+        if digest(Path(__file__)) != budgets["runner"]:
+            raise ValueError("unregistered measurement runner")
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=False)
     common = dict(
@@ -297,7 +303,10 @@ def main():
                     row[role] = run_case(dict(case, command=argv), work)
                 ref = row["reference"]
                 first = first or ref.get("facts")
-                row["verified"] = all(row[k]["verified"] and row[k]["facts"] == first for k, _ in order)
+                if args.candidate:
+                    row["verified"] = all(row[k]["verified"] and row[k]["facts"] == expected[k] for k, _ in order)
+                else:
+                    row["verified"] = ref["verified"] and ref["facts"] == first
                 row["order"] = [k for k, _ in order]
                 if not args.candidate:
                     row.pop("reference")

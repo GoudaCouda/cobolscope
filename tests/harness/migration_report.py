@@ -18,7 +18,7 @@ def evaluate(samples: list[dict], gate: dict) -> str:
     capacity = gate.get("capacity")
     count = 5 if capacity else 100 if gate.get("interactive") else 30
     if len(samples) != count or any(
-        row.get("mode") != "paired"
+        row.get("mode") not in ("paired", "corrected")
         or not row.get("verified")
         or row.get("status", "ok") != "ok"
         or not row.get("host")
@@ -86,24 +86,28 @@ def report(path: Path, mode: str):
         if len(group) != expected_count or not all(r["verified"] for r in group):
             raise ValueError("Missing or unverified samples")
         if mode != "smoke" and key in budgets["limits"]:
+            runners = {budgets["runner"]}
+            if mode != "corrected":
+                runners.add(budgets["original_runner"])
             for r in group:
-                if any(
-                    r[field] != budgets[field] for field in ("host", "manifest", "policy", "reference_commit", "runner")
+                if r["runner"] not in runners or any(
+                    r[field] != budgets[field] for field in ("host", "manifest", "policy", "reference_commit")
                 ):
                     raise ValueError("Run does not match registered conditions")
             if mode == "baseline" and group[0]["facts"] != budgets["expected_facts"][key]:
                 raise ValueError("Baseline does not match registered output")
-        if mode == "paired":
+        if mode in ("paired", "corrected"):
+            targets = budgets["corrected_facts"] if mode == "corrected" else budgets["expected_facts"]
             if not budgets["approved"]:
                 raise ValueError("No approved limits")
             for r in group:
                 if r["order"] != (["candidate", "reference"] if r["index"] % 2 else ["reference", "candidate"]):
                     raise ValueError("Invalid paired order")
-                for side in ("candidate", "reference"):
+                for side, facts in (("candidate", targets), ("reference", budgets["expected_facts"])):
                     if (
                         not r[side]["verified"]
                         or r[side]["status"] != "ok"
-                        or r[side]["facts"] != budgets["expected_facts"][key]
+                        or r[side]["facts"] != facts[key]
                     ):
                         raise ValueError("Incorrect result in pair")
             output[key] = {}
@@ -123,6 +127,6 @@ def report(path: Path, mode: str):
 if __name__ == "__main__":
     cli = argparse.ArgumentParser()
     cli.add_argument("--input", type=Path, required=True)
-    cli.add_argument("--mode", choices=["smoke", "baseline", "paired"], required=True)
+    cli.add_argument("--mode", choices=["smoke", "baseline", "paired", "corrected"], required=True)
     args = cli.parse_args()
     print(json.dumps(report(args.input, args.mode), indent=2))

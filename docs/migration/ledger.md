@@ -152,3 +152,9 @@ The native command embeds the existing TypeScript portal bundle and CSS. Rebuild
 Local file smoke checks on Chromium, Firefox and WebKit blocked network access, compared all 48 embedded fields with native JSON, filtered to WS-STANDALONE-COUNT and opened the source pane. Wait for filtering to finish before counting rows. The first check read the count before the debounce elapsed. Firefox required browser execution outside the sandbox. The untimed 14-program differential still passed.
 
 For review, applying only STAGE2-002 to the frozen layout JSON independently produced fingerprint 1e34777661b16c0bf2452ed10cbbc49d2db695d1a1973209f37c138e08176006. The 52 changes were exactly 48 main-source flags from true to false and four packed codes from BI to PD. The benchmark still requires the original fingerprint. No corrected timing has been accepted.
+
+## STAGE2-004 · Approved dictionary corrections and output scope
+
+On 2026-12-15 the owner approved both STAGE2-002 corrections and standalone exports writing only the requested file. JSON omits the source and parser sidecars. HTML includes main source for navigation.
+
+Before timing, derive corrected layout facts from the frozen reference using expected_dictionary in tests/harness/native_dictionary.py. The result changes only the 52 values listed above. The new corrected mode checks each reference against its original full fingerprint and each candidate against the corrected full fingerprint. The paired mode still requires the original on both sides. Retain the prior runner hash for historical reports. Timing, compiler checks, workload, thresholds and statistical comparison remain unchanged. The measurement covers the JSON command only.
