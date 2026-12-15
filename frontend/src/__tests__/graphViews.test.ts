@@ -119,3 +119,24 @@ describe("CallGraphView & JclPipelineView", () => {
     expect(onSelectProgram).toHaveBeenCalledWith("PGMA");
   });
 });
+
+it("projects native transfers without inventing resolved targets or merging repeated sites", () => {
+  const mock = createMockCytoscapeFactory();
+  window.cytoscape = mock.factory;
+  const cg = createCallGraphView({ getProgramIds: () => new Set(), onSelectProgram: vi.fn() });
+  const site = { source: "r0", target: "r1", edge_type: "PERFORM", operand: "WORK" };
+  const graph = {
+    program_id: "SITES",
+    nodes: [{ id: "r0", label: "MAIN" }, { id: "r1", label: "WORK" }],
+    edges: [{ ...site, line_number: 5 }, { ...site, line_number: 6 }],
+    unresolved: [{ source: "r0", edge_type: "GO_TO", line_number: 7, operand: "MISSING" }],
+  };
+  const container = document.createElement("div");
+  document.body.replaceChildren(container);
+  expect(cg.mount(container, { graph }, "")).toBe(true);
+  const elements = mock.addFn.mock.calls[0][0];
+  expect(elements).toHaveLength(4);
+  expect(elements[2].data.id).not.toBe(elements[3].data.id);
+  expect(elements[0].data.transfers).toEqual(["L5 PERFORM WORK", "L6 PERFORM WORK", "L7 GO TO MISSING (unresolved)"]);
+  expect(document.getElementById("ngraph-stats")?.textContent).toContain("1 unresolved");
+});

@@ -1,4 +1,4 @@
-import type { CallGraphPayload, ParagraphLocation } from "../types/portal";
+import type { CallGraphPayload, ParagraphLocation, ProcedureTransfer } from "../types/portal";
 import { escapeHtml } from "../utils/html";
 import { openLevel3FlowchartModal, type LinearStatement } from "./Level3FlowchartModal";
 import { createTabbedCodeHost, type TabbedCodeHost } from "./TabbedCodeHost";
@@ -26,6 +26,8 @@ interface CyNodeData {
   statement_count?: number;
   cyclomatic_complexity?: number;
   external_calls?: string[];
+  calls?: Array<{ line_number: number; program: string; dynamic: boolean }>;
+  transfers?: string[];
   called_by?: string[];
   successors?: string[];
   source_field_ids?: string[];
@@ -35,6 +37,34 @@ interface CyNodeData {
   cfg_elements?: Array<{ data?: Record<string, unknown>; classes?: string }>;
   cfg_linear_statements?: LinearStatement[];
   [key: string]: unknown;
+}
+
+// Native graphs only send semantic facts. Build layout elements once in the browser.
+function procedureElements(nodes: CyNodeData[], graph: NonNullable<CallGraphPayload["graph"]>) {
+  const sites = new Map<string, string[]>();
+  function describe(t: ProcedureTransfer, unresolved = false) {
+    const entries = sites.get(t.source) ?? [];
+    const verb = t.edge_type === "PERFORM_THRU" ? "PERFORM" : t.edge_type.replaceAll("_", " ");
+    const range = t.thru ? " THRU " + t.thru : "";
+    entries.push(`L${t.line_number} ${verb} ${t.operand}${range}${unresolved ? " (unresolved)" : ""}`);
+    sites.set(t.source, entries);
+  }
+  const edges = (graph.edges ?? []).map((raw, i) => {
+    const transfer = raw as ProcedureTransfer & { target: string };
+    describe(transfer);
+    return { data: { ...transfer, id: "e" + i } };
+  });
+  for (const item of graph.unresolved ?? []) describe(item, true);
+  return [
+    ...nodes.map(node => {
+      const transfers = sites.get(node.id ?? "") ?? [];
+      for (const call of node.calls ?? []) {
+        transfers.push(`L${call.line_number} CALL ${call.program}${call.dynamic ? " (dynamic)" : ""}`);
+      }
+      return { data: { ...node, transfers } };
+    }),
+    ...edges,
+  ];
 }
 
 interface CyCollection {
@@ -137,7 +167,7 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
             <option value="elk">ELK (Layered)</option>
             <option value="breadthfirst">Breadthfirst</option>
           </select>
-          <button type="button" id="ngraph-zoom-out" class="btn-secondary" style="padding:4px 8px;font-size:12px;" title="Zoom Out">−</button>
+          <button type="button" id="ngraph-zoom-out" class="btn-secondary" style="padding:4px 8px;font-size:12px;" title="Zoom Out">âˆ’</button>
           <button type="button" id="ngraph-zoom-in" class="btn-secondary" style="padding:4px 8px;font-size:12px;" title="Zoom In">+</button>
           <button type="button" id="ngraph-fit" class="btn-secondary" style="padding:4px 10px;font-size:12px;">Fit</button>
           <button type="button" id="ngraph-zoom-reset" class="btn-secondary" style="padding:4px 8px;font-size:12px;" title="Reset 1:1">1:1</button>
@@ -446,6 +476,9 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
         .join(" ");
       const callers = Array.isArray(d.called_by) ? d.called_by : [];
       const successors = Array.isArray(d.successors) ? d.successors : [];
+      const siteDetails = d.transfers?.length
+        ? `<div class="ngraph-insp-sec"><span class="ngraph-insp-lbl">Transfer sites</span>${d.transfers.map(site => `<div>${escapeHtml(site)}</div>`).join("")}</div>`
+        : "";
       const callerTags = callers.length
         ? callers.map((c) => `<button type="button" class="conn-pill ngraph-jump-routine" data-routine="${escapeHtml(c)}">${escapeHtml(c)}</button>`).join(" ")
         : '<span class="ngraph-empty-tag">None</span>';
@@ -466,7 +499,7 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
               ${d.type_label ? `<span class="ngraph-badge-type">${escapeHtml(d.type_label)}</span>` : ""}
             </div>
           </div>
-          <button type="button" id="ngraph-insp-close" class="btn-secondary" style="padding:2px 6px;font-size:11px;">×</button>
+          <button type="button" id="ngraph-insp-close" class="btn-secondary" style="padding:2px 6px;font-size:11px;">Ã—</button>
         </div>
         <div class="ngraph-insp-meta">
           ${d.section ? `<span>Section: <b>${escapeHtml(d.section)}</b></span>` : ""}
@@ -482,8 +515,9 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
         </div>
         <div class="ngraph-insp-sec"><span class="ngraph-insp-lbl">Invoked By</span><div class="ngraph-insp-tags">${callerTags}</div></div>
         <div class="ngraph-insp-sec"><span class="ngraph-insp-lbl">Calls</span><div class="ngraph-insp-tags">${succTags}</div></div>
-        <div class="ngraph-insp-sec"><span class="ngraph-insp-lbl">Reads</span><div class="ngraph-insp-tags">${formatFieldChips(d.source_field_ids, "None")}</div></div>
-        <div class="ngraph-insp-sec"><span class="ngraph-insp-lbl">Writes</span><div class="ngraph-insp-tags">${formatFieldChips(d.target_field_ids, "None")}</div></div>
+        ${siteDetails}
+        ${d.source_field_ids || d.target_field_ids ? `<div class="ngraph-insp-sec"><span class="ngraph-insp-lbl">Reads</span><div class="ngraph-insp-tags">${formatFieldChips(d.source_field_ids, "None")}</div></div>
+        <div class="ngraph-insp-sec"><span class="ngraph-insp-lbl">Writes</span><div class="ngraph-insp-tags">${formatFieldChips(d.target_field_ids, "None")}</div></div>` : ""}
       `;
       insp.style.display = "block";
       document.getElementById("ngraph-insp-close")?.addEventListener("click", () => {
@@ -615,7 +649,9 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
       if (statsEl) {
         const nodeCount = normalizedNodes.length;
         const edgeCount = Array.isArray(g.edges) ? g.edges.length : 0;
-        statsEl.innerHTML = `<span><b>${nodeCount}</b> routines</span><span><b>${edgeCount}</b> edges</span>`;
+        const missing = g.unresolved?.length ?? 0;
+        statsEl.innerHTML = `<span><b>${nodeCount}</b> routines</span><span><b>${edgeCount}</b> edges</span>`
+          + (missing ? `<span><b>${missing}</b> unresolved</span>` : "");
       }
 
       const rawEng = payload.initialEnginePreference || "dagre";
@@ -634,7 +670,7 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
       if (!instance) return false;
       instance.batch(() => {
         instance.elements().remove();
-        instance.add(payload.cytoElements || []);
+        instance.add(payload.cytoElements ?? procedureElements(normalizedNodes, g));
       });
       instance.resize();
       runLayout();

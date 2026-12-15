@@ -1,4 +1,4 @@
-use crate::{dictionary, html, DictionaryFormat};
+use crate::{dictionary, graph, html};
 use cobol_rs::{analyze_file, ParseOptions, ProgramAsg};
 use serde::Serialize;
 use serde_json::json;
@@ -18,7 +18,14 @@ struct Dictionary<'a, Rows> {
 }
 
 #[derive(Serialize)]
+struct GraphPayload<'a> {
+    graph: &'a graph::Graph,
+}
+
+#[derive(Serialize)]
 struct Unit<'a, Rows> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    call_graph: Option<GraphPayload<'a>>,
     unit_type: &'static str,
     program_id: &'a str,
     source: &'a str,
@@ -26,15 +33,17 @@ struct Unit<'a, Rows> {
 }
 
 // A local script works on file:// URLs where browsers restrict JSON fetches.
-pub fn write_unit(
+fn write_unit(
     mut out: impl Write,
     program: &ProgramAsg,
     source: &str,
     ws_bytes: i64,
     rows: &impl Serialize,
+    graph: Option<&graph::Graph>,
 ) -> io::Result<()> {
     let id = &program.program_id;
     let unit = Unit {
+        call_graph: graph.map(|graph| GraphPayload { graph }),
         unit_type: "program",
         program_id: id,
         source,
@@ -82,6 +91,7 @@ pub fn generate(
     output: &Path,
     options: &ParseOptions,
     hide_fillers: bool,
+    graphs: bool,
 ) -> io::Result<()> {
     let mut paths = Vec::new();
     discover(input, &mut paths)?;
@@ -97,6 +107,7 @@ pub fn generate(
     let mut programs = Vec::new();
     let mut seen = HashMap::new();
     let mut failures = 0;
+    let mut bindings = Vec::new();
     for (i, path) in paths.iter().enumerate() {
         let relative = path.strip_prefix(input).unwrap_or(path);
         let parsed = analyze_file(path, options);
@@ -124,15 +135,19 @@ pub fn generate(
         // Program IDs are user input. Keep them out of filesystem paths.
         let url = format!("data/{i}.js");
         let mut out = BufWriter::new(fs::File::create_new(output.join(&url))?);
-        dictionary::write(
-            &program,
-            &source,
-            hide_fillers,
-            DictionaryFormat::Unit,
-            &mut out,
-        )?;
+        let graph = graphs.then(|| graph::build(&program));
+        dictionary::with_dictionary(&program, &source, hide_fillers, |dict, bytes| {
+            write_unit(
+                &mut out,
+                &program,
+                &source,
+                bytes,
+                &dict.fields,
+                graph.as_ref(),
+            )
+        })?;
         out.flush()?;
-        programs.push(json!({
+        let mut entry = json!({
             "program_id": id, "status": "SUCCESS", "has_call_graph": false,
             "total_paragraphs": program.procedure.paragraphs.len(),
             "artifacts": {
@@ -140,9 +155,25 @@ pub fn generate(
                 "source": format!("#program={id}&tab=source"),
                 "data_dictionary": format!("#program={id}&tab=data_dictionary")
             }
-        }));
+        });
+        if let Some(graph) = graph {
+            entry["total_statements"] =
+                json!(graph.nodes.iter().map(|n| n.statement_count).sum::<usize>());
+            if !graph.nodes.is_empty() {
+                entry["has_call_graph"] = json!(true);
+                entry["artifacts"]["call_graph"] = json!(format!("#program={id}&tab=call_graph"));
+            }
+            let targets: std::collections::BTreeSet<_> =
+                graph.nodes.iter().flat_map(|n| &n.external_calls).collect();
+            for callee in targets {
+                bindings.push(json!({"caller_program": id, "callee_program": callee}));
+            }
+        }
+        programs.push(entry);
     }
-    let manifest = serde_json::to_string(&json!({"programs": programs, "jobs": []}))?;
+    let manifest = serde_json::to_string(
+        &json!({"programs": programs, "jobs": [], "portfolio": {"call_bindings": bindings}}),
+    )?;
     fs::write(output.join("manifest.json"), &manifest)?;
     fs::create_dir(output.join("assets"))?;
     fs::write(
@@ -153,6 +184,15 @@ pub fn generate(
         output.join("assets/portal.bundle.js"),
         include_bytes!("../cobolscope/templates/assets/portal.bundle.js"),
     )?;
+    let vendor = if graphs {
+        fs::write(
+            output.join("assets/vendor.bundle.js"),
+            include_bytes!("../cobolscope/templates/assets/vendor.bundle.js"),
+        )?;
+        r#"<script src="assets/vendor.bundle.js"></script>"#
+    } else {
+        ""
+    };
     let header = include_str!("../cobolscope/templates/portal/sidebar_header.html.j2");
     let list = include_str!("../cobolscope/templates/portal/sidebar_list.html.j2");
     let viewer = include_str!("../cobolscope/templates/portal/viewer.html.j2");
@@ -166,7 +206,7 @@ pub fn generate(
 <body><main class="portal-main"><div id="viewer-container" style="display:flex;width:100%;height:100%">
 {header}{list}{viewer}</div></main>
 <script id="cobolscope-manifest" type="application/json">{manifest}</script>
-<script src="assets/portal.bundle.js"></script></body></html>"#
+{vendor}<script src="assets/portal.bundle.js"></script></body></html>"#
     );
     fs::write(output.join("index.html"), index)?;
     if failures > 0 {

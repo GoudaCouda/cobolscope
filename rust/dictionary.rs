@@ -7,9 +7,9 @@ use serde::Serialize;
 use std::{collections::HashMap, io::Write, path::Path};
 
 #[derive(Serialize)]
-struct Dictionary<'a> {
+pub(crate) struct Dictionary<'a> {
     program_id: &'a str,
-    fields: Vec<Row<'a>>,
+    pub fields: Vec<Row<'a>>,
 }
 
 #[derive(Serialize)]
@@ -19,7 +19,7 @@ struct Condition<'a> {
 }
 
 #[derive(Serialize)]
-struct Row<'a> {
+pub(crate) struct Row<'a> {
     section: &'a str,
     level: u8,
     name: &'a str,
@@ -266,6 +266,25 @@ pub fn write(
     format: crate::DictionaryFormat,
     out: impl Write,
 ) -> std::io::Result<()> {
+    with_dictionary(
+        program,
+        source,
+        hide_fillers,
+        |dict, ws_bytes| match format {
+            crate::DictionaryFormat::Json => Ok(serde_json::to_writer_pretty(out, dict)?),
+            crate::DictionaryFormat::Html => {
+                crate::html::write(out, dict, program, source, ws_bytes)
+            }
+        },
+    )
+}
+
+pub fn with_dictionary(
+    program: &ProgramAsg,
+    source: &str,
+    hide_fillers: bool,
+    render: impl FnOnce(&Dictionary<'_>, i64) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     let primary = Path::new(&program.source_map.primary_source_file)
         .file_name()
         .and_then(|s| s.to_str())
@@ -297,21 +316,5 @@ pub fn write(
     layout.section("WORKING-STORAGE", &data.working_storage);
     layout.section("LINKAGE", &data.linkage);
     layout.section("LOCAL-STORAGE", &data.local_storage);
-    match format {
-        crate::DictionaryFormat::Json => Ok(serde_json::to_writer_pretty(out, &layout.dictionary)?),
-        crate::DictionaryFormat::Unit => crate::portal::write_unit(
-            out,
-            program,
-            source,
-            data.working_storage_bytes,
-            &layout.dictionary.fields,
-        ),
-        crate::DictionaryFormat::Html => crate::html::write(
-            out,
-            &layout.dictionary,
-            program,
-            source,
-            data.working_storage_bytes,
-        ),
-    }
+    render(&layout.dictionary, data.working_storage_bytes)
 }

@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 mod dictionary;
+mod graph;
 mod html;
 mod portal;
 mod references;
@@ -17,8 +18,6 @@ use std::{
 enum DictionaryFormat {
     Json,
     Html,
-    #[value(skip)]
-    Unit,
 }
 
 /// Export a COBOL dictionary or a team portal. HTML and portal exports include source code.
@@ -37,11 +36,14 @@ struct Cli {
     ignore_syntax_errors: bool,
     #[arg(long)]
     hide_fillers: bool,
-    #[arg(long, required_unless_present = "portal", conflicts_with = "portal")]
+    #[arg(long, required_unless_present_any = ["portal","graph"], conflicts_with_all = ["portal","graph"])]
     dict: bool,
     /// Recursively build an offline source and dictionary portal in a new directory.
     #[arg(long, conflicts_with = "dict_format")]
     portal: bool,
+    /// Export a structural procedure graph as JSON or include graphs in a portal.
+    #[arg(long, conflicts_with = "dict_format")]
+    graph: bool,
     #[arg(long, default_value = "json", value_enum)]
     dict_format: DictionaryFormat,
     #[arg(long)]
@@ -59,22 +61,40 @@ fn run(cli: Cli) -> Result<(), String> {
         options.copybook_extensions = cli.extensions;
     }
     if cli.portal {
-        return portal::generate(&cli.source, &cli.output, &options, cli.hide_fillers)
-            .map_err(|e| format!("{}: {e}", cli.output.display()));
+        return portal::generate(
+            &cli.source,
+            &cli.output,
+            &options,
+            cli.hide_fillers,
+            cli.graph,
+        )
+        .map_err(|e| format!("{}: {e}", cli.output.display()));
     }
     let program = analyze_file(&cli.source, &options)
         .map_err(|e| format!("{}: {e}", cli.source.display()))?;
-    let source = fs::read(&cli.source).map_err(|e| format!("{}: {e}", cli.source.display()))?;
+    let source = if cli.graph {
+        None
+    } else {
+        Some(
+            fs::read_to_string(&cli.source)
+                .map_err(|e| format!("{}: {e}", cli.source.display()))?,
+        )
+    };
     let output_error = |e: std::io::Error| format!("{}: {e}", cli.output.display());
     let mut out = BufWriter::new(fs::File::create_new(&cli.output).map_err(output_error)?);
-    dictionary::write(
-        &program,
-        &String::from_utf8_lossy(&source),
-        cli.hide_fillers,
-        cli.dict_format,
-        &mut out,
-    )
-    .map_err(|e| format!("{}: {e}", cli.output.display()))?;
+    if let Some(source) = source {
+        dictionary::write(
+            &program,
+            &source,
+            cli.hide_fillers,
+            cli.dict_format,
+            &mut out,
+        )
+        .map_err(|e| format!("{}: {e}", cli.output.display()))?;
+    } else {
+        serde_json::to_writer_pretty(&mut out, &graph::build(&program))
+            .map_err(|e| format!("{}: {e}", cli.output.display()))?;
+    }
     out.flush().map_err(output_error)
 }
 

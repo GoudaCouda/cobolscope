@@ -119,7 +119,14 @@ Open `bank-portal/index.html` locally. Keep the folder together when sharing it.
 
 Use a new output directory for each run. The CLI scans subdirectories for `.cbl`, `.cob` and `.cobol` files. Repeat `-I` to specify additional copybook directories. A parse failure appears in the program list and causes a nonzero exit. Duplicate program IDs stop generation before publication of the index.
 
-The native portal supports source and dictionary views. Use the Python CLI below for graphs, JCL and other features. For a single source file, use `--dict --dict-format json` or `--dict --dict-format html` with `-o` pointing to a new file.
+Add `--graph` to include procedure graphs and connections between programs with literal CALL targets. The graph shows possible transfers, including fallthrough. A PERFORM range records both endpoints. Return paths and reachability require additional analysis. Use the Python CLI below for detailed control flow, JCL and other features.
+
+```sh
+target/release/cobolscope tests/fixtures/bank_of_z/cobol --portal --graph -I tests/fixtures/bank_of_z/copy -o bank-graphs
+target/release/cobolscope tests/fixtures/TEST-GRAPH-EDGE-CASES.cbl --graph -o graph.json
+```
+
+For a single source file, use `--dict --dict-format json` or `--dict --dict-format html` with `-o` pointing to a new file.
 
 ### 1. Repository-Level Batch Processing (Recommended)
 

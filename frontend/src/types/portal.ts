@@ -255,11 +255,20 @@ export interface DataDictionaryPayload {
   memory_sections?: Array<{ value: string; label: string }>;
 }
 
+export interface ProcedureTransfer {
+  source: string;
+  edge_type: string;
+  line_number: number;
+  operand: string;
+  thru?: string;
+}
+
 export interface CallGraphPayload {
   graph?: {
     program_id?: string;
     nodes?: unknown[];
     edges?: unknown[];
+    unresolved?: ProcedureTransfer[];
   };
   cytoElements?: Record<string, unknown>[];
   canonicalElements?: Record<string, unknown>[];

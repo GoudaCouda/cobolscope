@@ -144,3 +144,109 @@ fn html_keeps_source_as_inert_json() {
     assert_eq!(data["paragraph_locations"]["MAIN-PARA"]["start_line"], 7);
     assert_eq!(data["fields"][0]["references"], json!(["MAIN-PARA"]));
 }
+
+fn graph_for(source: &str) -> graph::Graph {
+    let program = cobol_rs::analyze_str(source, "graph.cbl", &ParseOptions::default()).unwrap();
+    graph::build(&program)
+}
+
+#[test]
+fn dispatch_targets_first_paragraph_and_keeps_out_of_range_fallthrough() {
+    use graph::Kind::*;
+    let graph = graph_for(include_str!(
+        "../tests/grammar_probe/fixtures/SECTION-DISPATCH.cbl"
+    ));
+    let name = |id: &str| {
+        graph
+            .nodes
+            .iter()
+            .find(|node| node.id == id)
+            .unwrap()
+            .name
+            .as_str()
+    };
+    let actual: Vec<_> = graph
+        .edges
+        .iter()
+        .map(|edge| {
+            (
+                name(&edge.transfer.source),
+                edge.transfer.edge_type,
+                name(&edge.target),
+            )
+        })
+        .collect();
+    assert_eq!(
+        actual,
+        [
+            ("MAIN-SEC", Fallthrough, "MAIN-PARA"),
+            ("MAIN-PARA", Perform, "WORK-PARA"),
+            ("MAIN-PARA", GoTo, "CHOICE-A"),
+            ("MAIN-PARA", GoTo, "CHOICE-B"),
+            ("MAIN-PARA", Fallthrough, "FALLBACK"),
+            ("WORK-PARA", Fallthrough, "CHOICE-A"),
+        ]
+    );
+    assert_eq!(graph.edges[1].transfer.operand, "WORK-SEC");
+    assert!(graph.unresolved.is_empty());
+}
+
+#[test]
+fn range_end_is_not_a_second_call_or_a_fixed_return_edge() {
+    let g = graph_for(include_str!(
+        "../tests/grammar_probe/fixtures/RANGE-EXEC.cbl"
+    ));
+    assert_eq!(g.nodes[0].successors, ["FIRST-PARA"]);
+    assert_eq!(g.edges[0].transfer.edge_type, graph::Kind::PerformThru);
+    assert_eq!(g.edges[0].transfer.thru.as_deref(), Some("LAST-PARA"));
+    assert_eq!(g.nodes[1].successors, ["MIDDLE-PARA"]);
+    assert_eq!(g.nodes[2].successors, ["LAST-PARA"]);
+    assert!(g.nodes[3].successors.is_empty());
+}
+
+#[test]
+fn distinct_sites_do_not_create_false_static_bindings() {
+    let g = graph_for(
+        "       IDENTIFICATION DIVISION.
+       PROGRAM-ID. SITES.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01 TARGET-NAME PIC X(8).
+       PROCEDURE DIVISION.
+           PERFORM WORK-PARA
+           PERFORM WORK-PARA
+           IF TARGET-NAME = SPACE
+              CALL 'FIXED'
+              GOBACK
+           ELSE
+              CALL TARGET-NAME
+              GO TO MISSING
+           END-IF.
+       WORK-PARA.
+           PERFORM WORK-PARA
+           GOBACK.",
+    );
+    assert_eq!(g.nodes.len(), 2);
+    assert!(g.nodes[0].is_entry);
+    assert_eq!(g.nodes[0].external_calls, ["FIXED"]);
+    assert_eq!(g.nodes[0].calls.len(), 2);
+    assert!(g.nodes[0].calls[1].dynamic);
+    assert_eq!(g.unresolved.len(), 1);
+    assert_eq!(g.unresolved[0].operand, "MISSING");
+    let lines: Vec<_> = g.edges.iter().map(|e| e.transfer.line_number).collect();
+    assert_eq!(lines, [7, 8, 17]);
+    assert_eq!(g.edges[2].transfer.source, g.edges[2].target);
+}
+
+#[test]
+fn declaratives_are_not_program_entry_or_ordinary_fallthrough() {
+    let g = graph_for(include_str!("../tests/fixtures/TEST-GRAPH-EDGE-CASES.cbl"));
+    let entry = g.nodes.iter().find(|n| n.is_entry).unwrap();
+    assert_eq!(entry.name, "0000-START");
+    assert_eq!(
+        entry.successors,
+        ["2000-FIRST-PARA", "4000-DISPATCH", "3000-ROUTINE"]
+    );
+    let handler = g.nodes.iter().find(|n| n.name == "ERROR-LOG-PARA").unwrap();
+    assert!(handler.is_declarative && handler.called_by.is_empty());
+}

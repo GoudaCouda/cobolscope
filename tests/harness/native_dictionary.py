@@ -1,6 +1,8 @@
 """Untimed native dictionary differential. Never alters benchmark fingerprints."""
 
 import json
+import re
+from collections import Counter
 import subprocess
 import sys
 from pathlib import Path
@@ -43,9 +45,15 @@ def compare(candidate, source, include):
         print(f"{source.name} matched {len(actual['fields'])} fields")
 
 
-def check_portal(source, site):
+def check_portal(source, site, *, graphs=False):
     expected = json.loads(source.with_suffix(".expected.json").read_bytes())
-    programs = json.loads((site / "manifest.json").read_bytes())["programs"]
+    manifest = json.loads((site / "manifest.json").read_bytes())
+    programs = manifest["programs"]
+    if graphs:
+        bindings = [(b["caller_program"], b["callee_program"]) for b in manifest["portfolio"]["call_bindings"]]
+        expected_links = [(caller, target) for caller, spec in expected.items() for target in spec["calls"]]
+        if sorted(bindings) != sorted(expected_links):
+            raise ValueError("Incorrect static call bindings")
     if sorted(p["program_id"] for p in programs) != sorted(expected):
         raise ValueError("Wrong native program roster")
     for program in programs:
@@ -57,12 +65,59 @@ def check_portal(source, site):
             raise ValueError(f"Wrong program identity or source for {name}")
         rows = unit["data_dictionary"]["dictionary_rows"]
         spec = expected[name]
+        if graphs:
+            graph = unit["call_graph"]["graph"]
+            main, = graph["nodes"]
+            targets = [c["program"] for c in main["calls"] if not c["dynamic"]]
+            if (
+                graph["program_id"] != name
+                or main["name"] != "MAIN"
+                or targets != spec["calls"]
+                or graph["edges"]
+                or graph["unresolved"]
+                or program["total_statements"] != len(targets) + 1
+            ):
+                raise ValueError(f"Wrong graph for {name}")
         fields = [(f"F{i}", width) for i, width in enumerate(spec["widths"])]
         if spec["shared"]:
             fields.insert(0, ("SHARED-VALUE", 5))
         if [(r["name"], r["byte_length"]) for r in rows] != fields:
             raise ValueError(f"Wrong fields for {name}")
     print(f"Verified {len(expected)} native portal units")
+
+
+def check_bank_sites(site):
+    """Bounded source oracle for these fixed-format fixtures, not a general COBOL parser."""
+    programs = json.loads((site / "manifest.json").read_bytes())["programs"]
+    paths = {p.stem: p for p in (REFERENCE / BANK / "cobol").glob("*.cbl")}
+    if sorted(p["program_id"] for p in programs) != sorted(paths):
+        raise ValueError("Wrong Bank of Z program roster")
+    count = 0
+    for program in programs:
+        name = program["program_id"]
+        script = (site / program["artifacts"]["unit_data"]).read_text(encoding="utf-8")
+        graph = json.loads(script.split(", ", 1)[1].strip().removesuffix(");"))["call_graph"]["graph"]
+        expected = Counter()
+        for i, line in enumerate(paths[name].read_text(encoding="utf-8").splitlines(), 1):
+            if len(line) < 8 or line[6] in "*/":
+                continue
+            match = re.match(r"\s*(PERFORM|GO\s+TO)\s+([A-Z0-9-]+)", line[7:72].upper())
+            if match and match[2] not in {"UNTIL", "VARYING", "WITH", "FOREVER"} and not match[2].isdigit():
+                verb = "PERFORM" if match[1] == "PERFORM" else "GO_TO"
+                expected[i, verb, match[2]] += 1
+        actual = Counter(
+            (e["line_number"], e["edge_type"], e["operand"])
+            for e in graph["edges"] if e["edge_type"] != "FALLTHROUGH"
+        )
+        ids = {node["id"] for node in graph["nodes"]}
+        if len(ids) != len(graph["nodes"]) or any(
+            e["source"] not in ids or e["target"] not in ids for e in graph["edges"]
+        ):
+            raise ValueError(f"Invalid graph endpoints for {name}")
+        if expected != actual or graph["unresolved"]:
+            raise ValueError(f"{name} missing {expected - actual}, extra {actual - expected}, unresolved {graph['unresolved']}")
+        count += sum(expected.values())
+    print(f"Checked {count} explicit transfers in {len(programs)} Bank of Z programs")
 
 
 def portal_smoke(candidate):
@@ -73,6 +128,9 @@ def portal_smoke(candidate):
         site = Path(folder) / "site"
         subprocess.run([*args, site], check=True)
         check_portal(source, site)
+        graph_site = Path(folder) / "graphs"
+        subprocess.run([*args, graph_site, "--graph"], check=True)
+        check_portal(source, graph_site, graphs=True)
         nested = source / "nested"
         nested.mkdir()
         duplicate = nested / "another.COB"
