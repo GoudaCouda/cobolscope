@@ -49,3 +49,29 @@ The 20-program Bank of Z main folder and generated 100- and 1,000-program worklo
 Chromium 151, Firefox 153 and WebKit 26.5 opened the static portal, filtered programs, inspected a dictionary, loaded the optional parser over local HTTP, imported a program and copybook, and reopened the downloaded ZIP from disk with external network access blocked. During development an incorrect status selector, relative file URL and collapsed sidebar caused harness failures. Firefox required a browser launch outside the sandbox. One WebKit run failed to navigate a local URL in simulated offline mode. Rechecking with explicit network blocking passed. Retain the failed attempts under build/migration. No browser percentile is claimed.
 
 Capacity, holdout, full multi-engine responsiveness, cache and portfolio performance limits remain separate from the first dictionary budget. Retain the Python implementation until the applicable checks and migration reviews are complete.
+
+## First native comparison
+
+Commit a42d87b matched all 48 dictionary rows in every [alternating pair](evidence/layout-native-1/raw.jsonl). The registered report passed elapsed time, throughput, sampled RSS and total output size across 30 pairs. The medians below describe this Windows host and command only.
+
+| Metric | Frozen Python | Rust a42d87b |
+| --- | ---: | ---: |
+| Elapsed | 1,549.31 ms | 182.22 ms |
+| Programs per second | 0.645 | 5.488 |
+| Sampled peak RSS in bytes | 74,280,960 | 19,529,728 |
+| All output bytes | 105,550 | 59,619 |
+| Dictionary bytes alone | 61,862 | 59,619 |
+
+The ratio of median times was 8.50. Python wrote two additional files and used Windows line endings. Rust emitted pretty JSON with LF. The total output reduction mostly reflects the omitted files. See STAGE2-001 in the [ledger](ledger.md). The original raw log under build/migration/layout-native-1 has SHA-256 3ded81425d1cf3c51c68f6a28a1fe4efdadfefeb4a6f62577eae00e09d76e78d. Only absolute argv paths were replaced in the archive. Verify with the following command.
+
+~~~sh
+python -m tests.harness.migration_report --mode paired --input docs/migration/evidence/layout-native-1
+~~~
+
+These results apply exclusively to the exact-match comparison commit. STAGE2-002 changes the dictionary facts and requires separate review before performance qualification. Run the untimed comparison from the repository root with the qualified reference available.
+
+~~~sh
+cargo test --release --locked
+cargo build --release --locked
+python -m tests.harness.native_dictionary target/release/cobolscope.exe
+~~~
