@@ -1,6 +1,7 @@
 import type { RoutineFlowData } from "./Level3FlowchartModal";
 
 export interface Instruction {
+  source_file?: string;
   line: number;
   column: number;
   verb: string;
@@ -10,10 +11,22 @@ export interface Instruction {
 
 // The native compiler supplies the destinations. Only build Cytoscape elements
 // for the currently open routine, using the program's existing source text.
-export function routineChart(flow: Instruction[], lines: string[]): RoutineFlowData {
-  const statements = flow.map(({ line, verb }) => ({
-    line, verb: verb.replaceAll("_", " "), text: lines[line - 1]?.trim() ?? "",
-  }));
+export function routineChart(
+  flow: Instruction[], lines: string[], copies: Record<string, string> = {},
+): RoutineFlowData {
+  const members = new Map<string, string[]>();
+  const statements = flow.map(({ line, verb, source_file }) => {
+    let source = lines;
+    if (source_file) {
+      if (!members.has(source_file)) {
+        const text = Object.hasOwn(copies, source_file) ? copies[source_file] : "";
+        members.set(source_file, text.split(/\r?\n/));
+      }
+      source = members.get(source_file)!;
+    }
+    const prefix = source_file ? source_file + " · " : "";
+    return { line, verb: verb.replaceAll("_", " "), text: prefix + (source[line - 1]?.trim() ?? "") };
+  });
   const linear = flow.every((step, i) => !step.uncertain && (
     (step.branches.length === 1 && step.branches[0].to === i + 1 && !step.branches[0].via)
     || (step.branches.length === 0 && i === flow.length - 1)

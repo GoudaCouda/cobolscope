@@ -5,6 +5,7 @@ import { createTabbedCodeHost, type TabbedCodeHost } from "./TabbedCodeHost";
 import { routineChart, type Instruction } from "./routineChart";
 
 interface CyNodeData {
+  source_file?: string;
   flow?: Instruction[];
   id?: string;
   label?: string;
@@ -163,6 +164,7 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
   let graphCodeHost: TabbedCodeHost | null = null;
   let currentEngine = "dagre";
   let sourceLines: string[] = [];
+  let copies: Record<string, string> = {};
 
   const fieldRows = new Map<string, DictionaryRow>();
   const repeatedNames = new Set<string>();
@@ -493,6 +495,8 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
     node.select();
 
     const d = (node.data() || {}) as CyNodeData;
+    const tab = d.source_file || "__MAIN__";
+    const available = !d.source_file || Object.hasOwn(copies, tab);
     const insp = document.getElementById("ngraph-inspector");
     if (insp) {
       const progIds = options.getProgramIds();
@@ -530,6 +534,7 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
         </div>
         <div class="ngraph-insp-meta">
           ${d.reachability ? `<span>Control flow: <b>${escapeHtml(d.reachability)}</b></span>` : ""}
+          ${d.source_file ? `<span>Copybook: <b>${escapeHtml(d.source_file)}</b>${available ? "" : " (unavailable)"}</span>` : ""}
           ${d.section ? `<span>Section: <b>${escapeHtml(d.section)}</b></span>` : ""}
           ${d.cluster_name ? `<span>Cluster: <b>${escapeHtml(String(d.cluster_name))}</b></span>` : ""}
           ${d.start_line ? `<span>Lines: <b>${d.start_line}-${d.end_line || d.start_line}</b></span>` : ""}
@@ -538,7 +543,7 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
           ${d.cyclomatic_complexity !== undefined ? `<span>CC: <b>${d.cyclomatic_complexity}</b></span>` : ""}
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
-          ${d.start_line ? '<button type="button" class="btn-secondary" id="ngraph-insp-code" style="padding:3px 8px;font-size:11px;">Source Code</button>' : ""}
+          ${available && d.start_line ? '<button type="button" class="btn-secondary" id="ngraph-insp-code" style="padding:3px 8px;font-size:11px;">Source Code</button>' : ""}
           ${hasFlowData ? '<button type="button" class="btn-primary" id="ngraph-insp-flow" style="padding:3px 8px;font-size:11px;">Logic Flowchart</button>' : ""}
           ${callButtons}
         </div>
@@ -571,10 +576,10 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
       insp.querySelectorAll(".ngraph-dfg-tag[data-field]").forEach((btn) => {
         btn.addEventListener("click", () => {
           const fieldName = (btn as HTMLElement).dataset.field;
-          if (!fieldName) return;
+          if (!fieldName || !available) return;
           setCodePaneVisible(true);
           if (graphCodeHost) {
-            graphCodeHost.switchTab("__MAIN__", {
+            graphCodeHost.switchTab(tab, {
               startLine: d.start_line,
               endLine: d.end_line || d.start_line,
               badgeText: `[VAR] ${fieldName}`,
@@ -585,8 +590,8 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
       });
       document.getElementById("ngraph-insp-code")?.addEventListener("click", () => {
         setCodePaneVisible(true);
-        if (graphCodeHost && d.start_line) {
-          graphCodeHost.switchTab("__MAIN__", {
+        if (available && graphCodeHost && d.start_line) {
+          graphCodeHost.switchTab(tab, {
             startLine: d.start_line,
             endLine: d.end_line || d.start_line,
             badgeText: `[ROUTINE] ${d.label || d.id || ""}`,
@@ -594,13 +599,13 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
         }
       });
       document.getElementById("ngraph-insp-flow")?.addEventListener("click", () => {
-        openLevel3FlowchartModal(d.flow?.length ? { ...d, ...routineChart(d.flow, sourceLines) } : d);
+        openLevel3FlowchartModal(d.flow?.length ? { ...d, ...routineChart(d.flow, sourceLines, copies) } : d);
       });
     }
 
     const pane = document.getElementById("ngraph-code-pane");
-    if (pane && pane.style.display !== "none" && graphCodeHost && d.start_line) {
-      graphCodeHost.switchTab("__MAIN__", {
+    if (available && pane && pane.style.display !== "none" && graphCodeHost && d.start_line) {
+      graphCodeHost.switchTab(tab, {
         startLine: d.start_line,
         endLine: d.end_line || d.start_line,
         badgeText: `[ROUTINE] ${d.label || d.id || ""}`,
@@ -660,6 +665,7 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
           names.add(row.name);
         }
       }
+      copies = copybookSources;
       sourceLines = (sourceText || "").split(/\r?\n/);
       const g = payload.graph || {};
       const rawNodes = g.nodes as unknown;
@@ -672,7 +678,7 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
       normalizedNodes.forEach((n) => {
         const name = String(n.label || n.id || "").toUpperCase();
         if (name && typeof n.start_line === "number" && n.start_line > 0) {
-          paraLocs[name] = { start_line: n.start_line, end_line: n.end_line || n.start_line };
+          paraLocs[name] = { source_file: n.source_file, start_line: n.start_line, end_line: n.end_line || n.start_line };
         }
       });
       (payload.cytoElements || []).forEach((el) => {

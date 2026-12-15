@@ -17,7 +17,14 @@ pub struct Access {
     pub sql_host_ids: BTreeSet<String>,
 }
 
-pub type ByRoutine = HashMap<(usize, String), Access>;
+pub type ByRoutine = HashMap<(String, usize, String), Access>;
+
+pub fn routine_label(name: &str, section: Option<&str>) -> String {
+    match section.map(str::trim) {
+        Some(s) if !s.is_empty() && !s.eq_ignore_ascii_case(name) => format!("{s} > {name}"),
+        _ => name.to_owned(),
+    }
+}
 pub type Index = HashMap<String, Vec<String>>;
 type Fields<'a> = HashMap<&'a str, &'a Field>;
 
@@ -211,18 +218,21 @@ fn build(
         .chain(entry.iter().flat_map(|e| &e.paragraphs))
     {
         let name = block["name"].as_str().unwrap_or_default().trim();
-        let label = match block["sectionParent"].as_str().map(str::trim) {
-            Some(section) if !section.is_empty() && !section.eq_ignore_ascii_case(name) => {
-                format!("{section} > {name}")
-            }
-            _ => name.to_owned(),
-        };
+        let label = routine_label(name, block["sectionParent"].as_str());
         let mut used = HashSet::new();
         let mut hosts = Vec::new();
         let line = block["location"]["startLine"].as_u64().unwrap_or_default() as usize;
-        let mut access = routines
-            .as_deref_mut()
-            .map(|map| map.entry((line, name.to_ascii_uppercase())).or_default());
+        let mut access = routines.as_deref_mut().map(|map| {
+            map.entry((
+                block["location"]["sourceFile"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+                line,
+                label.to_ascii_uppercase(),
+            ))
+            .or_default()
+        });
         collect(
             &block["statements"],
             &fields,

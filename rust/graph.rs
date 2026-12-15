@@ -23,6 +23,8 @@ pub struct Node {
     pub name: String,
     pub label: String,
     pub section: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_file: Option<String>,
     pub start_line: usize,
     pub end_line: usize,
     pub is_entry: bool,
@@ -78,6 +80,7 @@ pub struct Edge {
 struct Routine<'a> {
     name: &'a str,
     section: Option<&'a str>,
+    file: Option<&'a str>,
     start: usize,
     end: usize,
     body: &'a [StatementAsg],
@@ -94,6 +97,7 @@ fn routines(proc: &ProcedureDivisionAsg) -> Vec<Routine<'_>> {
         result.push(Routine {
             name: "(procedure entry)",
             section: None,
+            file: first.location.source_file.as_deref(),
             start: first.location.start_line,
             end: last.location.end_line,
             body: &proc.top_level_statements,
@@ -109,6 +113,7 @@ fn routines(proc: &ProcedureDivisionAsg) -> Vec<Routine<'_>> {
             result.push(Routine {
                 name: &p.name,
                 section: None,
+                file: p.location.source_file.as_deref(),
                 start: p.location.start_line,
                 end: p.location.end_line,
                 body: &p.statements,
@@ -124,6 +129,7 @@ fn routines(proc: &ProcedureDivisionAsg) -> Vec<Routine<'_>> {
             result.push(Routine {
                 name: &section.name,
                 section: Some(&section.name),
+                file: section.location.source_file.as_deref(),
                 start: section.location.start_line,
                 end: section
                     .statements
@@ -138,6 +144,7 @@ fn routines(proc: &ProcedureDivisionAsg) -> Vec<Routine<'_>> {
             result.push(Routine {
                 name: &p.name,
                 section: Some(&section.name),
+                file: p.location.source_file.as_deref(),
                 start: p.location.start_line,
                 end: p.location.end_line,
                 body: &p.statements,
@@ -334,7 +341,8 @@ pub fn build(program: &ProgramAsg) -> Graph {
 pub fn with_access(program: &ProgramAsg, mut access: crate::references::ByRoutine) -> Graph {
     let routines = routines(&program.procedure);
     let symbols = Symbols::new(&routines);
-    let (analysis, charts) = flow::analyze(&routines, &symbols);
+    let (analysis, charts) =
+        flow::analyze(&routines, &symbols, &program.source_map.primary_source_file);
     let mut nodes = Vec::new();
     let mut links = Vec::new();
     let mut unresolved = Vec::new();
@@ -361,10 +369,20 @@ pub fn with_access(program: &ProgramAsg, mut access: crate::references::ByRoutin
         let is_entry = i == 0 && !r.declarative;
         nodes.push(Node {
             id: sites.source.clone(),
-            access: access.remove(&(r.start, name.clone())).unwrap_or_default(),
+            access: access
+                .remove(&(
+                    r.file.unwrap_or_default().to_owned(),
+                    r.start,
+                    crate::references::routine_label(&name, r.section).to_ascii_uppercase(),
+                ))
+                .unwrap_or_default(),
             name,
             label,
             section: r.section.map(str::to_owned),
+            source_file: crate::source::copybook_name(
+                &program.source_map.primary_source_file,
+                r.file,
+            ),
             start_line: r.start,
             end_line: r.end,
             is_entry,

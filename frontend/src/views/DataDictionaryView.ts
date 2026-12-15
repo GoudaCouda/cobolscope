@@ -56,6 +56,7 @@ export function createDataDictionaryView(
 ): DataDictionaryView {
   let currentPayload: DataDictionaryPayload | null = null;
   let currentSource = "";
+  let copies: Record<string, string> = {};
   let currentRows: DictionaryRow[] = [];
   let filteredRows: DictionaryRow[] = [];
   let codeHost: TabbedCodeHost | null = null;
@@ -249,10 +250,10 @@ export function createDataDictionaryView(
     );
   }
 
-  function findLineInSource(fieldName: string, startLine = 1, endLine?: number): number {
-    if (!currentSource || !fieldName) return 0;
+  function findLineInSource(fieldName: string, startLine = 1, endLine?: number, source = currentSource): number {
+    if (!source || !fieldName) return 0;
     const target = fieldName.toUpperCase();
-    const lines = currentSource.split(/\r?\n/);
+    const lines = source.split(/\r?\n/);
     const lo = Math.max(1, startLine);
     const hi = endLine ? Math.min(lines.length, endLine) : lines.length;
     for (let ln = lo; ln <= hi; ln++) {
@@ -420,12 +421,16 @@ export function createDataDictionaryView(
           options.onJumpToRoutine?.(para, sec);
           return;
         }
-        const loc = currentPayload?.paragraph_locations?.[para];
+        const locations = currentPayload?.paragraph_locations;
+        const loc = locations?.[ref.toUpperCase()] ?? locations?.[para];
+        const tab = loc?.source_file || "__MAIN__";
+        const source = loc?.source_file ? copies[tab] : currentSource;
+        if (!source) return;
         const usageLine =
           loc && r.name
-            ? findLineInSource(r.name, loc.start_line, loc.end_line) || loc.start_line
+            ? findLineInSource(r.name, loc.start_line, loc.end_line, source) || loc.start_line
             : loc?.start_line || r.copy_line || 1;
-        openCodeForRow(r, usageLine, `[USED IN ${para}] L${usageLine}`, usageLine, "__MAIN__");
+        openCodeForRow(r, usageLine, `[USED IN ${para}] L${usageLine}`, usageLine, tab);
         return;
       }
       activeRow = r;
@@ -521,6 +526,7 @@ export function createDataDictionaryView(
       buildShell(container);
       currentPayload = payload;
       currentSource = sourceText || "";
+      copies = copybookSources;
       currentRows = payload.dictionary_rows || [];
       activeRow = undefined;
       renderLimit = INITIAL_ROW_LIMIT;

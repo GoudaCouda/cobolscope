@@ -6,6 +6,7 @@ interface NativeDictionary {
   fields: DictionaryRow[];
   ws_bytes: number;
   source: string;
+  copybook_sources?: Record<string, string>;
   paragraph_locations: Record<string, ParagraphLocation>;
 }
 
@@ -43,5 +44,5 @@ export function mountNativeDictionary(container: HTMLElement, input: NativeDicti
     paragraph_locations: input.paragraph_locations,
     summary: { ws_bytes: input.ws_bytes },
   });
-  createDataDictionaryView().mount(container, payload, input.source);
+  createDataDictionaryView().mount(container, payload, input.source, input.copybook_sources);
 }

@@ -4,6 +4,7 @@ mod graph;
 mod html;
 mod portal;
 mod references;
+mod source;
 
 use clap::Parser;
 use cobol_rs::{analyze_file, ParseOptions, SourceFormat};
@@ -88,6 +89,7 @@ fn run(cli: Cli) -> Result<(), String> {
             &source,
             cli.hide_fillers,
             cli.dict_format,
+            &options.copybook_dirs,
             &mut out,
         )
         .map_err(|e| format!("{}: {e}", cli.output.display()))?;

@@ -231,6 +231,7 @@ export interface DictionaryRow {
 }
 
 export interface ParagraphLocation {
+  source_file?: string;
   start_line: number;
   end_line?: number;
 }

@@ -55,14 +55,12 @@ function matchCopybookKey(
   for (const k of keys) {
     if (k.toUpperCase() === target) return k;
   }
-  for (const k of keys) {
+  const matches = keys.filter(k => {
     const base = k.split(/[\\/]/).pop() || k;
-    const stem = base.replace(/\.(cpy|cbl|cob)$/i, "");
-    if (base.toUpperCase() === target || stem.toUpperCase() === target) {
-      return k;
-    }
-  }
-  return null;
+    const stem = base.replace(/\.[^.]+$/, "");
+    return base.toUpperCase() === target || stem.toUpperCase() === target;
+  });
+  return matches.length === 1 ? matches[0] : null;
 }
 
 function findParagraphLine(
@@ -102,7 +100,7 @@ export function resolveCobolLinkAt(
   }
 
   // 1. COPY <copybook-name>
-  const copyRe = /\bCOPY\s+(['"]?)([A-Za-z0-9_-]+)\1/gi;
+  const copyRe = /\b(?:COPY|EXEC\s+SQL\s+INCLUDE)\s+(['"]?)([A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*)\1/gi;
   let m: RegExpExecArray | null;
   while ((m = copyRe.exec(lineText)) !== null) {
     const nameStart = m.index + m[0].length - m[2].length - m[1].length;

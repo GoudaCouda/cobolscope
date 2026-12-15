@@ -24,3 +24,11 @@ it("uses source rows only for straight-line code without a stranded tail", () =>
   expect(chart.cfg_linear_statements?.[0].text).toBe("DISPLAY '<A>'");
   expect(routineChart([stop, stop], lines).is_cfg_eligible).toBe(true);
 });
+
+it("uses the original member for a copied statement instead of an unrelated main line", () => {
+  const flow = [{ line: 1, column: 8, source_file: "PART.cpy", verb: "DISPLAY", branches: [{ to: 1 }] }];
+  const main = ["IDENTIFICATION DIVISION."];
+  const chart = routineChart(flow, main, { "PART.cpy": "       DISPLAY TOTAL." });
+  expect(chart.cfg_linear_statements?.[0].text).toBe("PART.cpy · DISPLAY TOTAL.");
+  expect(routineChart(flow, main).cfg_linear_statements?.[0].text).not.toContain("IDENTIFICATION");
+});

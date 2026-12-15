@@ -4,7 +4,15 @@ use serde_json::{json, Value};
 fn rows(source: &str, name: &str, hide: bool) -> Vec<Value> {
     let program = cobol_rs::analyze_str(source, name, &ParseOptions::default()).unwrap();
     let mut bytes = Vec::new();
-    dictionary::write(&program, source, hide, DictionaryFormat::Json, &mut bytes).unwrap();
+    dictionary::write(
+        &program,
+        source,
+        hide,
+        DictionaryFormat::Json,
+        &[],
+        &mut bytes,
+    )
+    .unwrap();
     serde_json::from_slice::<Value>(&bytes).unwrap()["fields"]
         .as_array()
         .unwrap()
@@ -90,6 +98,7 @@ fn source_identity_uses_the_input_file_not_program_id_or_stem() {
         &fs::read_to_string(path).unwrap(),
         false,
         DictionaryFormat::Json,
+        &opts.copybook_dirs,
         &mut bytes,
     )
     .unwrap();
@@ -129,7 +138,15 @@ fn html_keeps_source_as_inert_json() {
            GOBACK.";
     let program = cobol_rs::analyze_str(source, "safe.cbl", &ParseOptions::default()).unwrap();
     let mut html = Vec::new();
-    dictionary::write(&program, source, false, DictionaryFormat::Html, &mut html).unwrap();
+    dictionary::write(
+        &program,
+        source,
+        false,
+        DictionaryFormat::Html,
+        &[],
+        &mut html,
+    )
+    .unwrap();
     let html = String::from_utf8(html).unwrap();
     let json = html
         .split_once("type=\"application/json\">")
@@ -730,4 +747,76 @@ fn field_access_keeps_qualified_reads_writes_and_sql_hosts_separate() {
     );
     assert!(g.nodes[1].access.target_field_ids.is_empty());
     assert_eq!(fields[1]["references"], json!(["(procedure entry)"]));
+}
+
+#[test]
+fn copybook_snapshots_use_mapped_files_and_original_text() {
+    let root = PathBuf::from("tests/grammar_probe/fixtures");
+    let options = ParseOptions {
+        copybook_dirs: vec![root.clone()],
+        ..Default::default()
+    };
+    for (name, member) in [
+        ("COPY-FORMS.cbl", "FORMS-ROW.cpy"),
+        ("COPY-TREE.cbl", "LEAF.cpy"),
+    ] {
+        let program = analyze_file(&root.join(name), &options).unwrap();
+        let copies = source::copybooks(&program, &options.copybook_dirs);
+        assert_eq!(
+            copies[member],
+            fs::read_to_string(root.join(member)).unwrap()
+        );
+        assert!(!copies.contains_key(name));
+        assert!(!copies.contains_key("QUALIFIED-FLOW.cbl"));
+        assert!(source::copybooks(&program, &[]).is_empty());
+    }
+}
+
+#[test]
+fn copied_paragraphs_keep_members_and_section_qualified_access() {
+    let mut resolver = cobol_rs::MemoryCopybookResolver::new();
+    resolver.insert(
+        "LEFTMOD",
+        "LEFTMOD.cpy",
+        "       WORK-PARA.\n           DISPLAY LEFT-VALUE.",
+    );
+    resolver.insert(
+        "RIGHTMOD",
+        "RIGHTMOD.cpy",
+        "       WORK-PARA.\n           DISPLAY RIGHT-VALUE.",
+    );
+    let opts = ParseOptions {
+        copybook_resolver: Some(std::sync::Arc::new(resolver)),
+        ..Default::default()
+    };
+    let program = cobol_rs::analyze_str(
+        "       IDENTIFICATION DIVISION.
+       PROGRAM-ID. PARTS.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01 LEFT-VALUE PIC X.
+       01 RIGHT-VALUE PIC X.
+       PROCEDURE DIVISION.
+       LEFT-SEC SECTION.
+           COPY LEFTMOD.
+       RIGHT-SEC SECTION.
+           COPY RIGHTMOD.",
+        "MAIN.cbl",
+        &opts,
+    )
+    .unwrap();
+    let graph = graph::build(&program);
+    let locs = json!(html::paragraph_locations(&program));
+    assert!(locs.get("WORK-PARA").is_none());
+    for (i, side) in ["LEFT", "RIGHT"].iter().enumerate() {
+        let node = &graph.nodes[i];
+        let file = format!("{side}MOD.cpy");
+        assert_eq!(node.source_file.as_ref(), Some(&file));
+        assert_eq!(node.flow[0].source_file.as_ref(), Some(&file));
+        assert_eq!(node.flow[0].line, 2);
+        assert_eq!(locs[format!("{side}-SEC > WORK-PARA")]["source_file"], file);
+        let reads = &node.access.source_field_ids;
+        assert_eq!(reads.len(), 1);
+        assert!(reads.first().unwrap().ends_with(&format!("{side}-VALUE")));
+    }
 }

@@ -29,6 +29,8 @@ struct Unit<'a, Rows> {
     unit_type: &'static str,
     program_id: &'a str,
     source: &'a str,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    copybook_sources: BTreeMap<&'a str, String>,
     data_dictionary: Dictionary<'a, Rows>,
 }
 
@@ -40,6 +42,7 @@ fn write_unit(
     ws_bytes: i64,
     rows: &impl Serialize,
     graph: Option<&graph::Graph>,
+    dirs: &[PathBuf],
 ) -> io::Result<()> {
     let id = &program.program_id;
     let unit = Unit {
@@ -47,6 +50,7 @@ fn write_unit(
         unit_type: "program",
         program_id: id,
         source,
+        copybook_sources: crate::source::copybooks(program, dirs),
         data_dictionary: Dictionary {
             program_id: id,
             dictionary_rows: rows,
@@ -146,6 +150,7 @@ pub fn generate(
                 bytes,
                 &dict.fields,
                 graph.as_ref(),
+                &options.copybook_dirs,
             )
         })?;
         out.flush()?;

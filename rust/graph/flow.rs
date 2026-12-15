@@ -49,6 +49,8 @@ type Range = (usize, usize);
 // immediately past the last instruction means normal completion of the routine.
 #[derive(Serialize)]
 pub struct Instruction {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_file: Option<String>,
     pub line: usize,
     pub column: usize,
     pub verb: String,
@@ -85,6 +87,7 @@ enum Op {
     },
 }
 struct Step {
+    source_file: Option<String>,
     verb: String,
     owner: usize,
     line: usize,
@@ -93,16 +96,18 @@ struct Step {
     uncertain: bool,
 }
 
-struct Flow {
+struct Flow<'a> {
+    primary: &'a str,
     steps: Vec<Step>,
     entries: Vec<Pc>,
     roots: Vec<Pc>,
 }
 
-impl Flow {
+impl<'a> Flow<'a> {
     // Reserve a stable entry instruction for each routine before resolving jumps.
-    fn compile(routines: &[Routine<'_>], symbols: &Symbols) -> Self {
+    fn compile(routines: &[Routine<'_>], symbols: &Symbols, primary: &'a str) -> Self {
         let mut flow = Self {
+            primary,
             steps: vec![],
             entries: vec![],
             roots: vec![],
@@ -110,6 +115,7 @@ impl Flow {
         for (i, r) in routines.iter().enumerate() {
             flow.entries.push(i);
             flow.steps.push(Step {
+                source_file: None,
                 verb: String::new(),
                 owner: i,
                 line: r.start,
@@ -124,6 +130,7 @@ impl Flow {
         for (i, r) in routines.iter().enumerate() {
             let end = flow.steps.len();
             flow.steps.push(Step {
+                source_file: None,
                 verb: String::new(),
                 owner: i,
                 line: r.end,
@@ -247,6 +254,10 @@ impl Flow {
     ) -> Pc {
         let pc = self.steps.len();
         self.steps.push(Step {
+            source_file: crate::source::copybook_name(
+                self.primary,
+                stmt.location.source_file.as_deref(),
+            ),
             verb: verb.into(),
             owner,
             line: stmt.location.start_line,
@@ -398,8 +409,9 @@ impl Flow {
 pub(super) fn analyze(
     routines: &[Routine<'_>],
     symbols: &Symbols,
+    primary: &str,
 ) -> (Analysis, Vec<Vec<Instruction>>) {
-    let flow = Flow::compile(routines, symbols);
+    let flow = Flow::compile(routines, symbols, primary);
     let analysis = flow.solve(routines);
     // Compilation emits each routine contiguously, from its end towards its
     // entry. Reuse those same branches, discarding the solver's entry stubs.
@@ -430,6 +442,7 @@ pub(super) fn analyze(
         chart.push(Instruction {
             line: step.line,
             column: step.column,
+            source_file: step.source_file,
             verb: step.verb,
             branches,
             uncertain: step.uncertain,

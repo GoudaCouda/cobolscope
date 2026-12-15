@@ -106,6 +106,12 @@ export function createTabbedCodeHost(options: TabbedCodeHostOptions): TabbedCode
       return;
     }
     if (link.kind === "paragraph") {
+      const loc = paragraphLocations[link.targetName];
+      if (loc) {
+        const tab = loc.source_file || "__MAIN__";
+        if (tab !== "__MAIN__" && !Object.hasOwn(copybooks, tab)) return;
+        switchTab(tab);
+      }
       viewer.focusLine(link.line, `[PARA] ${link.targetName}`);
       viewer.highlightWord(link.targetName, true);
     }
@@ -117,7 +123,7 @@ export function createTabbedCodeHost(options: TabbedCodeHostOptions): TabbedCode
       resolveCobolLinkAt(lineText, colOffset, {
         copybooks,
         programIds: options.getProgramIds?.(),
-        paragraphLocations: activeTab === "__MAIN__" ? paragraphLocations : undefined,
+        paragraphLocations,
         sourceLines: activeTab === "__MAIN__" ? mainLines : getActiveSource().split(/\r?\n/),
       }),
     onFollowLink: (link) => followLink(link),
@@ -183,6 +189,6 @@ export function createTabbedCodeHost(options: TabbedCodeHostOptions): TabbedCode
     setSources,
     switchTab,
     getActiveTab: () => activeTab,
-    hasTabSource: (tabKey) => (tabKey === "__MAIN__" ? Boolean(mainSource) : Boolean(copybooks[tabKey])),
+    hasTabSource: (tabKey) => (tabKey === "__MAIN__" ? Boolean(mainSource) : Object.hasOwn(copybooks, tabKey)),
   };
 }

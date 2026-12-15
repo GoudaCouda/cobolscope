@@ -261,6 +261,7 @@ pub fn write(
     source: &str,
     hide_fillers: bool,
     format: crate::DictionaryFormat,
+    dirs: &[std::path::PathBuf],
     out: impl Write,
 ) -> std::io::Result<()> {
     with_dictionary(
@@ -271,7 +272,7 @@ pub fn write(
         |dict, ws_bytes| match format {
             crate::DictionaryFormat::Json => Ok(serde_json::to_writer_pretty(out, dict)?),
             crate::DictionaryFormat::Html => {
-                crate::html::write(out, dict, program, source, ws_bytes)
+                crate::html::write(out, dict, program, source, ws_bytes, dirs)
             }
         },
     )

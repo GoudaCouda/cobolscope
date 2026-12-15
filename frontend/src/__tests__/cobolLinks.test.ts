@@ -39,6 +39,17 @@ describe("cobolLinks (Ctrl+Click resolution)", () => {
     }
   });
 
+  it("resolves SQL includes and custom extensions without guessing a duplicate stem", () => {
+    const copybooks = { "LEDGER.inc": "01 ENTRY-REC." };
+    for (const line of ["       COPY 'LEDGER.inc'.", "       EXEC SQL INCLUDE LEDGER END-EXEC."]) {
+      const link = resolveCobolLinkAt(line, line.indexOf("LEDGER"), { copybooks });
+      expect(link).toMatchObject({ kind: "copybook", targetKey: "LEDGER.inc" });
+    }
+    expect(resolveCobolLinkAt("       COPY LEDGER.", 13, {
+      copybooks: { ...copybooks, "LEDGER.cpy": "01 ANOTHER." },
+    })).toBeNull();
+  });
+
   it("resolves CALL targets against known portal programs", () => {
     const line = "000120     CALL 'PGMB' USING CUST-REC.";
     const link = resolveCobolLinkAt(line, line.indexOf("PGMB") + 1, ctx);
