@@ -9,6 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
+from tests.harness.gnucobol_runner import GnuCobolRunner
 from tests.harness.migration_corpus import REFERENCE, generate
 from tests.harness.migration_oracles import facts
 from tests.harness.migration_runner import BANK, FIXTURES, LAYOUT, dictionary_facts
@@ -45,6 +46,50 @@ def compare(candidate, source, include):
         if actual != expected_dictionary(old, source):
             raise ValueError(f"Unexpected dictionary difference for {source}")
         print(f"{source.name} matched {len(actual['fields'])} fields")
+
+
+def compare_records(candidate):
+    """Check both exports against Python and recompile the resulting declarations."""
+    source = (FIXTURES / "TEST-RECORD-IO.cbl").resolve()
+    with TemporaryDirectory() as folder:
+        for fmt, suffix in [("record_csv", "csv"), ("copybook", "cpy")]:
+            old, new = (Path(folder) / f"{name}.{suffix}" for name in ("reference", "records"))
+            args = [source, "--dict", "--dict-format", fmt, "--no-cache", "-o"]
+            subprocess.run([sys.executable, "-m", "cobolscope.cli", *args, old], cwd=REFERENCE, check=True)
+            subprocess.run([candidate, *args, new], check=True)
+            if fmt == "record_csv":
+                expected = facts(old)["rows"]
+                for row in expected[1:]:
+                    if row[12] == "COMP_3":
+                        row[7] = "PD"
+                if facts(new)["rows"] != expected:
+                    raise ValueError("Record CSV differs from the reviewed Python export")
+            elif new.read_text() != old.read_text().replace("USAGE COMP_3.", "USAGE COMP-3."):
+                raise ValueError("Reconstructed declarations differ from the reviewed Python export")
+
+        runner = GnuCobolRunner()
+        if not runner.is_available():
+            print("GnuCOBOL unavailable, skipped compiler comparison")
+            return
+        wrapper = Path(folder) / "CHECK.cbl"
+        wrapper.write_text("""       IDENTIFICATION DIVISION.
+       PROGRAM-ID. CHECKREC.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+           COPY 'records.cpy'.
+       PROCEDURE DIVISION.
+           STOP RUN.
+""", encoding="ascii")
+        original = runner.run_xref(source)
+        rebuilt = runner.run_xref(wrapper, copybook_dirs=[folder])
+
+        def shape(field):
+            return field.name, field.level, field.byte_length, field.pic, field.usage, field.redefines, field.occurs
+
+        wanted = Counter(shape(f) for f in original.fields if f.name not in {"IN-BUF", "OUT-BUF"})
+        if sum(wanted.values()) != 11 or Counter(map(shape, rebuilt.fields)) != wanted:
+            raise ValueError("Recompiled copybook symbols differ from the original program")
+        print("Checked 11 record fields with GnuCOBOL and both exports against Python")
 
 
 def compare_exports(candidate):
@@ -195,4 +240,5 @@ if __name__ == "__main__":
         for name in names.split():
             compare(Path(sys.argv[1]).resolve(), directory / f"{name}.cbl", include)
     compare_exports(Path(sys.argv[1]).resolve())
+    compare_records(Path(sys.argv[1]).resolve())
     portal_smoke(Path(sys.argv[1]).resolve())

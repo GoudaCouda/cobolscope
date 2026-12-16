@@ -1,4 +1,5 @@
 mod export;
+mod records;
 use crate::references;
 use cobol_rs::{asg::data_extractor::DataFieldIr as Field, ProgramAsg};
 use serde::Serialize;
@@ -265,13 +266,18 @@ pub fn write(
     dirs: &[std::path::PathBuf],
     out: impl Write,
 ) -> std::io::Result<()> {
+    use crate::DictionaryFormat::*;
+    if matches!(format, RecordCsv | Copybook) {
+        return records::write(program, hide_fillers, matches!(format, Copybook), out);
+    }
     with_dictionary(
         program,
         source,
         hide_fillers,
         &references::resolve(program, false),
         |dict, ws_bytes| match format {
-            crate::DictionaryFormat::Csv => export::csv(out, &dict.fields),
+            RecordCsv | Copybook => unreachable!(),
+            Csv => export::csv(out, &dict.fields),
             crate::DictionaryFormat::Markdown => {
                 export::markdown(out, program, &dict.fields, ws_bytes)
             }

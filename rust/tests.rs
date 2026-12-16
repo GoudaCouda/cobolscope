@@ -857,3 +857,73 @@ fn markdown_keeps_literals_in_cells_and_preserves_qualified_fields() {
     assert!(row.contains("REPORT-PARA"));
     assert!(report.contains("88 IS-VALID"));
 }
+
+fn record_export(source: &str, format: DictionaryFormat, hide: bool) -> String {
+    let program = cobol_rs::analyze_str(source, "io.cbl", &ParseOptions::default()).unwrap();
+    let mut out = Vec::new();
+    dictionary::write(&program, source, hide, format, &[], &mut out).unwrap();
+    String::from_utf8(out).unwrap()
+}
+
+const RECORD_IO: &str = include_str!("../tests/fixtures/TEST-RECORD-IO.cbl");
+
+#[test]
+fn entry_and_nested_file_operations_bind_only_the_affected_record() {
+    let source = RECORD_IO.replace("       MAIN-PARA.", "").replace(
+        "01  OUT-BUF PIC X(10).",
+        "01  OUT-BUF PIC X(10).\n       01  OTHER-BUF PIC X(10).",
+    );
+    let csv = record_export(&source, DictionaryFormat::RecordCsv, true);
+    assert!(csv.contains("INPUT,IN-FILE,DETAIL-REC,READ_INTO (FD: IN-BUF)"));
+    assert!(csv.contains("OUTPUT,OUT-FILE,REPORT-REC,WRITE_FROM (FD: OUT-BUF)"));
+    assert!(csv.contains("OUTPUT,OUT-FILE,OTHER-BUF,FD_RECORD"));
+    assert!(csv.contains("OUTPUT,LOG-FILE,LOG-LINE,FD_RECORD"));
+    assert!(!csv.contains(",OUT-BUF,FD_RECORD"));
+    assert!(!csv.contains("FILLER"));
+    let copy = record_export(&source, DictionaryFormat::Copybook, true);
+    assert!(copy.contains("05  FILLER PIC XX."));
+    assert!(copy.contains("88  MATCHED VALUE 'a' THRU 'c' 'z'."));
+    assert!(copy.contains("USAGE COMP-3."));
+}
+
+#[test]
+fn raw_buffer_moves_are_directional_and_direct_bindings_take_precedence() {
+    let source = RECORD_IO
+        .split("       MAIN-PARA.")
+        .next()
+        .unwrap()
+        .to_owned()
+        + "
+           OPEN INPUT IN-FILE EXTEND OUT-FILE
+           READ IN-FILE
+           MOVE IN-BUF TO DETAIL-REC
+           MOVE REPORT-REC TO OUT-BUF
+           MOVE OUT-BUF TO DETAIL-REC
+           STOP RUN.";
+    let csv = record_export(&source, DictionaryFormat::RecordCsv, false);
+    assert!(csv.contains("INPUT,IN-FILE,DETAIL-REC,MOVE_FROM_FD"));
+    assert!(csv.contains("OUTPUT,OUT-FILE,REPORT-REC,MOVE_TO_FD"));
+    assert!(!csv.contains("OUT-FILE,DETAIL-REC"));
+    assert!(csv.contains("UNKNOWN,LOG-FILE,LOG-LINE"));
+    let update = source.replace(
+        "STOP RUN.",
+        "REWRITE OUT-BUF FROM REPORT-REC\n           STOP RUN.",
+    );
+    let csv = record_export(&update, DictionaryFormat::RecordCsv, false);
+    assert!(csv.contains("I-O,OUT-FILE,REPORT-REC,REWRITE_FROM"));
+    assert!(!csv.contains("MOVE_TO_FD"));
+}
+
+#[test]
+fn copybook_wraps_at_token_boundaries_and_keeps_overlay_storage() {
+    let source = RECORD_IO
+        .replace("88 MATCHED VALUE 'a' THRU 'c' 'z'.",
+            "88 MATCHED VALUE 'a' 'b' 'c' 'd' 'e' 'f' 'g'\n                  'h' 'i' 'j' 'k' 'l' 'm' 'n'.")
+        .replace("01  REPORT-REC.", "01  OTHER-VIEW REDEFINES DETAIL-REC PIC X(10).\n       01  REPORT-REC.");
+    let copy = record_export(&source, DictionaryFormat::Copybook, false);
+    assert!(copy.lines().all(|line| line.len() <= 72));
+    let normalized = copy.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(normalized
+        .contains("88 MATCHED VALUE 'a' 'b' 'c' 'd' 'e' 'f' 'g' 'h' 'i' 'j' 'k' 'l' 'm' 'n'."));
+    assert!(normalized.contains("01 OTHER-VIEW REDEFINES DETAIL-REC PIC X(10)."));
+}

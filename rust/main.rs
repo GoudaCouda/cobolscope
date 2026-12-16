@@ -26,6 +26,9 @@ enum DictionaryFormat {
     Json,
     Html,
     Csv,
+    #[value(alias = "record_csv")]
+    RecordCsv,
+    Copybook,
     #[value(alias = "md")]
     Markdown,
 }

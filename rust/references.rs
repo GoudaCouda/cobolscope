@@ -71,7 +71,7 @@ fn project<'a>(from: &'a Field, to: &'a Field, corresponding: bool, used: &mut H
     }
 }
 
-fn ids(value: &Value) -> impl Iterator<Item = &str> {
+pub(crate) fn ids(value: &Value) -> impl Iterator<Item = &str> {
     value
         .as_array()
         .into_iter()
@@ -181,22 +181,11 @@ pub fn resolve(program: &cobol_rs::ProgramAsg, include_roles: bool) -> Resolved<
     }
 }
 
-fn build(
+pub(crate) fn blocks(
     procedure: &ProcedureDivisionAsg,
     data: &ExtractedDataDivision,
-    mut routines: Option<&mut ByRoutine>,
-) -> Index {
+) -> impl Iterator<Item = Value> {
     let resolved = extract_procedure_division(procedure, data);
-    let mut fields = Fields::new();
-    for (_, _, roots) in &data.file_section {
-        register(&mut fields, roots);
-    }
-    for roots in [&data.working_storage, &data.linkage, &data.local_storage] {
-        register(&mut fields, roots);
-    }
-
-    let mut index = Index::new();
-    let mut sql_refs = Vec::new();
     // The public extractor only emits named blocks. Give the entry statements
     // their own paragraph without changing the program or cloning its other routines.
     let entry = procedure.top_level_statements.first().map(|stmt| {
@@ -211,12 +200,29 @@ fn build(
         };
         extract_procedure_division(&wrapper, data)
     });
-    for block in resolved
+    resolved
         .paragraphs
-        .iter()
-        .chain(&resolved.sections)
-        .chain(entry.iter().flat_map(|e| &e.paragraphs))
-    {
+        .into_iter()
+        .chain(resolved.sections)
+        .chain(entry.into_iter().flat_map(|e| e.paragraphs))
+}
+
+fn build(
+    procedure: &ProcedureDivisionAsg,
+    data: &ExtractedDataDivision,
+    mut routines: Option<&mut ByRoutine>,
+) -> Index {
+    let mut fields = Fields::new();
+    for (_, _, roots) in &data.file_section {
+        register(&mut fields, roots);
+    }
+    for roots in [&data.working_storage, &data.linkage, &data.local_storage] {
+        register(&mut fields, roots);
+    }
+
+    let mut index = Index::new();
+    let mut sql_refs = Vec::new();
+    for block in blocks(procedure, data) {
         let name = block["name"].as_str().unwrap_or_default().trim();
         let label = routine_label(name, block["sectionParent"].as_str());
         let mut used = HashSet::new();

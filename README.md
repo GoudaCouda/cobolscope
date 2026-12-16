@@ -142,10 +142,14 @@ Use `--portal --zip` with a new file path to write one offline archive. Extract 
 target/release/cobolscope tests/fixtures/bank_of_z/cobol --portal --graph --zip -I tests/fixtures/bank_of_z/copy -o cobolscope-portal.zip
 target/release/cobolscope tests/fixtures/TEST-DATA-DICT.cbl --dict --dict-format csv -o fields.csv
 target/release/cobolscope tests/fixtures/TEST-DATA-DICT.cbl --dict --dict-format markdown -o fields.md
+target/release/cobolscope tests/fixtures/TEST-RECORD-IO.cbl --dict --dict-format record-csv -o records.csv
+target/release/cobolscope tests/fixtures/TEST-RECORD-IO.cbl --dict --dict-format copybook -o records.cpy
 target/release/cobolscope tests/fixtures/TEST-GRAPH-EDGE-CASES.cbl --graph --graph-format dot -o routines.dot
 ```
 
 For one program, `--dict` defaults to JSON. Choose `html` for a standalone interactive dictionary, `markdown` or `md` for a report, or `csv` for the full field table. The viewer's CSV download includes all rows matching the current filters. Import CSV as text to preserve identifiers, leading zeros and literal values that spreadsheets may interpret as formulas.
+
+Use `record-csv` (alias `record_csv`) for 1-based file layouts and associated buffers. The DSN column stays empty without JCL bindings. `copybook` reconstructs fixed-format declarations for those layouts and always retains filler storage. Both formats produce an empty file when the program has no file records. Review generated declarations before reuse, especially literal spelling, alignment and dependencies outside the selected layouts. A token too long for a fixed-format line stops the export and may leave a partial file.
 
 Single-program `--graph` defaults to JSON. The DOT export preserves structural transfer sites, including repeated edges and unresolved targets. To render SVG with an existing Graphviz installation, run `dot -Tsvg routines.dot -o routines.svg`.
 
