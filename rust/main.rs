@@ -13,7 +13,7 @@ use std::{
     fs,
     io::{BufWriter, Write},
     num::NonZeroUsize,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::ExitCode,
 };
 
@@ -99,6 +99,18 @@ struct Cli {
     rules: Option<PathBuf>,
 }
 
+fn file_url(path: &Path) -> String {
+    let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let raw = abs.to_string_lossy().replace('\\', "/");
+    let clean = raw.strip_prefix("//?/").unwrap_or(&raw);
+    let encoded = clean.replace(' ', "%20");
+    if encoded.starts_with('/') {
+        format!("file://{encoded}")
+    } else {
+        format!("file:///{encoded}")
+    }
+}
+
 fn run(cli: Cli) -> Result<(), String> {
     let mut options = ParseOptions {
         format: cli.format,
@@ -119,7 +131,7 @@ fn run(cli: Cli) -> Result<(), String> {
         .transpose()
         .map_err(|e| e.to_string())?;
     if cli.portal {
-        return portal::generate(
+        portal::generate(
             &cli.source,
             &cli.output,
             portal::Options {
@@ -136,7 +148,17 @@ fn run(cli: Cli) -> Result<(), String> {
                 rules: loaded_rules.as_ref(),
             },
         )
-        .map_err(|e| format!("{}: {e}", cli.output.display()));
+        .map_err(|e| format!("{}: {e}", cli.output.display()))?;
+        if cli.zip {
+            let abs = std::path::absolute(&cli.output).unwrap_or_else(|_| cli.output.clone());
+            println!("Portal ZIP written -> {}", abs.display());
+        } else {
+            println!(
+                "Portal ready -> {}",
+                file_url(&cli.output.join("index.html"))
+            );
+        }
+        return Ok(());
     }
     let program = analyze_file(&cli.source, &options)
         .map_err(|e| format!("{}: {e}", cli.source.display()))?;
@@ -171,7 +193,47 @@ fn run(cli: Cli) -> Result<(), String> {
         }
         .map_err(output_error)?;
     }
-    out.flush().map_err(output_error)
+    out.flush().map_err(output_error)?;
+    if cli.graph {
+        let fmt = match cli.graph_format {
+            GraphFormat::Json => "JSON",
+            GraphFormat::Dot => "DOT",
+        };
+        let abs = std::path::absolute(&cli.output).unwrap_or_else(|_| cli.output.clone());
+        println!(
+            "Graph written ({}, {fmt}) -> {}",
+            program.program_id,
+            abs.display()
+        );
+    } else if matches!(cli.dict_format, DictionaryFormat::Html) {
+        let extra = if cli.include_xlsx {
+            ", with Excel download"
+        } else {
+            ""
+        };
+        println!(
+            "HTML dictionary written ({}{extra}) -> {}",
+            program.program_id,
+            file_url(&cli.output)
+        );
+    } else {
+        let fmt = match cli.dict_format {
+            DictionaryFormat::Json => "JSON",
+            DictionaryFormat::Html => unreachable!(),
+            DictionaryFormat::Csv => "CSV",
+            DictionaryFormat::Xlsx => "Excel",
+            DictionaryFormat::RecordCsv => "Record CSV",
+            DictionaryFormat::Copybook => "Copybook",
+            DictionaryFormat::Markdown => "Markdown",
+        };
+        let abs = std::path::absolute(&cli.output).unwrap_or_else(|_| cli.output.clone());
+        println!(
+            "{fmt} dictionary written ({}) -> {}",
+            program.program_id,
+            abs.display()
+        );
+    }
+    Ok(())
 }
 
 fn main() -> ExitCode {
@@ -312,6 +374,14 @@ fn rules_flag_accepts_graph_and_portal_and_rejects_dict() {
         "out"
     ])
     .is_err());
+}
+
+#[test]
+fn file_url_formats_clickable_uri_with_encoded_spaces() {
+    let url = file_url(Path::new("dir with spaces/MYPROG.html"));
+    assert!(url.starts_with("file:///"));
+    assert!(url.ends_with("/dir%20with%20spaces/MYPROG.html"));
+    assert!(!url.contains('\\'));
 }
 
 #[test]

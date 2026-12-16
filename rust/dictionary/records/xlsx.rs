@@ -64,9 +64,6 @@ impl<'a> Table<'a> {
     }
     fn finish(self) -> Result<()> {
         self.sheet.set_autofit_max_width(420).autofit();
-        if self.row > 0 {
-            self.sheet.autofilter(0, 0, self.row, self.columns - 1)?;
-        }
         Ok(())
     }
 }
@@ -546,7 +543,6 @@ fn record_tabs(book: &mut Workbook, records: &[Record<'_>], styles: &Styles) -> 
             .set_name(&group[0].tab)?
             .set_freeze_panes(1, 0)?
             .set_row_height(0, 24)?;
-        let cols = (headers.len() - skip) as u16;
         for (i, (title, fmt)) in headers[skip..].iter().enumerate() {
             sheet.write_string_with_format(0, i as u16, *title, fmt)?;
         }
@@ -787,9 +783,6 @@ fn record_tabs(book: &mut Workbook, records: &[Record<'_>], styles: &Styles) -> 
             }
         }
         sheet.set_autofit_max_width(420).autofit();
-        if row_idx > 0 {
-            sheet.autofilter(0, 0, row_idx, cols - 1)?;
-        }
     }
     Ok(())
 }
