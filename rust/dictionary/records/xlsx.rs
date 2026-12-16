@@ -309,6 +309,7 @@ fn record_tabs(book: &mut Workbook, records: &[Record<'_>], styles: &Styles) -> 
         "PICTURE",
         "USAGE",
         "OCCURS",
+        "REDEFINES",
         "INITIAL VALUE",
         "LEVEL 88 CONDITIONS",
         "WHERE-USED",
@@ -317,39 +318,49 @@ fn record_tabs(book: &mut Workbook, records: &[Record<'_>], styles: &Styles) -> 
         let skip = usize::from(!group[0].grouped);
         let mut table = Table::new(book, &group[0].tab, &headers[skip..])?;
         for rec in group {
+            struct ActiveOverlay<'a> {
+                end: usize,
+                target: &'a str,
+                slack: Option<(String, i64)>,
+            }
             let mut prefix: Vec<&str> = vec![];
+            let mut active_overlays: Vec<ActiveOverlay<'_>> = vec![];
             for (i, r) in rec.rows.iter().enumerate() {
-                if r.redefines_depth > rec.rows[0].redefines_depth {
-                    continue;
+                if r.is_redefines_root {
+                    let target = rec.rows[..i]
+                        .iter()
+                        .rev()
+                        .find(|s| s.name == r.redefines && s.parent_id == r.parent_id);
+                    let slack = target.and_then(|t| {
+                        (t.byte_length > r.byte_length).then(|| {
+                            let bytes = t.byte_length - r.byte_length;
+                            let span = range(
+                                rec.start(r) + r.byte_length,
+                                rec.start(t) + t.byte_length - 1,
+                            );
+                            (span, bytes)
+                        })
+                    });
+                    active_overlays.push(ActiveOverlay {
+                        end: i + r.child_count,
+                        target: r.redefines,
+                        slack,
+                    });
                 }
                 let depth = r.depth - rec.rows[0].depth;
                 prefix.truncate(depth.saturating_sub(1));
                 let mut label = prefix.concat();
                 if depth > 0 {
-                    let mut next_index = i + 1 + r.child_count;
-                    while let Some(s) = rec
-                        .rows
-                        .get(next_index)
-                        .filter(|s| s.depth == r.depth && s.is_redefines_root)
-                    {
-                        next_index += 1 + s.child_count;
-                    }
+                    let next_index = i + 1 + r.child_count;
                     let next = rec.rows.get(next_index).is_some_and(|s| s.depth == r.depth);
                     label.push_str(if next { "├─ " } else { "└─ " });
                     prefix.push(if next { "│   " } else { "    " });
                 }
                 label.push_str(r.name);
-                for alt in rec.rows[i + 1 + r.child_count..]
-                    .iter()
-                    .take_while(|a| a.depth == r.depth && a.redefines == r.name)
-                {
-                    label.push_str(&format!(
-                        "   [Alt: REDEFINES {} (Pos {}) ({}B)]",
-                        r.name,
-                        rec.span(r),
-                        alt.byte_length
-                    ));
-                }
+                let redefines = active_overlays
+                    .last()
+                    .map(|o| o.target)
+                    .unwrap_or(r.redefines);
                 table.push(
                     &[
                         T(&rec.layout.root.name),
@@ -361,112 +372,41 @@ fn record_tabs(book: &mut Workbook, records: &[Record<'_>], styles: &Styles) -> 
                         T(if r.has_children { "—" } else { r.pic }),
                         T(r.usage),
                         T(&r.occurs),
+                        T(redefines),
                         T(r.value),
                         T(&conditions(r)),
                         T(&r.references.join("; ")),
                     ][skip..],
                     styles.field(r),
                 )?;
+                while active_overlays.last().is_some_and(|o| o.end == i) {
+                    let overlay = active_overlays.pop().unwrap();
+                    if let Some((span, bytes)) = overlay.slack {
+                        table.push(
+                            &[
+                                T(&rec.layout.root.name),
+                                T("—"),
+                                T("TRAILING SLACK BYTES (unmapped)"),
+                                T(&span),
+                                N(bytes),
+                                T("SLACK"),
+                                T(&format!("{bytes}B slack")),
+                                T("—"),
+                                T(""),
+                                T(overlay.target),
+                                T(""),
+                                T(""),
+                                T(""),
+                            ][skip..],
+                            &styles.warning,
+                        )?;
+                    }
+                }
             }
         }
         table.finish()?;
     }
     Ok(())
-}
-
-fn overlays(book: &mut Workbook, records: &[Record<'_>], styles: &Styles) -> Result<()> {
-    if !records
-        .iter()
-        .any(|rec| rec.rows.iter().any(|r| r.is_redefines_root))
-    {
-        return Ok(());
-    }
-    let mut table = Table::new(
-        book,
-        "Redefines_Overlays",
-        &[
-            "Direction",
-            "File (FD)",
-            "Record",
-            "Overlay Target",
-            "Target Span",
-            "Lvl",
-            "Field Structure",
-            "Range",
-            "Len",
-            "Type",
-            "Picture",
-            "Usage",
-            "Level 88 Conditions",
-        ],
-    )?;
-    for rec in records {
-        for (i, r) in rec
-            .rows
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| r.is_redefines_root)
-        {
-            let target = rec.rows[..i]
-                .iter()
-                .rev()
-                .find(|s| s.name == r.redefines && s.parent_id == r.parent_id);
-            let span = target.map(|s| rec.span(s)).unwrap_or_default();
-            let l = rec.layout;
-
-            for item in &rec.rows[i..=i + r.child_count] {
-                if item.redefines_depth != r.redefines_depth
-                    || item.has_children
-                    || item.level == 66
-                {
-                    continue;
-                }
-                table.push(
-                    &[
-                        T(l.direction.label()),
-                        T(l.file),
-                        T(&l.root.name),
-                        T(r.redefines),
-                        T(&span),
-                        T(&format!("{:02}", item.level)),
-                        T(item.name),
-                        T(&rec.span(item)),
-                        N(item.byte_length),
-                        T(item.fm_type),
-                        T(item.pic),
-                        T(item.usage),
-                        T(&conditions(item)),
-                    ],
-                    &styles.overlay,
-                )?;
-            }
-            if let Some(t) = target.filter(|t| t.byte_length > r.byte_length) {
-                let slack = t.byte_length - r.byte_length;
-                table.push(
-                    &[
-                        T(l.direction.label()),
-                        T(l.file),
-                        T(&l.root.name),
-                        T(r.redefines),
-                        T(&span),
-                        T("—"),
-                        T("TRAILING SLACK BYTES (unmapped)"),
-                        T(&range(
-                            rec.start(r) + r.byte_length,
-                            rec.start(t) + t.byte_length - 1,
-                        )),
-                        N(slack),
-                        T("SLACK"),
-                        T(&format!("{slack}B slack")),
-                        T("—"),
-                        T(""),
-                    ],
-                    &styles.warning,
-                )?;
-            }
-        }
-    }
-    table.finish()
 }
 
 mod comparison;
@@ -493,7 +433,6 @@ fn workbook(
     overview(&mut book, &program.program_id, &records, &styles)?;
     comparison::write(&mut book, &records, &transfers, &styles)?;
     record_tabs(&mut book, &records, &styles)?;
-    overlays(&mut book, &records, &styles)?;
     full(&mut book, rows, &styles)?;
     Ok(book)
 }

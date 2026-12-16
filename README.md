@@ -170,7 +170,7 @@ Check CLI warnings when reviewing SQL references and file layouts. Unknown or am
 
 Use `record-csv` (alias `record_csv`) for 1-based file layouts and associated buffers. The DSN column stays empty without JCL bindings. `copybook` reconstructs fixed-format declarations for those layouts and always retains filler storage. Both formats produce an empty file when the program has no file records. Review generated declarations before reuse, especially literal spelling, alignment and dependencies outside the selected layouts. A token too long for a fixed-format line stops the export and may leave a partial file.
 
-Excel workbooks include an overview and full dictionary, with record, overlay and I/O comparison sheets when applicable. A comparison describes byte layout. Check the source before inferring data flow. The exporter marks inferred pairs and skips ties.
+Excel workbooks include an overview, full dictionary, and per-record layout sheets (with `REDEFINES` overlays inline in COBOL declaration order, shaded and filterable via the `REDEFINES` column, plus I/O comparison sheets when applicable). A comparison describes byte layout. Check the source before inferring data flow. The exporter marks inferred pairs and skips ties.
 
 Add `--include-xlsx` to `--portal` (including `--zip`) or `--dict --dict-format html` to enable offline Excel downloads. Each program embeds its complete generated workbook, so leave this option off for smaller portals. Browser filters apply to CSV. Excel reflects the original generation options, including `--hide-fillers`.
 

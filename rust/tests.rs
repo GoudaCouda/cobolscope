@@ -961,12 +961,13 @@ fn workbook_pairs_require_unique_evidence_and_store_literal_cells() {
         .read_to_string(&mut xml)
         .unwrap();
     assert!(!xml.contains("IO_Diff"));
-    assert!(xml.contains("Redefines_Overlays"));
+    assert!(!xml.contains("Redefines_Overlays"));
     xml.clear();
     book.by_name("xl/sharedStrings.xml")
         .unwrap()
         .read_to_string(&mut xml)
         .unwrap();
+    assert!(!xml.contains("[Alt: REDEFINES"));
     assert!(xml.contains("TRAILING SLACK BYTES"));
     assert!(xml.contains("=1+1"));
     assert!(!xml.contains("FILLER</t>"));
