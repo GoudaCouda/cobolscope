@@ -188,7 +188,7 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 [[package]]
 name = "cobol-grammar"
 version = "0.1.0"
-source = "git+https://github.com/GoudaCouda/cobol-rs.git?rev=cea6762a16e916c6cd6cc07d9ee0d63dfefa237e#cea6762a16e916c6cd6cc07d9ee0d63dfefa237e"
+source = "git+https://github.com/GoudaCouda/cobol-rs.git?rev=75a79b4be5f53b0f23a5f2ba152ad21c31d660f3#75a79b4be5f53b0f23a5f2ba152ad21c31d660f3"
 dependencies = [
  "antlr4rust",
 ]
@@ -196,7 +196,7 @@ dependencies = [
 [[package]]
 name = "cobol-rs"
 version = "0.1.0"
-source = "git+https://github.com/GoudaCouda/cobol-rs.git?rev=cea6762a16e916c6cd6cc07d9ee0d63dfefa237e#cea6762a16e916c6cd6cc07d9ee0d63dfefa237e"
+source = "git+https://github.com/GoudaCouda/cobol-rs.git?rev=75a79b4be5f53b0f23a5f2ba152ad21c31d660f3#75a79b4be5f53b0f23a5f2ba152ad21c31d660f3"
 dependencies = [
  "antlr4rust",
  "cobol-grammar",

@@ -1,7 +1,7 @@
 //! A performed range can return to any reachable call site that invoked it.
 //! Record continuations per range and resume them only after its end is reached.
 //! Recursive invocations reuse that summary, including cycles without a base case.
-use super::{goto_targets, terminal, Routine, StatementAsg, Symbols};
+use super::{goto_targets, terminal, ExitKind, Routine, StatementAsg, Symbols};
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -161,8 +161,9 @@ impl<'a> Flow<'a> {
         for stmt in body.iter().rev() {
             let d = &stmt.details;
             let mut uncertain = stmt.stmt_type == "EXEC_CICS"
-                && super::cics_commands(stmt)
-                    .any(|w| w.eq_ignore_ascii_case("HANDLE") || w.eq_ignore_ascii_case("XCTL"));
+                && d.cics_commands
+                    .iter()
+                    .any(|cmd| cmd == "HANDLE" || cmd == "XCTL");
             let op = match stmt.stmt_type.as_str() {
                 _ if terminal(stmt, self.rules) => Op::Next(vec![]),
                 "ENTRY" => {
@@ -240,16 +241,9 @@ impl<'a> Flow<'a> {
                             ));
                         }
                     }
-                    let exit_program = stmt.stmt_type == "EXIT"
-                        && stmt
-                            .raw_text
-                            .split_whitespace()
-                            .nth(1)
-                            .is_some_and(|w| w.eq_ignore_ascii_case("PROGRAM"));
                     uncertain |= stmt.stmt_type == "ALTER"
                         || (stmt.stmt_type == "EXIT"
-                            && !exit_program
-                            && stmt.raw_text.split_whitespace().count() > 1);
+                            && matches!(stmt.details.exit_kind, Some(ExitKind::Other)));
                     Op::Next(branches)
                 }
             };

@@ -4,7 +4,11 @@ pub use dot::write_dot;
 mod flow;
 mod profile;
 use cobol_rs::{
-    asg::{procedure::ProcedureDivisionAsg, statement_asg::StatementAsg, visitor::walk_statement},
+    asg::{
+        procedure::ProcedureDivisionAsg,
+        statement_asg::{ExitKind, StatementAsg, StopKind},
+        visitor::walk_statement,
+    },
     AsgVisitor, ProgramAsg,
 };
 use serde::Serialize;
@@ -230,31 +234,6 @@ fn goto_targets(stmt: &StatementAsg) -> impl Iterator<Item = &str> {
     )
 }
 
-// Consecutive CICS blocks can share one ASG statement. Only inspect command
-// positions so HANDLE ABEND and fields named RETURN do not terminate a path.
-fn cics_commands(stmt: &StatementAsg) -> impl Iterator<Item = &str> {
-    let mut words = stmt
-        .details
-        .raw_payload
-        .as_deref()
-        .unwrap_or_default()
-        .split_whitespace();
-    let mut start = true;
-    std::iter::from_fn(move || {
-        while let Some(word) = words.next() {
-            if start
-                && word.eq_ignore_ascii_case("EXEC")
-                && words.next()?.eq_ignore_ascii_case("CICS")
-            {
-                start = false;
-                return words.next();
-            }
-            start = word.eq_ignore_ascii_case("END-EXEC");
-        }
-        None
-    })
-}
-
 fn literal_call_target(program: &str) -> Option<&str> {
     program
         .strip_prefix('\'')
@@ -264,21 +243,15 @@ fn literal_call_target(program: &str) -> Option<&str> {
 
 fn terminal(stmt: &StatementAsg, rules: &crate::rules::EffectiveRules<'_>) -> bool {
     let primitives = rules.primitives();
-    let mut words = stmt.raw_text.split_whitespace().skip(1);
     match stmt.stmt_type.as_str() {
         "GOBACK" => primitives.goback,
-        "STOP" => {
-            primitives.stop_run && words.next().is_some_and(|w| w.eq_ignore_ascii_case("RUN"))
-        }
+        "STOP" => primitives.stop_run && matches!(stmt.details.stop_kind, Some(StopKind::Run)),
         "EXIT" => {
-            primitives.exit_program
-                && words
-                    .next()
-                    .is_some_and(|w| w.eq_ignore_ascii_case("PROGRAM"))
+            primitives.exit_program && matches!(stmt.details.exit_kind, Some(ExitKind::Program))
         }
-        "EXEC_CICS" => cics_commands(stmt).any(|w| {
-            (primitives.exec_cics_return && w.eq_ignore_ascii_case("RETURN"))
-                || (primitives.exec_cics_abend && w.eq_ignore_ascii_case("ABEND"))
+        "EXEC_CICS" => stmt.details.cics_commands.iter().any(|cmd| {
+            (primitives.exec_cics_return && cmd == "RETURN")
+                || (primitives.exec_cics_abend && cmd == "ABEND")
         }),
         "CALL" => stmt
             .details

@@ -85,9 +85,7 @@ fn conditions(row: &Row<'_>) -> String {
 
 struct Styles {
     normal: Format,
-    group: Format,
     muted: Format,
-    overlay: Format,
     warning: Format,
     // Record layout Slate/Tailwind theme matching cobolscope/xlsx_writer.py
     rec_hdr_left: Format,
@@ -124,6 +122,12 @@ struct Styles {
     rec_redef_tag: Format,
     rec_text: Format,
     rec_text_overlay: Format,
+    rec_status_added: Format,
+    rec_status_removed: Format,
+    rec_status_warn: Format,
+    rec_status_regroup: Format,
+    rec_status_muted: Format,
+    rec_text_muted: Format,
 }
 impl Styles {
     fn base_cell() -> Format {
@@ -163,17 +167,11 @@ impl Styles {
         let overlay = base.clone().set_background_color(0xEEF2FF);
         Self {
             normal: base.clone(),
-            group: base
-                .clone()
-                .set_bold()
-                .set_font_color(0x0F172A)
-                .set_background_color(0xF1F5F9),
             muted: base
                 .clone()
                 .set_italic()
                 .set_font_color(0x64748B)
                 .set_background_color(0xF8FAFC),
-            overlay: overlay.clone(),
             warning: base
                 .clone()
                 .set_bold()
@@ -307,19 +305,14 @@ impl Styles {
                 .set_font_size(9)
                 .set_font_color(0x3730A3),
             rec_redef_tag: overlay.clone().set_bold().set_font_color(0x3730A3),
+            rec_status_added: Self::type_badge(0x047857, 0xECFDF5),
+            rec_status_removed: Self::type_badge(0xB91C1C, 0xFEF2F2),
+            rec_status_warn: Self::type_badge(0x9A3412, 0xFFE4CC),
+            rec_status_regroup: Self::type_badge(0x3730A3, 0xEEF2FF),
+            rec_status_muted: Self::type_badge(0x64748B, 0xF8FAFC),
+            rec_text_muted: base.clone().set_font_color(0x64748B),
             rec_text: base,
             rec_text_overlay: overlay,
-        }
-    }
-    fn field(&self, row: &Row<'_>) -> &Format {
-        if row.in_redefines {
-            &self.overlay
-        } else if row.is_filler {
-            &self.muted
-        } else if row.has_children {
-            &self.group
-        } else {
-            &self.normal
         }
     }
     fn type_style(&self, kind: &str) -> &Format {
@@ -331,60 +324,229 @@ impl Styles {
             _ => &self.rec_type_group,
         }
     }
+    fn status_style(&self, status: &str) -> &Format {
+        match status {
+            "ADDED" => &self.rec_status_added,
+            "REMOVED" => &self.rec_status_removed,
+            "REGROUPED" => &self.rec_status_regroup,
+            "UNCHANGED" => &self.rec_status_muted,
+            _ => &self.rec_status_warn,
+        }
+    }
+}
+
+fn add_slate_sheet<'a>(
+    book: &'a mut Workbook,
+    name: &str,
+    headers: &[(&str, &Format)],
+) -> Result<&'a mut Worksheet> {
+    let sheet = book.add_worksheet();
+    sheet
+        .set_name(name)?
+        .set_freeze_panes(1, 0)?
+        .set_row_height(0, 24)?;
+    for (i, (title, fmt)) in headers.iter().enumerate() {
+        sheet.write_string_with_format(0, i as u16, *title, fmt)?;
+    }
+    Ok(sheet)
+}
+
+fn tree_guide(prefix: &mut Vec<&'static str>, depth: usize, has_next_sibling: bool) -> String {
+    prefix.truncate(depth.saturating_sub(1));
+    let mut guide = prefix.concat();
+    if depth > 0 {
+        guide.push_str(if has_next_sibling {
+            "├─ "
+        } else {
+            "└─ "
+        });
+        prefix.push(if has_next_sibling { "│   " } else { "    " });
+    }
+    guide
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_structure_cell(
+    sheet: &mut Worksheet,
+    row_idx: u32,
+    col: u16,
+    guide: &str,
+    r: &Row<'_>,
+    in_ov: bool,
+    filler_leaf: bool,
+    styles: &Styles,
+) -> Result<()> {
+    if guide.is_empty() {
+        sheet.write_string_with_format(
+            row_idx,
+            col,
+            r.name,
+            if in_ov {
+                &styles.rec_field_cell_overlay
+            } else if r.has_children {
+                &styles.rec_field_cell_group
+            } else if filler_leaf {
+                &styles.rec_pic_filler
+            } else {
+                &styles.rec_field_cell
+            },
+        )?;
+        return Ok(());
+    }
+    let cell_fmt = if in_ov {
+        &styles.rec_field_cell_overlay
+    } else {
+        &styles.rec_field_cell
+    };
+    let name_fmt = if in_ov {
+        if r.has_children {
+            &styles.rec_name_overlay_group
+        } else {
+            &styles.rec_name_overlay
+        }
+    } else if filler_leaf {
+        &styles.rec_name_filler
+    } else if r.has_children {
+        &styles.rec_name_group
+    } else {
+        &styles.rec_name_leaf
+    };
+    sheet.write_rich_string_with_format(
+        row_idx,
+        col,
+        &[(&styles.rec_tree_guide, guide), (name_fmt, r.name)],
+        cell_fmt,
+    )?;
+    Ok(())
 }
 
 fn full(book: &mut Workbook, rows: &[Row<'_>], styles: &Styles) -> Result<()> {
-    let mut table = Table::new(
+    let sheet = add_slate_sheet(
         book,
         "Full_Dictionary",
         &[
-            "Section",
-            "Level",
-            "Field Name",
-            "FM Type",
-            "Start Pos",
-            "End Pos",
-            "Byte Length",
-            "PIC",
-            "USAGE",
-            "Logical Type",
-            "Occurs",
-            "Redefines",
-            "Initial Value",
-            "Level 88 Conditions",
-            "Where-Used",
-            "Is Filler",
+            ("SECTION", &styles.rec_hdr_left),
+            ("LVL", &styles.rec_hdr_center),
+            ("FIELD STRUCTURE", &styles.rec_hdr_left),
+            ("TYPE", &styles.rec_hdr_center),
+            ("START", &styles.rec_hdr_right),
+            ("END", &styles.rec_hdr_right),
+            ("LEN", &styles.rec_hdr_right),
+            ("PICTURE", &styles.rec_hdr_left),
+            ("USAGE", &styles.rec_hdr_left),
+            ("LOGICAL TYPE", &styles.rec_hdr_left),
+            ("OCCURS", &styles.rec_hdr_left),
+            ("REDEFINES", &styles.rec_hdr_left),
+            ("INITIAL VALUE", &styles.rec_hdr_left),
+            ("LEVEL 88 CONDITIONS", &styles.rec_hdr_left),
+            ("WHERE-USED", &styles.rec_hdr_left),
+            ("IS FILLER?", &styles.rec_hdr_center),
         ],
     )?;
-    for r in rows {
-        table.push(
-            &[
-                T(r.section),
-                T(&format!("{:02}", r.level)),
-                T(&format!("{}{}", "  ".repeat(r.depth), r.name)),
-                T(r.fm_type),
-                N(r.start_pos),
-                N(r.end_pos),
-                N(r.byte_length),
-                T(r.pic),
-                T(r.usage),
-                T(r.logical_type),
-                T(&r.occurs),
-                T(r.redefines),
-                T(r.value),
-                T(&conditions(r)),
-                T(&r.references.join("; ")),
-                T(if r.is_filler { "True" } else { "False" }),
-            ],
-            styles.field(r),
+    let mut prefix: Vec<&'static str> = vec![];
+    let mut row_idx: u32 = 0;
+    for (i, r) in rows.iter().enumerate() {
+        let in_ov = r.in_redefines || r.is_redefines_root;
+        let filler_leaf = r.is_filler && !r.has_children;
+        let kind = if r.has_children { "GROUP" } else { r.fm_type };
+        let next = rows
+            .get(i + 1 + r.child_count)
+            .is_some_and(|s| s.section == r.section && s.depth == r.depth);
+        let guide = tree_guide(&mut prefix, r.depth, next);
+
+        row_idx += 1;
+        sheet.set_row_height(row_idx, 20)?;
+        let usage_fmt = if in_ov {
+            &styles.rec_usage_overlay
+        } else {
+            &styles.rec_usage
+        };
+        let pos_fmt = if in_ov {
+            &styles.rec_range_overlay
+        } else if r.has_children {
+            &styles.rec_range_group
+        } else {
+            &styles.rec_range_muted
+        };
+        let len_fmt = if in_ov {
+            &styles.rec_len_overlay
+        } else if filler_leaf {
+            &styles.rec_len_filler
+        } else {
+            &styles.rec_len
+        };
+        let pic_fmt = if in_ov {
+            &styles.rec_pic_overlay
+        } else if filler_leaf {
+            &styles.rec_pic_filler
+        } else {
+            &styles.rec_pic
+        };
+        let text_fmt = if in_ov {
+            &styles.rec_text_overlay
+        } else if filler_leaf {
+            &styles.rec_text_muted
+        } else {
+            &styles.rec_text
+        };
+
+        sheet.write_string_with_format(row_idx, 0, r.section, usage_fmt)?;
+        sheet.write_number_with_format(
+            row_idx,
+            1,
+            f64::from(r.level),
+            if in_ov {
+                &styles.rec_lvl_overlay
+            } else {
+                &styles.rec_lvl
+            },
         )?;
+        write_structure_cell(sheet, row_idx, 2, &guide, r, in_ov, filler_leaf, styles)?;
+        sheet.write_string_with_format(row_idx, 3, kind, styles.type_style(kind))?;
+        sheet.write_number_with_format(row_idx, 4, r.start_pos as f64, pos_fmt)?;
+        sheet.write_number_with_format(row_idx, 5, r.end_pos as f64, pos_fmt)?;
+        sheet.write_number_with_format(row_idx, 6, r.byte_length as f64, len_fmt)?;
+        sheet.write_string_with_format(
+            row_idx,
+            7,
+            if r.has_children { "—" } else { r.pic },
+            pic_fmt,
+        )?;
+        sheet.write_string_with_format(row_idx, 8, r.usage, usage_fmt)?;
+        sheet.write_string_with_format(row_idx, 9, r.logical_type, text_fmt)?;
+        sheet.write_string_with_format(row_idx, 10, &r.occurs, text_fmt)?;
+        sheet.write_string_with_format(
+            row_idx,
+            11,
+            r.redefines,
+            if !r.redefines.is_empty() {
+                &styles.rec_redef_tag
+            } else {
+                text_fmt
+            },
+        )?;
+        sheet.write_string_with_format(row_idx, 12, r.value, text_fmt)?;
+        sheet.write_string_with_format(row_idx, 13, conditions(r), text_fmt)?;
+        sheet.write_string_with_format(row_idx, 14, r.references.join("; "), text_fmt)?;
+        sheet.write_string_with_format(
+            row_idx,
+            15,
+            if r.is_filler { "True" } else { "False" },
+            if in_ov {
+                &styles.rec_status_regroup
+            } else if r.is_filler {
+                &styles.rec_status_muted
+            } else {
+                &styles.rec_usage
+            },
+        )?;
+
         if r.is_redefines_root && r.child_count > 0 && r.redefines_depth <= 7 {
-            table
-                .sheet
-                .group_rows(table.row + 1, table.row + r.child_count as u32)?;
+            sheet.group_rows(row_idx + 1, row_idx + r.child_count as u32)?;
         }
     }
-    table.finish()
+    sheet.set_autofit_max_width(420).autofit();
+    Ok(())
 }
 
 fn tab_name(raw: &str, used: &mut HashSet<String>) -> String {
@@ -538,14 +700,7 @@ fn record_tabs(book: &mut Workbook, records: &[Record<'_>], styles: &Styles) -> 
     ];
     for group in records.chunk_by(|a, b| a.tab == b.tab) {
         let skip = usize::from(!group[0].grouped);
-        let sheet = book.add_worksheet();
-        sheet
-            .set_name(&group[0].tab)?
-            .set_freeze_panes(1, 0)?
-            .set_row_height(0, 24)?;
-        for (i, (title, fmt)) in headers[skip..].iter().enumerate() {
-            sheet.write_string_with_format(0, i as u16, *title, fmt)?;
-        }
+        let sheet = add_slate_sheet(book, &group[0].tab, &headers[skip..])?;
         let mut row_idx: u32 = 0;
         for rec in group {
             struct ActiveOverlay<'a> {
@@ -578,14 +733,11 @@ fn record_tabs(book: &mut Workbook, records: &[Record<'_>], styles: &Styles) -> 
                     });
                 }
                 let depth = r.depth - rec.rows[0].depth;
-                prefix.truncate(depth.saturating_sub(1));
-                let mut guide = prefix.concat();
-                if depth > 0 {
-                    let next_index = i + 1 + r.child_count;
-                    let next = rec.rows.get(next_index).is_some_and(|s| s.depth == r.depth);
-                    guide.push_str(if next { "├─ " } else { "└─ " });
-                    prefix.push(if next { "│   " } else { "    " });
-                }
+                let next = rec
+                    .rows
+                    .get(i + 1 + r.child_count)
+                    .is_some_and(|s| s.depth == r.depth);
+                let guide = tree_guide(&mut prefix, depth, next);
                 let in_ov = r.in_redefines || !active_overlays.is_empty();
                 let redefines = active_overlays
                     .last()
@@ -619,47 +771,7 @@ fn record_tabs(book: &mut Workbook, records: &[Record<'_>], styles: &Styles) -> 
                 )?;
                 c += 1;
                 // FIELD STRUCTURE (rich text: muted tree guide + styled field name)
-                let cell_fmt = if in_ov {
-                    &styles.rec_field_cell_overlay
-                } else {
-                    &styles.rec_field_cell
-                };
-                let name_fmt = if in_ov {
-                    if r.has_children {
-                        &styles.rec_name_overlay_group
-                    } else {
-                        &styles.rec_name_overlay
-                    }
-                } else if filler_leaf {
-                    &styles.rec_name_filler
-                } else if r.has_children {
-                    &styles.rec_name_group
-                } else {
-                    &styles.rec_name_leaf
-                };
-                if guide.is_empty() {
-                    sheet.write_string_with_format(
-                        row_idx,
-                        c,
-                        r.name,
-                        if in_ov {
-                            &styles.rec_field_cell_overlay
-                        } else if r.has_children {
-                            &styles.rec_field_cell_group
-                        } else if filler_leaf {
-                            &styles.rec_pic_filler
-                        } else {
-                            &styles.rec_field_cell
-                        },
-                    )?;
-                } else {
-                    sheet.write_rich_string_with_format(
-                        row_idx,
-                        c,
-                        &[(&styles.rec_tree_guide, &guide), (name_fmt, r.name)],
-                        cell_fmt,
-                    )?;
-                }
+                write_structure_cell(sheet, row_idx, c, &guide, r, in_ov, filler_leaf, styles)?;
                 c += 1;
                 // RANGE
                 let range_fmt = if in_ov {
@@ -840,4 +952,105 @@ fn workbook_tab_names_are_unique_after_sanitizing_and_truncating() {
     assert!(!a.contains('/'));
     assert!(!b.contains(':'));
     assert!(b.ends_with("_2"));
+}
+
+#[test]
+fn non_overview_sheets_use_slate_tailwind_format_without_autofilters() {
+    use std::io::{Cursor, Read};
+    let source = "       IDENTIFICATION DIVISION.
+       PROGRAM-ID. SLATEXL.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT IN-FILE ASSIGN TO INF.
+           SELECT OUT-FILE ASSIGN TO OUTF.
+       DATA DIVISION.
+       FILE SECTION.
+       FD  IN-FILE.
+       01  IN-REC.
+           05 IN-ID PIC X(4).
+       FD  OUT-FILE.
+       01  OUT-REC.
+           05 OUT-ID PIC X(4).
+       WORKING-STORAGE SECTION.
+       01  WS-HDR.
+           05 WS-TAG PIC X(4).
+       PROCEDURE DIVISION.
+           OPEN INPUT IN-FILE OUTPUT OUT-FILE
+           READ IN-FILE
+           MOVE IN-ID TO OUT-ID
+           WRITE OUT-REC
+           CLOSE IN-FILE OUT-FILE
+           GOBACK.";
+    let program =
+        cobol_rs::analyze_str(source, "slate.cbl", &cobol_rs::ParseOptions::default()).unwrap();
+    let mut bytes = Vec::new();
+    crate::dictionary::write(
+        &program,
+        source,
+        false,
+        crate::DictionaryFormat::Xlsx,
+        false,
+        &[],
+        &mut bytes,
+    )
+    .unwrap();
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut shared = String::new();
+    archive
+        .by_name("xl/sharedStrings.xml")
+        .unwrap()
+        .read_to_string(&mut shared)
+        .unwrap();
+    // Uppercase Slate headers and tree-guide structure appear in Full_Dictionary & IO_Diff.
+    assert!(shared.contains("FIELD STRUCTURE"));
+    assert!(shared.contains("STATUS"));
+    assert!(shared.contains("├─ ") || shared.contains("└─ "));
+
+    // Sheet order: Overview (sheet1), IO_Diff (sheet2), IN_... (sheet3), OUT_... (sheet4), Full_Dictionary (sheet5).
+    for i in 1..=5 {
+        let mut sheet_xml = String::new();
+        archive
+            .by_name(&format!("xl/worksheets/sheet{i}.xml"))
+            .unwrap()
+            .read_to_string(&mut sheet_xml)
+            .unwrap();
+        assert!(!sheet_xml.contains("<autoFilter"));
+    }
+
+    // Check style IDs of A1 on Overview (sheet1) vs IO_Diff (sheet2) and Full_Dictionary (sheet5).
+    let mut styles_xml = String::new();
+    archive
+        .by_name("xl/styles.xml")
+        .unwrap()
+        .read_to_string(&mut styles_xml)
+        .unwrap();
+    assert!(styles_xml.contains("FF2563EB"));
+
+    let mut header_style = |sheet_idx: usize, cell: &str| -> String {
+        let mut s = String::new();
+        archive
+            .by_name(&format!("xl/worksheets/sheet{sheet_idx}.xml"))
+            .unwrap()
+            .read_to_string(&mut s)
+            .unwrap();
+        let needle = format!("r=\"{cell}\"");
+        let pos = s.find(&needle).unwrap();
+        let slice = &s[pos..pos + 40];
+        let st = slice.find("s=\"").unwrap() + 3;
+        let end = slice[st..].find('"').unwrap() + st;
+        slice[st..end].to_owned()
+    };
+    let ov_s = header_style(1, "A1");
+    let diff_left = header_style(2, "A1");
+    let diff_center = header_style(2, "C1");
+    let rec_center = header_style(3, "A1");
+    let rec_left = header_style(3, "B1");
+    let full_left = header_style(5, "A1");
+    let full_center = header_style(5, "B1");
+    assert_eq!(diff_left, rec_left);
+    assert_eq!(full_left, rec_left);
+    assert_eq!(diff_center, rec_center);
+    assert_eq!(full_center, rec_center);
+    assert_ne!(ov_s, rec_left);
 }

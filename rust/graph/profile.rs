@@ -1,5 +1,5 @@
 //! Presentation hints only. Flow and symbol resolution never consume these labels.
-use super::{terminal, Routine, StatementAsg};
+use super::{terminal, ExitKind, Routine, StatementAsg};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -39,7 +39,7 @@ impl Profile {
             "EXEC_SQLIMS" => "SQLIMS",
             "EXEC_CICS" => {
                 // The parser can group several adjacent commands into one statement.
-                let commands = super::cics_commands(stmt).count();
+                let commands = stmt.details.cics_commands.len();
                 *self.operations.entry("CICS").or_default() += commands.max(1);
                 return;
             }
@@ -92,7 +92,7 @@ impl Profile {
                     && matches!(prefix.trim_start_matches('0'), "" | "10" | "100"))
         };
         let plain_exit = matches!(routine.body, [stmt] if stmt.stmt_type == "EXIT"
-            && stmt.raw_text.trim().trim_end_matches('.').eq_ignore_ascii_case("EXIT"));
+            && matches!(stmt.details.exit_kind, Some(ExitKind::Plain)));
         if name.ends_with("-EXIT") || name.ends_with("_EXIT") || name.ends_with("99") || plain_exit
         {
             RoutineExit

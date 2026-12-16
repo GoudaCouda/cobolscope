@@ -1,7 +1,5 @@
 use super::{
-    range,
-    Cell::{N, T},
-    Direction, HashMap, HashSet, Record, Result, Row, Styles, Table, Workbook,
+    add_slate_sheet, range, Direction, HashMap, HashSet, Record, Result, Row, Styles, Workbook,
 };
 
 type Transfers = HashMap<String, HashSet<String>>;
@@ -172,26 +170,27 @@ pub(super) fn write(
     if comparisons.is_empty() {
         return Ok(());
     }
-    let mut table = Table::new(
+    let sheet = add_slate_sheet(
         book,
         "IO_Diff",
         &[
-            "Input Record",
-            "Output Record",
-            "Status",
-            "In Pos",
-            "In Len",
-            "Input Field",
-            "Input PIC",
-            "In Type",
-            "Out Pos",
-            "Out Len",
-            "Output Field",
-            "Output PIC",
-            "Out Type",
-            "Change Summary",
+            ("INPUT RECORD", &styles.rec_hdr_left),
+            ("OUTPUT RECORD", &styles.rec_hdr_left),
+            ("STATUS", &styles.rec_hdr_center),
+            ("IN POS", &styles.rec_hdr_right),
+            ("IN LEN", &styles.rec_hdr_right),
+            ("INPUT FIELD", &styles.rec_hdr_left),
+            ("INPUT PIC", &styles.rec_hdr_left),
+            ("IN TYPE", &styles.rec_hdr_center),
+            ("OUT POS", &styles.rec_hdr_right),
+            ("OUT LEN", &styles.rec_hdr_right),
+            ("OUTPUT FIELD", &styles.rec_hdr_left),
+            ("OUTPUT PIC", &styles.rec_hdr_left),
+            ("OUT TYPE", &styles.rec_hdr_center),
+            ("CHANGE SUMMARY", &styles.rec_hdr_left),
         ],
     )?;
+    let mut row_idx: u32 = 0;
     for (input, output, inferred) in comparisons {
         let mut all = vec![];
         slots(input, true, &mut all);
@@ -214,30 +213,72 @@ pub(super) fn write(
             if inferred {
                 summary.push_str(" (inferred pair)");
             }
-            table.push(
-                &[
-                    T(&input.layout.root.name),
-                    T(&output.layout.root.name),
-                    T(status),
-                    T(&a.span()),
-                    if a.count > 0 { N(a.len) } else { T("") },
-                    T(&a.name),
-                    T(&a.pic),
-                    T(a.fm),
-                    T(&b.span()),
-                    if b.count > 0 { N(b.len) } else { T("") },
-                    T(&b.name),
-                    T(&b.pic),
-                    T(b.fm),
-                    T(&summary),
-                ],
-                if status == "UNCHANGED" {
-                    &styles.muted
+            let unchanged = status == "UNCHANGED";
+            let pos_fmt = if unchanged {
+                &styles.rec_range_muted
+            } else {
+                &styles.rec_range_group
+            };
+            let mono_fmt = if unchanged {
+                &styles.rec_pic_filler
+            } else {
+                &styles.rec_mono
+            };
+            let len_fmt = if unchanged {
+                &styles.rec_len_filler
+            } else {
+                &styles.rec_len
+            };
+            let sum_fmt = if unchanged {
+                &styles.rec_text_muted
+            } else {
+                &styles.rec_text
+            };
+
+            row_idx += 1;
+            sheet.set_row_height(row_idx, 20)?;
+            sheet.write_string_with_format(row_idx, 0, &input.layout.root.name, mono_fmt)?;
+            sheet.write_string_with_format(row_idx, 1, &output.layout.root.name, mono_fmt)?;
+            sheet.write_string_with_format(row_idx, 2, status, styles.status_style(status))?;
+            sheet.write_string_with_format(row_idx, 3, a.span(), pos_fmt)?;
+            if a.count > 0 {
+                sheet.write_number_with_format(row_idx, 4, a.len as f64, len_fmt)?;
+            } else {
+                sheet.write_string_with_format(row_idx, 4, "", len_fmt)?;
+            }
+            sheet.write_string_with_format(row_idx, 5, &a.name, mono_fmt)?;
+            sheet.write_string_with_format(row_idx, 6, &a.pic, mono_fmt)?;
+            sheet.write_string_with_format(
+                row_idx,
+                7,
+                a.fm,
+                if a.count > 0 {
+                    styles.type_style(a.fm)
                 } else {
-                    &styles.warning
+                    sum_fmt
                 },
             )?;
+            sheet.write_string_with_format(row_idx, 8, b.span(), pos_fmt)?;
+            if b.count > 0 {
+                sheet.write_number_with_format(row_idx, 9, b.len as f64, len_fmt)?;
+            } else {
+                sheet.write_string_with_format(row_idx, 9, "", len_fmt)?;
+            }
+            sheet.write_string_with_format(row_idx, 10, &b.name, mono_fmt)?;
+            sheet.write_string_with_format(row_idx, 11, &b.pic, mono_fmt)?;
+            sheet.write_string_with_format(
+                row_idx,
+                12,
+                b.fm,
+                if b.count > 0 {
+                    styles.type_style(b.fm)
+                } else {
+                    sum_fmt
+                },
+            )?;
+            sheet.write_string_with_format(row_idx, 13, summary, sum_fmt)?;
         }
     }
-    table.finish()
+    sheet.set_autofit_max_width(420).autofit();
+    Ok(())
 }
