@@ -2,7 +2,7 @@ use super::{Bindings, Direction, Layout};
 use crate::dictionary::Row;
 use crate::references::Resolved;
 use cobol_rs::ProgramAsg;
-use rust_xlsxwriter::{Format, Workbook, Worksheet, XlsxError};
+use rust_xlsxwriter::{Format, FormatAlign, FormatBorder, Workbook, Worksheet, XlsxError};
 use std::{
     collections::{HashMap, HashSet},
     io::{self, Write},
@@ -29,8 +29,13 @@ impl<'a> Table<'a> {
             .set_row_height(0, 22)?;
         let header = Format::new()
             .set_bold()
+            .set_font_name("Calibri")
+            .set_font_size(10)
             .set_font_color(0xFFFFFF)
-            .set_background_color(0x173655);
+            .set_background_color(0x1E293B)
+            .set_align(FormatAlign::VerticalCenter)
+            .set_border_bottom(FormatBorder::Thin)
+            .set_border_bottom_color(0xE2E8F0);
         for (i, title) in headers.iter().enumerate() {
             sheet.write_string_with_format(0, i as u16, *title, &header)?;
         }
@@ -87,15 +92,226 @@ struct Styles {
     muted: Format,
     overlay: Format,
     warning: Format,
+    // Record layout Slate/Tailwind theme matching cobolscope/xlsx_writer.py
+    rec_hdr_left: Format,
+    rec_hdr_center: Format,
+    rec_hdr_right: Format,
+    rec_mono: Format,
+    rec_lvl: Format,
+    rec_lvl_overlay: Format,
+    rec_field_cell: Format,
+    rec_field_cell_group: Format,
+    rec_field_cell_overlay: Format,
+    rec_tree_guide: Format,
+    rec_name_leaf: Format,
+    rec_name_group: Format,
+    rec_name_filler: Format,
+    rec_name_overlay: Format,
+    rec_name_overlay_group: Format,
+    rec_range_group: Format,
+    rec_range_muted: Format,
+    rec_range_overlay: Format,
+    rec_len: Format,
+    rec_len_filler: Format,
+    rec_len_overlay: Format,
+    rec_type_group: Format,
+    rec_type_an: Format,
+    rec_type_zd: Format,
+    rec_type_pd: Format,
+    rec_type_bi: Format,
+    rec_pic: Format,
+    rec_pic_filler: Format,
+    rec_pic_overlay: Format,
+    rec_usage: Format,
+    rec_usage_overlay: Format,
+    rec_redef_tag: Format,
+    rec_text: Format,
+    rec_text_overlay: Format,
 }
 impl Styles {
+    fn base_cell() -> Format {
+        Format::new()
+            .set_font_name("Calibri")
+            .set_font_size(10)
+            .set_font_color(0x1A202C)
+            .set_align(FormatAlign::VerticalCenter)
+            .set_border_bottom(FormatBorder::Thin)
+            .set_border_bottom_color(0xE2E8F0)
+    }
+    fn rec_header(align: FormatAlign) -> Format {
+        Format::new()
+            .set_bold()
+            .set_font_name("Segoe UI")
+            .set_font_size(9)
+            .set_font_color(0x475569)
+            .set_background_color(0xFFFFFF)
+            .set_align(align)
+            .set_align(FormatAlign::VerticalCenter)
+            .set_border_top(FormatBorder::Medium)
+            .set_border_top_color(0x2563EB)
+            .set_border_bottom(FormatBorder::Thin)
+            .set_border_bottom_color(0xCBD5E1)
+    }
+    fn type_badge(fg: u32, bg: u32) -> Format {
+        Self::base_cell()
+            .set_bold()
+            .set_font_name("Segoe UI")
+            .set_font_size(9)
+            .set_font_color(fg)
+            .set_background_color(bg)
+            .set_align(FormatAlign::Center)
+    }
     fn new() -> Self {
+        let base = Self::base_cell();
+        let overlay = base.clone().set_background_color(0xEEF2FF);
         Self {
-            normal: Format::new(),
-            group: Format::new().set_bold().set_background_color(0xE3EFF7),
-            muted: Format::new().set_font_color(0x64748B),
-            overlay: Format::new().set_background_color(0xEDE9FE),
-            warning: Format::new().set_background_color(0xFFE4CC),
+            normal: base.clone(),
+            group: base
+                .clone()
+                .set_bold()
+                .set_font_color(0x0F172A)
+                .set_background_color(0xF1F5F9),
+            muted: base
+                .clone()
+                .set_italic()
+                .set_font_color(0x64748B)
+                .set_background_color(0xF8FAFC),
+            overlay: overlay.clone(),
+            warning: base
+                .clone()
+                .set_bold()
+                .set_font_color(0x9A3412)
+                .set_background_color(0xFFE4CC),
+            rec_hdr_left: Self::rec_header(FormatAlign::Left),
+            rec_hdr_center: Self::rec_header(FormatAlign::Center),
+            rec_hdr_right: Self::rec_header(FormatAlign::Right),
+            rec_mono: base.clone().set_font_name("Consolas"),
+            rec_lvl: base
+                .clone()
+                .set_bold()
+                .set_font_name("Consolas")
+                .set_font_color(0x475569)
+                .set_background_color(0xEEF2F6)
+                .set_num_format("00")
+                .set_align(FormatAlign::Center),
+            rec_lvl_overlay: overlay
+                .clone()
+                .set_bold()
+                .set_font_name("Consolas")
+                .set_font_color(0x3730A3)
+                .set_num_format("00")
+                .set_align(FormatAlign::Center),
+            rec_field_cell: base
+                .clone()
+                .set_font_name("Consolas")
+                .set_font_color(0x334155)
+                .set_indent(1),
+            rec_field_cell_group: base
+                .clone()
+                .set_bold()
+                .set_font_name("Consolas")
+                .set_font_color(0x0F172A)
+                .set_indent(1),
+            rec_field_cell_overlay: overlay
+                .clone()
+                .set_font_name("Consolas")
+                .set_font_color(0x3730A3)
+                .set_indent(1),
+            rec_tree_guide: Format::new()
+                .set_font_name("Consolas")
+                .set_font_size(10)
+                .set_font_color(0xCBD5E1),
+            rec_name_leaf: Format::new()
+                .set_font_name("Consolas")
+                .set_font_size(10)
+                .set_font_color(0x334155),
+            rec_name_group: Format::new()
+                .set_bold()
+                .set_font_name("Consolas")
+                .set_font_size(10)
+                .set_font_color(0x0F172A),
+            rec_name_filler: Format::new()
+                .set_font_name("Consolas")
+                .set_font_size(10)
+                .set_font_color(0x94A3B8),
+            rec_name_overlay: Format::new()
+                .set_font_name("Consolas")
+                .set_font_size(10)
+                .set_font_color(0x3730A3),
+            rec_name_overlay_group: Format::new()
+                .set_bold()
+                .set_font_name("Consolas")
+                .set_font_size(10)
+                .set_font_color(0x3730A3),
+            rec_range_group: base
+                .clone()
+                .set_bold()
+                .set_font_name("Consolas")
+                .set_font_color(0x0F172A)
+                .set_align(FormatAlign::Right),
+            rec_range_muted: base
+                .clone()
+                .set_font_name("Consolas")
+                .set_font_color(0x64748B)
+                .set_align(FormatAlign::Right),
+            rec_range_overlay: overlay
+                .clone()
+                .set_font_name("Consolas")
+                .set_font_color(0x3730A3)
+                .set_align(FormatAlign::Right),
+            rec_len: base
+                .clone()
+                .set_bold()
+                .set_font_name("Consolas")
+                .set_font_color(0x0F172A)
+                .set_num_format("#,##0")
+                .set_align(FormatAlign::Right),
+            rec_len_filler: base
+                .clone()
+                .set_font_name("Consolas")
+                .set_font_color(0x94A3B8)
+                .set_num_format("#,##0")
+                .set_align(FormatAlign::Right),
+            rec_len_overlay: overlay
+                .clone()
+                .set_bold()
+                .set_font_name("Consolas")
+                .set_font_color(0x3730A3)
+                .set_num_format("#,##0")
+                .set_align(FormatAlign::Right),
+            rec_type_group: Self::type_badge(0x475569, 0xF1F5F9),
+            rec_type_an: Self::type_badge(0x1D4ED8, 0xEFF6FF),
+            rec_type_zd: Self::type_badge(0x1E40AF, 0xEEF2FF),
+            rec_type_pd: Self::type_badge(0x6D28D9, 0xF5F3FF),
+            rec_type_bi: Self::type_badge(0x047857, 0xECFDF5),
+            rec_pic: base
+                .clone()
+                .set_font_name("Consolas")
+                .set_font_color(0x334155)
+                .set_indent(1),
+            rec_pic_filler: base
+                .clone()
+                .set_font_name("Consolas")
+                .set_font_color(0x94A3B8)
+                .set_indent(1),
+            rec_pic_overlay: overlay
+                .clone()
+                .set_font_name("Consolas")
+                .set_font_color(0x3730A3)
+                .set_indent(1),
+            rec_usage: base
+                .clone()
+                .set_font_name("Segoe UI")
+                .set_font_size(9)
+                .set_font_color(0x64748B),
+            rec_usage_overlay: overlay
+                .clone()
+                .set_font_name("Segoe UI")
+                .set_font_size(9)
+                .set_font_color(0x3730A3),
+            rec_redef_tag: overlay.clone().set_bold().set_font_color(0x3730A3),
+            rec_text: base,
+            rec_text_overlay: overlay,
         }
     }
     fn field(&self, row: &Row<'_>) -> &Format {
@@ -107,6 +323,15 @@ impl Styles {
             &self.group
         } else {
             &self.normal
+        }
+    }
+    fn type_style(&self, kind: &str) -> &Format {
+        match kind {
+            "AN" | "CH" => &self.rec_type_an,
+            "ZD" => &self.rec_type_zd,
+            "PD" => &self.rec_type_pd,
+            "BI" | "FP" => &self.rec_type_bi,
+            _ => &self.rec_type_group,
         }
     }
 }
@@ -300,23 +525,32 @@ fn overview(book: &mut Workbook, id: &str, records: &[Record<'_>], styles: &Styl
 
 fn record_tabs(book: &mut Workbook, records: &[Record<'_>], styles: &Styles) -> Result<()> {
     let headers = [
-        "RECORD",
-        "LVL",
-        "FIELD STRUCTURE",
-        "RANGE",
-        "LEN",
-        "TYPE",
-        "PICTURE",
-        "USAGE",
-        "OCCURS",
-        "REDEFINES",
-        "INITIAL VALUE",
-        "LEVEL 88 CONDITIONS",
-        "WHERE-USED",
+        ("RECORD", &styles.rec_hdr_left),
+        ("LVL", &styles.rec_hdr_center),
+        ("FIELD STRUCTURE", &styles.rec_hdr_left),
+        ("RANGE", &styles.rec_hdr_right),
+        ("LEN", &styles.rec_hdr_right),
+        ("TYPE", &styles.rec_hdr_center),
+        ("PICTURE", &styles.rec_hdr_left),
+        ("USAGE", &styles.rec_hdr_left),
+        ("OCCURS", &styles.rec_hdr_left),
+        ("REDEFINES", &styles.rec_hdr_left),
+        ("INITIAL VALUE", &styles.rec_hdr_left),
+        ("LEVEL 88 CONDITIONS", &styles.rec_hdr_left),
+        ("WHERE-USED", &styles.rec_hdr_left),
     ];
     for group in records.chunk_by(|a, b| a.tab == b.tab) {
         let skip = usize::from(!group[0].grouped);
-        let mut table = Table::new(book, &group[0].tab, &headers[skip..])?;
+        let sheet = book.add_worksheet();
+        sheet
+            .set_name(&group[0].tab)?
+            .set_freeze_panes(1, 0)?
+            .set_row_height(0, 24)?;
+        let cols = (headers.len() - skip) as u16;
+        for (i, (title, fmt)) in headers[skip..].iter().enumerate() {
+            sheet.write_string_with_format(0, i as u16, *title, fmt)?;
+        }
+        let mut row_idx: u32 = 0;
         for rec in group {
             struct ActiveOverlay<'a> {
                 end: usize,
@@ -349,62 +583,213 @@ fn record_tabs(book: &mut Workbook, records: &[Record<'_>], styles: &Styles) -> 
                 }
                 let depth = r.depth - rec.rows[0].depth;
                 prefix.truncate(depth.saturating_sub(1));
-                let mut label = prefix.concat();
+                let mut guide = prefix.concat();
                 if depth > 0 {
                     let next_index = i + 1 + r.child_count;
                     let next = rec.rows.get(next_index).is_some_and(|s| s.depth == r.depth);
-                    label.push_str(if next { "├─ " } else { "└─ " });
+                    guide.push_str(if next { "├─ " } else { "└─ " });
                     prefix.push(if next { "│   " } else { "    " });
                 }
-                label.push_str(r.name);
+                let in_ov = r.in_redefines || !active_overlays.is_empty();
                 let redefines = active_overlays
                     .last()
                     .map(|o| o.target)
                     .unwrap_or(r.redefines);
-                table.push(
-                    &[
-                        T(&rec.layout.root.name),
-                        N(r.level.into()),
-                        T(&label),
-                        T(&rec.span(r)),
-                        N(r.byte_length),
-                        T(if r.has_children { "GROUP" } else { r.fm_type }),
-                        T(if r.has_children { "—" } else { r.pic }),
-                        T(r.usage),
-                        T(&r.occurs),
-                        T(redefines),
-                        T(r.value),
-                        T(&conditions(r)),
-                        T(&r.references.join("; ")),
-                    ][skip..],
-                    styles.field(r),
+                let kind = if r.has_children { "GROUP" } else { r.fm_type };
+                let filler_leaf = r.is_filler && !r.has_children;
+
+                row_idx += 1;
+                sheet.set_row_height(row_idx, 20)?;
+                let mut c = 0u16;
+                if group[0].grouped {
+                    let fmt = if in_ov {
+                        &styles.rec_pic_overlay
+                    } else {
+                        &styles.rec_mono
+                    };
+                    sheet.write_string_with_format(row_idx, c, &rec.layout.root.name, fmt)?;
+                    c += 1;
+                }
+                // LVL
+                sheet.write_number_with_format(
+                    row_idx,
+                    c,
+                    f64::from(r.level),
+                    if in_ov {
+                        &styles.rec_lvl_overlay
+                    } else {
+                        &styles.rec_lvl
+                    },
                 )?;
+                c += 1;
+                // FIELD STRUCTURE (rich text: muted tree guide + styled field name)
+                let cell_fmt = if in_ov {
+                    &styles.rec_field_cell_overlay
+                } else {
+                    &styles.rec_field_cell
+                };
+                let name_fmt = if in_ov {
+                    if r.has_children {
+                        &styles.rec_name_overlay_group
+                    } else {
+                        &styles.rec_name_overlay
+                    }
+                } else if filler_leaf {
+                    &styles.rec_name_filler
+                } else if r.has_children {
+                    &styles.rec_name_group
+                } else {
+                    &styles.rec_name_leaf
+                };
+                if guide.is_empty() {
+                    sheet.write_string_with_format(
+                        row_idx,
+                        c,
+                        r.name,
+                        if in_ov {
+                            &styles.rec_field_cell_overlay
+                        } else if r.has_children {
+                            &styles.rec_field_cell_group
+                        } else if filler_leaf {
+                            &styles.rec_pic_filler
+                        } else {
+                            &styles.rec_field_cell
+                        },
+                    )?;
+                } else {
+                    sheet.write_rich_string_with_format(
+                        row_idx,
+                        c,
+                        &[(&styles.rec_tree_guide, &guide), (name_fmt, r.name)],
+                        cell_fmt,
+                    )?;
+                }
+                c += 1;
+                // RANGE
+                let range_fmt = if in_ov {
+                    &styles.rec_range_overlay
+                } else if r.has_children {
+                    &styles.rec_range_group
+                } else {
+                    &styles.rec_range_muted
+                };
+                sheet.write_string_with_format(row_idx, c, rec.span(r), range_fmt)?;
+                c += 1;
+                // LEN
+                let len_fmt = if in_ov {
+                    &styles.rec_len_overlay
+                } else if filler_leaf {
+                    &styles.rec_len_filler
+                } else {
+                    &styles.rec_len
+                };
+                sheet.write_number_with_format(row_idx, c, r.byte_length as f64, len_fmt)?;
+                c += 1;
+                // TYPE badge
+                sheet.write_string_with_format(row_idx, c, kind, styles.type_style(kind))?;
+                c += 1;
+                // PICTURE
+                let pic_fmt = if in_ov {
+                    &styles.rec_pic_overlay
+                } else if filler_leaf {
+                    &styles.rec_pic_filler
+                } else {
+                    &styles.rec_pic
+                };
+                sheet.write_string_with_format(
+                    row_idx,
+                    c,
+                    if r.has_children { "—" } else { r.pic },
+                    pic_fmt,
+                )?;
+                c += 1;
+                // USAGE
+                sheet.write_string_with_format(
+                    row_idx,
+                    c,
+                    r.usage,
+                    if in_ov {
+                        &styles.rec_usage_overlay
+                    } else {
+                        &styles.rec_usage
+                    },
+                )?;
+                c += 1;
+                let text_fmt = if in_ov {
+                    &styles.rec_text_overlay
+                } else {
+                    &styles.rec_text
+                };
+                // OCCURS
+                sheet.write_string_with_format(row_idx, c, &r.occurs, text_fmt)?;
+                c += 1;
+                // REDEFINES
+                sheet.write_string_with_format(
+                    row_idx,
+                    c,
+                    redefines,
+                    if !redefines.is_empty() {
+                        &styles.rec_redef_tag
+                    } else {
+                        text_fmt
+                    },
+                )?;
+                c += 1;
+                // INITIAL VALUE, LEVEL 88 CONDITIONS, WHERE-USED
+                sheet.write_string_with_format(row_idx, c, r.value, text_fmt)?;
+                c += 1;
+                sheet.write_string_with_format(row_idx, c, conditions(r), text_fmt)?;
+                c += 1;
+                sheet.write_string_with_format(row_idx, c, r.references.join("; "), text_fmt)?;
+
                 while active_overlays.last().is_some_and(|o| o.end == i) {
                     let overlay = active_overlays.pop().unwrap();
                     if let Some((span, bytes)) = overlay.slack {
-                        table.push(
-                            &[
-                                T(&rec.layout.root.name),
-                                T("—"),
-                                T("TRAILING SLACK BYTES (unmapped)"),
-                                T(&span),
-                                N(bytes),
-                                T("SLACK"),
-                                T(&format!("{bytes}B slack")),
-                                T("—"),
-                                T(""),
-                                T(overlay.target),
-                                T(""),
-                                T(""),
-                                T(""),
-                            ][skip..],
-                            &styles.warning,
-                        )?;
+                        row_idx += 1;
+                        sheet.set_row_height(row_idx, 20)?;
+                        let slack_cells = [
+                            T(&rec.layout.root.name),
+                            T("—"),
+                            T("TRAILING SLACK BYTES (unmapped)"),
+                            T(&span),
+                            N(bytes),
+                            T("SLACK"),
+                            T(&format!("{bytes}B slack")),
+                            T("—"),
+                            T(""),
+                            T(overlay.target),
+                            T(""),
+                            T(""),
+                            T(""),
+                        ];
+                        for (col, cell) in slack_cells[skip..].iter().enumerate() {
+                            match cell {
+                                T(t) => {
+                                    sheet.write_string_with_format(
+                                        row_idx,
+                                        col as u16,
+                                        *t,
+                                        &styles.warning,
+                                    )?;
+                                }
+                                N(n) => {
+                                    sheet.write_number_with_format(
+                                        row_idx,
+                                        col as u16,
+                                        *n as f64,
+                                        &styles.warning,
+                                    )?;
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
-        table.finish()?;
+        sheet.set_autofit_max_width(420).autofit();
+        if row_idx > 0 {
+            sheet.autofilter(0, 0, row_idx, cols - 1)?;
+        }
     }
     Ok(())
 }
