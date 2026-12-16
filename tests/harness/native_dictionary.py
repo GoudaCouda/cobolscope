@@ -412,6 +412,68 @@ def portal_smoke(candidate):
             raise ValueError("Missing copybook was not reported alongside successful programs")
 
 
+def portal_parallel(candidate):
+    """Verify --jobs > 1 reproduces sequential directory trees, ZIPs, failures, cache hits and diagnostics."""
+    with TemporaryDirectory() as folder:
+        base = Path(folder)
+        source, cache = base / "src", base / "cache"
+        generate(12, 42, source)
+        args = [candidate, source, "--portal", "--graph", "-I", source]
+
+        def snapshot(path):
+            return {p.relative_to(path): p.read_bytes() for p in path.rglob("*") if p.is_file()}
+
+        seq = base / "seq"
+        par = base / "par"
+        subprocess.run([*args, "--jobs", "1", "-o", seq], check=True)
+        subprocess.run([*args, "--jobs", "4", "-o", par], check=True)
+        if snapshot(seq) != snapshot(par):
+            raise ValueError("Parallel directory output differs from sequential")
+        check_portal(source, par, graphs=True)
+
+        seq_zip, par_zip = base / "seq.zip", base / "par.zip"
+        subprocess.run([*args, "--jobs", "1", "--zip", "-o", seq_zip], check=True)
+        subprocess.run([*args, "--jobs", "4", "--zip", "-o", par_zip], check=True)
+        with ZipFile(seq_zip) as left, ZipFile(par_zip) as right:
+            if left.namelist() != right.namelist():
+                raise ValueError("Parallel ZIP member order differs from sequential")
+            for name in left.namelist():
+                if left.read(name) != right.read(name):
+                    raise ValueError(f"Parallel ZIP member {name} differs from sequential")
+
+        # Cold and warm cache with parallel workers.
+        cold = subprocess.run([*args, "--jobs", "4", "--cache-dir", cache, "-o", base / "cold"],
+                              capture_output=True, text=True, check=True)
+        warm = subprocess.run([*args, "--jobs", "4", "--cache-dir", cache, "-o", base / "warm"],
+                              capture_output=True, text=True, check=True)
+        if "Portal cache: 0 reused, 12 rebuilt, 0 failed" not in cold.stderr:
+            raise ValueError(f"Unexpected parallel cold cache stats: {cold.stderr}")
+        if "Portal cache: 12 reused, 0 rebuilt, 0 failed" not in warm.stderr:
+            raise ValueError(f"Unexpected parallel warm cache stats: {warm.stderr}")
+        if snapshot(seq) != snapshot(base / "cold") or snapshot(seq) != snapshot(base / "warm"):
+            raise ValueError("Parallel cached output differs from sequential")
+
+        # Partial parse failure parity.
+        bad = source / "Z_BAD.cbl"
+        bad.write_bytes(b"       IDENTIFICATION DIVISION.\n       PROGRAM-ID. BADPGM.\n       COPY MISSINGBOOK.\n")
+        seq_fail = subprocess.run([*args, "--jobs", "1", "-o", base / "seq-fail"], capture_output=True, text=True)
+        par_fail = subprocess.run([*args, "--jobs", "4", "-o", base / "par-fail"], capture_output=True, text=True)
+        if seq_fail.returncode == 0 or seq_fail.returncode != par_fail.returncode:
+            raise ValueError("Parallel partial failure exit code differs from sequential")
+        if snapshot(base / "seq-fail") != snapshot(base / "par-fail"):
+            raise ValueError("Parallel partial failure output differs from sequential")
+        bad.unlink()
+
+        # Duplicate program ID parity.
+        dup = source / "Z_DUP.cbl"
+        dup.write_bytes((source / "P0000000.cbl").read_bytes())
+        seq_dup = subprocess.run([*args, "--jobs", "1", "-o", base / "seq-dup"], capture_output=True, text=True)
+        par_dup = subprocess.run([*args, "--jobs", "4", "-o", base / "par-dup"], capture_output=True, text=True)
+        if seq_dup.returncode == 0 or par_dup.returncode == 0 or "duplicate program ID" not in par_dup.stderr:
+            raise ValueError("Parallel duplicate program ID was not rejected")
+        print("Verified parallel portal parity across dirs, ZIPs, cache hits, failures and duplicate IDs")
+
+
 if __name__ == "__main__":
     for directory, include, names in CASES:
         for name in names.split():
@@ -420,3 +482,4 @@ if __name__ == "__main__":
     compare_records(Path(sys.argv[1]).resolve())
     portal_smoke(Path(sys.argv[1]).resolve())
     portal_refresh(Path(sys.argv[1]).resolve())
+    portal_parallel(Path(sys.argv[1]).resolve())

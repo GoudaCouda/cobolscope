@@ -8,7 +8,7 @@ The [reference inventory](inventory.json) covers every tracked Python file at th
 | --- | --- | --- |
 | Inspect a program | Rust provides layout, direct routine links, reachability, local flow and mapped copybook tabs. Typed procedure roles and per-expansion directive lines come from cobol-rs. Resolve remaining parser ambiguities, full include chains, derived field impacts, condition names, error and termination rules, dynamic target heuristics, complexity, grouped blocks, clustering and clones. Keep grammar and symbol resolution in cobol-rs, analysis in CobolScope and rendering in TS. | Qualified and ambiguous fixtures, independent control paths, layout oracle, source and field round trips |
 | Export and share a team portal | Native JSON, HTML, field CSV, Markdown, structural DOT, script-loaded units and offline ZIP exist. Native record CSV, reconstructed file copybooks and XLSX use COBOL bindings. HTML and portal workbooks are opt-in. Review raw IR, graph and transition formats, JCL bindings and direct SVG. Address asset modes, public demo and SEO packaging where retained. | Compare artifact contents and open extracted output offline |
-| Generate and refresh a portfolio | Native recursive generation, literal links, partial parse failures and opt-in incremental portal builds exist. Address CLI defaults and diagnostics, rules configuration, progress, parallelism and cache retention. | Cold, warm and edited inputs, clean rebuild equality, equivalent-work timings |
+| Generate and refresh a portfolio | Native recursive generation, literal links, partial parse failures, opt-in incremental portal builds and opt-in bounded parallel generation (`-j, --jobs`) exist. Address CLI defaults and diagnostics, rules configuration, progress and cache retention. | Cold, warm and edited inputs, clean rebuild equality, equivalent-work timings |
 | Trace impact across programs | Review argument and linkage mapping, shared copybooks, DB2 and Adabas, records, datastore lineage, impact reports and experimental JCL parsing, job graphs, utilities and dataset flows together. No enterprise UI commitment. | Hand-labelled caller, dataset and datastore paths with negative cases |
 | Install and run without Python | Replace Python packaging and parser runner, keep the verified revision shared with optional WASM, review browser feature limits, build scripts, release validation and screenshot tooling. Retain the frozen Python oracle independently of the shipped runtime. | Clean native install, local generation without Python or WASM, optional browser build on the same pin |
 
@@ -336,3 +336,23 @@ Review found that a6adb6d exposed CORRESPONDING only on MOVE. With a two-field s
 Both strict parser receipts verified against cea6762 with identical lock digests. The 26 parser, 37 Rust application and 57 frontend tests passed. All 597 fields in the 14-program comparison matched the reviewed projection. Browser CSV, XLSX downloads, cache warning replay and 214 Bank of Z transfer sites passed. The final executable matched the previous one on the reordered arithmetic example.
 
 Local Windows XFRFUN dictionary comparison against 555169f used --no-cache, one warmup and five alternating pairs with 10 ms process sampling. Every run matched its expected schema outside timing. Median wall time 702.0 to 697.6 ms, sampled CPU 640.6 to 671.9 ms, sampled peak RSS 39,309,312 to 39,518,208 bytes. JSON shrank from 327,207 to 270,650 bytes. No throughput improvement claimed.
+
+## STAGE2-017 · Bounded parallel portfolio generation
+
+Added opt-in `-j, --jobs <N>` (`NonZeroUsize`, default `1`, requires `--portal`, conflicts with `--dict`) using only Rust `std` (`thread::scope`, 16 MiB worker stacks, bounded `sync_channel` queues, `AtomicBool` cancel). No new crate dependency or parser change. `--jobs 1` stays on the existing sequential streaming path and remains the default until broader evidence supports changing it.
+
+Worker count clamps to `jobs.min(paths.len())`. In-flight programs are bounded to `window = 2 * workers` via a sliding dispatch/commit window on the main thread, which drains results strictly in sorted `paths` order. Directory files, ZIP entries, `manifest.json`, call bindings, parse failure counts, cache reuse counts, warning diagnostics and duplicate-ID aborts match `--jobs 1` byte-for-byte. On commit error or duplicate program ID, `cancel` is set and channel endpoints drop before `thread::scope` joins workers so remaining work stops cleanly without deadlock. Cache temp filenames include an atomic counter alongside the process ID.
+
+Unit tests in `rust/portal.rs` verify real concurrency, the `<= window` in-flight bound, out-of-order completion committed in strict order, early cancellation, and byte-for-byte parity across directories, ZIPs, partial failures, duplicate IDs and cold/warm caches (`jobs = 1, 4, 16`). `portal_parallel` in `tests/harness/native_dictionary.py` exercises the compiled release binary across 12 generated programs, and a 20-program Bank of Z check verified byte-for-byte directory and ZIP parity plus all 214 explicit transfer sites. No frozen benchmark, runner or threshold changed.
+
+Local Windows CLI measurements on 2026-12-16 used the release binary (`--portal --graph`), three alternating-order runs per setting with 10 ms `psutil` RSS sampling, and byte-for-byte output tree verification against `--jobs 1` outside timing:
+
+| Workload | `--jobs 1` ms (RSS MiB) | `--jobs 2` ms (RSS MiB) | `--jobs 4` ms (RSS MiB) | `--jobs 8` ms (RSS MiB) |
+| --- | ---: | ---: | ---: | ---: |
+| Bank of Z (20 programs), uncached | 2169.9 (51.5) | 1378.8 (58.9) | 1201.2 (63.7) | 801.2 (74.0) |
+| Bank of Z (20 programs), warm cache | 850.4 (17.2) | 715.2 (18.4) | 427.3 (22.8) | 363.2 (30.4) |
+| 100 generated programs, seed 42, uncached | 933.4 (18.7) | 373.8 (19.0) | 276.4 (18.9) | 246.1 (20.8) |
+| 100 generated programs, seed 42, warm cache | 633.0 (8.4) | 352.5 (11.6) | 268.4 (11.7) | 215.6 (10.0) |
+| 500 generated programs, seed 42, uncached | 991.8 (18.0) | 506.9 (18.8) | 356.0 (19.9) | 388.9 (20.3) |
+
+Wall time improved 1.8x–3.8x at `--jobs 4`–`8` while peak RSS stayed bounded (~20 MiB across 500 generated programs and 74 MiB at `--jobs 8` on Bank of Z). On tiny synthetic programs, `--jobs 8` regressed slightly vs `--jobs 4` due to single-threaded disk writes and thread overhead; keep `--jobs 1` as the default for now.

@@ -11,6 +11,7 @@ use std::{
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
     thread,
 };
 
@@ -59,7 +60,21 @@ impl<'a> Cache<'a> {
         })
     }
 
-    fn fingerprint(&self, path: &Path, parser: &ParseOptions) -> Option<Slot> {
+    pub(super) fn fingerprint(&self, path: &Path, parser: &ParseOptions) -> Option<Slot> {
+        let mut warnings = Vec::new();
+        let slot = self.fingerprint_with_warnings(path, parser, &mut warnings);
+        for warning in warnings {
+            eprintln!("{warning}");
+        }
+        slot
+    }
+
+    pub(super) fn fingerprint_with_warnings(
+        &self,
+        path: &Path,
+        parser: &ParseOptions,
+        warnings: &mut Vec<String>,
+    ) -> Option<Slot> {
         let params = PreprocessParams {
             format: parser.format,
             directories: &parser.copybook_dirs,
@@ -69,8 +84,12 @@ impl<'a> Cache<'a> {
         };
         let prep = preprocess_file(path, &params).ok()?;
         let map = prep.source_map;
-        let sources =
-            crate::source::mapped_copybooks(&map, &parser.copybook_dirs, &map.primary_source_file);
+        let sources = crate::source::mapped_copybooks_with_warnings(
+            &map,
+            &parser.copybook_dirs,
+            &map.primary_source_file,
+            warnings,
+        );
         let mut h = Hasher::new_keyed(self.build.as_bytes());
         h.update(blake3::hash(&fs::read(path).ok()?).as_bytes());
         h.update(blake3::hash(prep.code.as_bytes()).as_bytes());
@@ -122,9 +141,12 @@ impl Slot {
         header.push(b'\n');
         let mut h = Hasher::new_keyed(self.key.as_bytes());
         h.update(&header).update(script);
-        let tmp = self
-            .path
-            .with_extension(format!("{}.tmp", std::process::id()));
+        static NEXT_TMP: AtomicU64 = AtomicU64::new(0);
+        let tmp = self.path.with_extension(format!(
+            "{}.{}.tmp",
+            std::process::id(),
+            NEXT_TMP.fetch_add(1, Ordering::Relaxed)
+        ));
         let mut file = fs::File::create_new(&tmp)?;
         let result = (|| {
             file.write_all(h.finalize().as_bytes())?;

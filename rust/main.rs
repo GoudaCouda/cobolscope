@@ -11,6 +11,7 @@ use cobol_rs::{analyze_file, ParseOptions, SourceFormat};
 use std::{
     fs,
     io::{BufWriter, Write},
+    num::NonZeroUsize,
     path::PathBuf,
     process::ExitCode,
 };
@@ -80,6 +81,9 @@ struct Cli {
     /// Bypass both reads and writes, even when --cache-dir is set.
     #[arg(long)]
     no_cache: bool,
+    /// Number of parallel worker threads for portal generation (default: 1).
+    #[arg(short = 'j', long, requires = "portal", conflicts_with = "dict")]
+    jobs: Option<NonZeroUsize>,
 }
 
 fn run(cli: Cli) -> Result<(), String> {
@@ -106,6 +110,7 @@ fn run(cli: Cli) -> Result<(), String> {
                 archive: cli.zip,
                 include_xlsx: cli.include_xlsx,
                 cache_dir: cli.cache_dir.as_deref().filter(|_| !cli.no_cache),
+                jobs: cli.jobs.map_or(1, NonZeroUsize::get),
             },
         )
         .map_err(|e| format!("{}: {e}", cli.output.display()));
@@ -158,10 +163,36 @@ fn main() -> ExitCode {
 
 #[test]
 fn dictionary_rejects_unrelated_output_options() {
-    for extra in [vec!["--zip"], vec!["--graph-format", "dot"]] {
+    for extra in [
+        vec!["--zip"],
+        vec!["--graph-format", "dot"],
+        vec!["--jobs", "2"],
+    ] {
         let args = ["cobolscope", "in.cbl", "--dict", "-o", "out"];
         assert!(Cli::try_parse_from(args.into_iter().chain(extra)).is_err());
     }
+}
+
+#[test]
+fn portal_jobs_flag_defaults_to_one_and_rejects_zero() {
+    let default_cli = Cli::try_parse_from(["cobolscope", "in", "--portal", "-o", "out"]).unwrap();
+    assert_eq!(default_cli.jobs.map_or(1, std::num::NonZeroUsize::get), 1);
+    let parallel_cli =
+        Cli::try_parse_from(["cobolscope", "in", "--portal", "-j", "4", "-o", "out"]).unwrap();
+    assert_eq!(parallel_cli.jobs.map_or(1, std::num::NonZeroUsize::get), 4);
+    assert!(
+        Cli::try_parse_from(["cobolscope", "in", "--portal", "--jobs", "0", "-o", "out"]).is_err()
+    );
+    assert!(Cli::try_parse_from([
+        "cobolscope",
+        "in.cbl",
+        "--graph",
+        "--jobs",
+        "2",
+        "-o",
+        "out"
+    ])
+    .is_err());
 }
 
 #[test]

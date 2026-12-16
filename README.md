@@ -149,6 +149,8 @@ target/release/cobolscope tests/fixtures/TEST-GRAPH-EDGE-CASES.cbl --graph -o gr
 
 Use `--portal --zip` with a new file path to write one offline archive. Extract the entire archive before opening `index.html`. The ZIP includes source and mapped copybooks. It does not require a server, Python or WASM. Check the exit status before sharing. A parse failure leaves a usable partial portal with failed programs listed. An interrupted write or duplicate program ID can leave incomplete output.
 
+Add `-j, --jobs <N>` with `--portal` to enable opt-in bounded parallel generation (default: `1`, sequential). Parallel runs bound in-flight memory to `2 * workers` units and commit outputs, ZIP entries, diagnostics and duplicate-ID checks in the same sorted order as `--jobs 1`.
+
 ```sh
 target/release/cobolscope tests/fixtures/bank_of_z/cobol --portal --graph --zip -I tests/fixtures/bank_of_z/copy -o cobolscope-portal.zip
 target/release/cobolscope tests/fixtures/TEST-DATA-DICT.cbl --dict --dict-format csv -o fields.csv

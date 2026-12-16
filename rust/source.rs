@@ -15,10 +15,32 @@ pub fn copybooks<'a>(program: &'a ProgramAsg, dirs: &[PathBuf]) -> BTreeMap<&'a 
     mapped_copybooks(&program.source_map, dirs, &program.program_id)
 }
 
+pub(crate) fn copybooks_with_warnings<'a>(
+    program: &'a ProgramAsg,
+    dirs: &[PathBuf],
+    warnings: &mut Vec<String>,
+) -> BTreeMap<&'a str, String> {
+    mapped_copybooks_with_warnings(&program.source_map, dirs, &program.program_id, warnings)
+}
+
 pub(crate) fn mapped_copybooks<'a>(
     map: &'a cobol_rs::preprocessor::SourceMap,
     dirs: &[PathBuf],
     label: &str,
+) -> BTreeMap<&'a str, String> {
+    let mut warnings = Vec::new();
+    let sources = mapped_copybooks_with_warnings(map, dirs, label, &mut warnings);
+    for warning in warnings {
+        eprintln!("{warning}");
+    }
+    sources
+}
+
+pub(crate) fn mapped_copybooks_with_warnings<'a>(
+    map: &'a cobol_rs::preprocessor::SourceMap,
+    dirs: &[PathBuf],
+    label: &str,
+    warnings: &mut Vec<String>,
 ) -> BTreeMap<&'a str, String> {
     let names: BTreeSet<_> = map
         .entries
@@ -51,10 +73,9 @@ pub(crate) fn mapped_copybooks<'a>(
                 continue;
             }
         }
-        eprintln!(
-            "{}: copybook source unavailable or ambiguous: {name}",
-            label
-        );
+        warnings.push(format!(
+            "{label}: copybook source unavailable or ambiguous: {name}"
+        ));
     }
     sources
 }
