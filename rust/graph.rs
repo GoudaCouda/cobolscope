@@ -158,19 +158,19 @@ fn routines(proc: &ProcedureDivisionAsg) -> Vec<Routine<'_>> {
     result
 }
 
-#[derive(Default)]
-struct Sites {
+struct Sites<'a> {
     profile: profile::Profile,
     source: String,
     count: usize,
     transfers: Vec<Transfer>,
     calls: Vec<Call>,
+    rules: &'a crate::rules::EffectiveRules<'a>,
 }
 
-impl AsgVisitor for Sites {
+impl AsgVisitor for Sites<'_> {
     fn visit_statement(&mut self, stmt: &StatementAsg) {
         self.count += 1;
-        self.profile.observe(stmt);
+        self.profile.observe(stmt, self.rules);
         let d = &stmt.details;
         let line_number = stmt.location.start_line;
         let mut add = |edge_type, target: &str| {
@@ -255,33 +255,55 @@ fn cics_commands(stmt: &StatementAsg) -> impl Iterator<Item = &str> {
     })
 }
 
-fn terminal(stmt: &StatementAsg) -> bool {
+fn literal_call_target(program: &str) -> Option<&str> {
+    program
+        .strip_prefix('\'')
+        .and_then(|s| s.strip_suffix('\''))
+        .or_else(|| program.strip_prefix('"').and_then(|s| s.strip_suffix('"')))
+}
+
+fn terminal(stmt: &StatementAsg, rules: &crate::rules::EffectiveRules<'_>) -> bool {
+    let primitives = rules.primitives();
     let mut words = stmt.raw_text.split_whitespace().skip(1);
     match stmt.stmt_type.as_str() {
-        "GOBACK" => true,
-        "STOP" => words.next().is_some_and(|w| w.eq_ignore_ascii_case("RUN")),
-        "EXIT" => words
-            .next()
-            .is_some_and(|w| w.eq_ignore_ascii_case("PROGRAM")),
-        "EXEC_CICS" => cics_commands(stmt)
-            .any(|w| w.eq_ignore_ascii_case("RETURN") || w.eq_ignore_ascii_case("ABEND")),
+        "GOBACK" => primitives.goback,
+        "STOP" => {
+            primitives.stop_run && words.next().is_some_and(|w| w.eq_ignore_ascii_case("RUN"))
+        }
+        "EXIT" => {
+            primitives.exit_program
+                && words
+                    .next()
+                    .is_some_and(|w| w.eq_ignore_ascii_case("PROGRAM"))
+        }
+        "EXEC_CICS" => cics_commands(stmt).any(|w| {
+            (primitives.exec_cics_return && w.eq_ignore_ascii_case("RETURN"))
+                || (primitives.exec_cics_abend && w.eq_ignore_ascii_case("ABEND"))
+        }),
+        "CALL" => stmt
+            .details
+            .program
+            .as_deref()
+            .and_then(literal_call_target)
+            .is_some_and(|m| rules.is_runtime_abend_module(m)),
         _ => false,
     }
 }
 
-fn falls_through(body: &[StatementAsg]) -> bool {
+fn falls_through(body: &[StatementAsg], rules: &crate::rules::EffectiveRules<'_>) -> bool {
     body.iter().all(|s| match s.stmt_type.as_str() {
-        _ if terminal(s) => false,
+        _ if terminal(s, rules) => false,
         "GO_TO" => s.details.depending_on.is_some(),
         "IF" => {
-            falls_through(&s.details.then_statements) || falls_through(&s.details.else_statements)
+            falls_through(&s.details.then_statements, rules)
+                || falls_through(&s.details.else_statements, rules)
         }
         "EVALUATE" => {
-            falls_through(&s.details.when_other_statements)
+            falls_through(&s.details.when_other_statements, rules)
                 || s.details
                     .when_branches
                     .iter()
-                    .any(|branch| falls_through(&branch.statements))
+                    .any(|branch| falls_through(&branch.statements, rules))
         }
         _ => true,
     })
@@ -333,26 +355,44 @@ impl Symbols {
     }
 }
 
+#[cfg(test)]
 pub fn build(program: &ProgramAsg) -> Graph {
+    build_with_rules(program, None)
+}
+
+pub fn build_with_rules(program: &ProgramAsg, rules: Option<&crate::rules::Rules>) -> Graph {
     let resolved = crate::references::resolve(program, true, false);
     for warning in resolved.warnings {
         eprintln!("{}: {warning}", program.program_id);
     }
-    with_access(program, resolved.by_routine)
+    with_access_and_rules(program, resolved.by_routine, rules)
 }
 
-pub fn with_access(program: &ProgramAsg, mut access: crate::references::ByRoutine) -> Graph {
+pub fn with_access_and_rules(
+    program: &ProgramAsg,
+    mut access: crate::references::ByRoutine,
+    rules: Option<&crate::rules::Rules>,
+) -> Graph {
+    let effective = crate::rules::EffectiveRules::for_program(rules, &program.program_id);
     let routines = routines(&program.procedure);
     let symbols = Symbols::new(&routines);
-    let (analysis, charts) =
-        flow::analyze(&routines, &symbols, &program.source_map.primary_source_file);
+    let (analysis, charts) = flow::analyze(
+        &routines,
+        &symbols,
+        &program.source_map.primary_source_file,
+        &effective,
+    );
     let mut nodes = Vec::new();
     let mut links = Vec::new();
     let mut unresolved = Vec::new();
     for (i, (r, flow)) in routines.iter().zip(charts).enumerate() {
         let mut sites = Sites {
+            profile: profile::Profile::default(),
             source: format!("r{i}"),
-            ..Default::default()
+            count: 0,
+            transfers: Vec::new(),
+            calls: Vec::new(),
+            rules: &effective,
         };
         for statement in r.body {
             walk_statement(statement, &mut sites);
@@ -389,7 +429,7 @@ pub fn with_access(program: &ProgramAsg, mut access: crate::references::ByRoutin
             start_line: r.start,
             end_line: r.end,
             is_entry,
-            node_type: sites.profile.role(r, is_entry, sites.count),
+            node_type: sites.profile.role(r, is_entry, sites.count, &effective),
             io_summary: sites.profile.operations,
             is_declarative: r.declarative,
             reachability: analysis.status(i, r.declarative),
@@ -408,7 +448,11 @@ pub fn with_access(program: &ProgramAsg, mut access: crate::references::ByRoutin
             }
         }
         if let Some(next) = routines.get(i + 1) {
-            if !r.declarative && !next.declarative && falls_through(r.body) {
+            if !r.declarative
+                && !next.declarative
+                && !effective.is_terminal_routine(r.name)
+                && falls_through(r.body, &effective)
+            {
                 links.push((
                     i,
                     i + 1,

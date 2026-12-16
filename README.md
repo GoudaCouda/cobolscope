@@ -176,6 +176,8 @@ Add `--include-xlsx` to `--portal` (including `--zip`) or `--dict --dict-format 
 
 Single-program `--graph` defaults to JSON. The DOT export preserves structural transfer sites, including repeated edges and unresolved targets. To render SVG with an existing Graphviz installation, run `dot -Tsvg routines.dot -o routines.svg`.
 
+Pass `-r, --rules <FILE>` with `--graph` or `--portal --graph` to load a declarative YAML rules file (`runtime_modules`, `paragraph_names.strict`/patterns, `statement_rules.syntax_primitives`, and per-program `programs.<ID>` overrides). Without `--rules`, native graph analysis keeps its conservative built-in termination rules. Changing `--rules` invalidates affected portal cache entries automatically.
+
 ### 1. Repository-Level Batch Processing (Recommended)
 
 Run CobolScope with `--graph` and `--dict` on a folder of COBOL programs, copybooks, and JCL streams to generate a standalone interactive **HTML documentation portal**:

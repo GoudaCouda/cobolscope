@@ -172,6 +172,7 @@ pub struct Options<'a> {
     pub verbose: bool,
     pub clear_cache: bool,
     pub prune_cache: bool,
+    pub rules: Option<&'a crate::rules::Rules>,
 }
 
 // Keep roster facts separate from the per-run ordinal, URLs and portfolio bindings.
@@ -212,9 +213,13 @@ fn render(
     copybook_warnings: Option<&mut Vec<String>>,
 ) -> io::Result<Summary> {
     let mut resolved = crate::references::resolve(program, options.graphs, options.include_xlsx);
-    let graph = options
-        .graphs
-        .then(|| graph::with_access(program, std::mem::take(&mut resolved.by_routine)));
+    let graph = options.graphs.then(|| {
+        graph::with_access_and_rules(
+            program,
+            std::mem::take(&mut resolved.by_routine),
+            options.rules,
+        )
+    });
     let mut warnings = std::mem::take(&mut resolved.warnings);
     dictionary::with_dictionary(
         program,
@@ -863,6 +868,7 @@ mod tests {
             verbose: false,
             clear_cache: false,
             prune_cache: false,
+            rules: None,
         };
         let outcome = build_unit(&src.join("A.cbl"), Path::new("A.cbl"), &options, None);
         match outcome {
@@ -954,6 +960,7 @@ mod tests {
                     verbose: false,
                     clear_cache: false,
                     prune_cache: false,
+                    rules: None,
                 },
             );
             (out, res)
@@ -1004,6 +1011,7 @@ mod tests {
                 verbose: false,
                 clear_cache: false,
                 prune_cache: false,
+                rules: None,
             },
         );
         let _ = generate(
@@ -1020,6 +1028,7 @@ mod tests {
                 verbose: false,
                 clear_cache: false,
                 prune_cache: false,
+                rules: None,
             },
         );
         assert_eq!(fs::read(&seq_zip).unwrap(), fs::read(&par_zip).unwrap());
@@ -1064,6 +1073,7 @@ mod tests {
                 verbose: false,
                 clear_cache: true,
                 prune_cache: false,
+                rules: None,
             },
         )
         .unwrap();
@@ -1107,6 +1117,7 @@ mod tests {
                 verbose: false,
                 clear_cache: true,
                 prune_cache: false,
+                rules: None,
             },
         );
         assert!(err.is_err());
@@ -1142,6 +1153,7 @@ mod tests {
                     verbose: false,
                     clear_cache: false,
                     prune_cache: false,
+                    rules: None,
                 },
             )
             .unwrap();
@@ -1164,6 +1176,7 @@ mod tests {
                     verbose: false,
                     clear_cache: false,
                     prune_cache: true,
+                    rules: None,
                 },
             )
             .unwrap();
@@ -1203,6 +1216,7 @@ mod tests {
                 verbose: false,
                 clear_cache: false,
                 prune_cache: false,
+                rules: None,
             },
         )
         .unwrap();
@@ -1227,6 +1241,7 @@ mod tests {
                 verbose: false,
                 clear_cache: false,
                 prune_cache: true,
+                rules: None,
             },
         );
         assert!(err.is_err());

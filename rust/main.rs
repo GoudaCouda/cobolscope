@@ -4,6 +4,7 @@ mod graph;
 mod html;
 mod portal;
 mod references;
+mod rules;
 mod source;
 
 use clap::Parser;
@@ -93,6 +94,9 @@ struct Cli {
     /// Remove orphaned .unit files in --cache-dir after a successful portal build.
     #[arg(long, requires = "cache_dir", conflicts_with = "no_cache")]
     prune_cache: bool,
+    /// Path to declarative YAML rules file governing terminal/abend graph analysis.
+    #[arg(short = 'r', long, requires = "graph", conflicts_with = "dict")]
+    rules: Option<PathBuf>,
 }
 
 fn run(cli: Cli) -> Result<(), String> {
@@ -108,6 +112,12 @@ fn run(cli: Cli) -> Result<(), String> {
     if cli.include_xlsx && !cli.portal && !matches!(cli.dict_format, DictionaryFormat::Html) {
         return Err("--include-xlsx requires --portal or --dict --dict-format html".into());
     }
+    let loaded_rules = cli
+        .rules
+        .as_deref()
+        .map(rules::Rules::from_file)
+        .transpose()
+        .map_err(|e| e.to_string())?;
     if cli.portal {
         return portal::generate(
             &cli.source,
@@ -123,6 +133,7 @@ fn run(cli: Cli) -> Result<(), String> {
                 verbose: cli.verbose,
                 clear_cache: cli.clear_cache,
                 prune_cache: cli.prune_cache,
+                rules: loaded_rules.as_ref(),
             },
         )
         .map_err(|e| format!("{}: {e}", cli.output.display()));
@@ -151,7 +162,7 @@ fn run(cli: Cli) -> Result<(), String> {
         )
         .map_err(|e| format!("{}: {e}", cli.output.display()))?;
     } else {
-        let graph = graph::build(&program);
+        let graph = graph::build_with_rules(&program, loaded_rules.as_ref());
         match cli.graph_format {
             GraphFormat::Json => {
                 serde_json::to_writer_pretty(&mut out, &graph).map_err(std::io::Error::from)
@@ -254,6 +265,53 @@ fn portal_ops_flags_validate_cache_requirements() {
     ] {
         assert!(Cli::try_parse_from(bad).is_err());
     }
+}
+
+#[test]
+fn rules_flag_accepts_graph_and_portal_and_rejects_dict() {
+    let g = Cli::try_parse_from([
+        "cobolscope",
+        "in.cbl",
+        "--graph",
+        "-r",
+        "rules.yaml",
+        "-o",
+        "out.json",
+    ])
+    .unwrap();
+    assert_eq!(g.rules, Some(PathBuf::from("rules.yaml")));
+    let p = Cli::try_parse_from([
+        "cobolscope",
+        "in",
+        "--portal",
+        "--graph",
+        "--rules",
+        "rules.yaml",
+        "-o",
+        "out",
+    ])
+    .unwrap();
+    assert_eq!(p.rules, Some(PathBuf::from("rules.yaml")));
+    assert!(Cli::try_parse_from([
+        "cobolscope",
+        "in.cbl",
+        "--dict",
+        "--rules",
+        "rules.yaml",
+        "-o",
+        "out.json"
+    ])
+    .is_err());
+    assert!(Cli::try_parse_from([
+        "cobolscope",
+        "in",
+        "--portal",
+        "--rules",
+        "rules.yaml",
+        "-o",
+        "out"
+    ])
+    .is_err());
 }
 
 #[test]

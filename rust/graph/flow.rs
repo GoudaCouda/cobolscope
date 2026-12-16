@@ -98,6 +98,7 @@ struct Step {
 
 struct Flow<'a> {
     primary: &'a str,
+    rules: &'a crate::rules::EffectiveRules<'a>,
     steps: Vec<Step>,
     entries: Vec<Pc>,
     roots: Vec<Pc>,
@@ -105,9 +106,15 @@ struct Flow<'a> {
 
 impl<'a> Flow<'a> {
     // Reserve a stable entry instruction for each routine before resolving jumps.
-    fn compile(routines: &[Routine<'_>], symbols: &Symbols, primary: &'a str) -> Self {
+    fn compile(
+        routines: &[Routine<'_>],
+        symbols: &Symbols,
+        primary: &'a str,
+        rules: &'a crate::rules::EffectiveRules<'a>,
+    ) -> Self {
         let mut flow = Self {
             primary,
+            rules,
             steps: vec![],
             entries: vec![],
             roots: vec![],
@@ -157,7 +164,7 @@ impl<'a> Flow<'a> {
                 && super::cics_commands(stmt)
                     .any(|w| w.eq_ignore_ascii_case("HANDLE") || w.eq_ignore_ascii_case("XCTL"));
             let op = match stmt.stmt_type.as_str() {
-                _ if terminal(stmt) => Op::Next(vec![]),
+                _ if terminal(stmt, self.rules) => Op::Next(vec![]),
                 "ENTRY" => {
                     self.roots.push(next);
                     Op::Next(vec![Branch::new(next, "")])
@@ -233,8 +240,15 @@ impl<'a> Flow<'a> {
                             ));
                         }
                     }
+                    let exit_program = stmt.stmt_type == "EXIT"
+                        && stmt
+                            .raw_text
+                            .split_whitespace()
+                            .nth(1)
+                            .is_some_and(|w| w.eq_ignore_ascii_case("PROGRAM"));
                     uncertain |= stmt.stmt_type == "ALTER"
                         || (stmt.stmt_type == "EXIT"
+                            && !exit_program
                             && stmt.raw_text.split_whitespace().count() > 1);
                     Op::Next(branches)
                 }
@@ -382,6 +396,9 @@ impl<'a> Flow<'a> {
                     }
                 }
                 Op::End => {
+                    if self.rules.is_terminal_routine(routines[i].name) {
+                        continue;
+                    }
                     if let Some(range) = context {
                         if i == range.1 {
                             if returned.insert(range) {
@@ -410,8 +427,9 @@ pub(super) fn analyze(
     routines: &[Routine<'_>],
     symbols: &Symbols,
     primary: &str,
+    rules: &crate::rules::EffectiveRules<'_>,
 ) -> (Analysis, Vec<Vec<Instruction>>) {
-    let flow = Flow::compile(routines, symbols, primary);
+    let flow = Flow::compile(routines, symbols, primary, rules);
     let analysis = flow.solve(routines);
     // Compilation emits each routine contiguously, from its end towards its
     // entry. Reuse those same branches, discarding the solver's entry stubs.

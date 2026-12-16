@@ -18,6 +18,8 @@ csv = "1.4"
 rust_xlsxwriter = "0.106"
 base64 = "0.22"
 blake3 = "1"
+serde_yaml_ng = "0.10"
+regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-case"] }
 
 [profile.dev]
 debug = "line-tables-only"

@@ -25,7 +25,7 @@ pub(super) struct Profile {
 }
 
 impl Profile {
-    pub fn observe(&mut self, stmt: &StatementAsg) {
+    pub fn observe(&mut self, stmt: &StatementAsg, rules: &crate::rules::EffectiveRules<'_>) {
         let operation = match stmt.stmt_type.as_str() {
             "READ" => "READ",
             "WRITE" => "WRITE",
@@ -45,17 +45,26 @@ impl Profile {
             }
             verb => {
                 self.search |= verb == "SEARCH";
-                self.stops |= matches!(verb, "STOP" | "GOBACK") && terminal(stmt);
+                self.stops |= matches!(verb, "STOP" | "GOBACK") && terminal(stmt, rules);
                 return;
             }
         };
         *self.operations.entry(operation).or_default() += 1;
     }
 
-    pub fn role(&self, routine: &Routine<'_>, entry: bool, count: usize) -> Role {
+    pub fn role(
+        &self,
+        routine: &Routine<'_>,
+        entry: bool,
+        count: usize,
+        rules: &crate::rules::EffectiveRules<'_>,
+    ) -> Role {
         use Role::*;
         if entry {
             return MainDriver;
+        }
+        if rules.is_terminal_routine(routine.name) {
+            return ErrorHandling;
         }
         let name = routine.name.to_ascii_uppercase();
         let section = routine.section.unwrap_or_default().to_ascii_uppercase();

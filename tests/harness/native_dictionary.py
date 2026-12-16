@@ -516,6 +516,59 @@ def portal_ops(candidate):
         print("Verified --verbose ordered telemetry, --clear-cache and --prune-cache")
 
 
+def rules_cli(candidate):
+    """Verify --rules on single-program --graph, portal cache invalidation, and fail-fast errors."""
+    with TemporaryDirectory() as folder:
+        base = Path(folder)
+        src = base / "src"
+        src.mkdir()
+        pgm = src / "ABEND.cbl"
+        pgm.write_text(
+            "       IDENTIFICATION DIVISION.\n"
+            "       PROGRAM-ID. ABENDPGM.\n"
+            "       PROCEDURE DIVISION.\n"
+            "       MAIN-PARA.\n"
+            "           CALL 'CEE3ABD'.\n"
+            "       AFTER-CALL.\n"
+            "           GOBACK.\n",
+            encoding="ascii",
+        )
+        rules_a = base / "rules-a.yaml"
+        rules_a.write_text("runtime_modules: [CEE3ABD]\n", encoding="ascii")
+        rules_b = base / "rules-b.yaml"
+        rules_b.write_text("runtime_modules: []\n", encoding="ascii")
+
+        g_default = base / "default.json"
+        g_ruled = base / "ruled.json"
+        subprocess.run([candidate, pgm, "--graph", "-o", g_default], check=True)
+        subprocess.run([candidate, pgm, "--graph", "--rules", rules_a, "-o", g_ruled], check=True)
+        if json.loads(g_default.read_bytes())["nodes"][1]["reachability"] != "reachable":
+            raise ValueError("Default graph without --rules unexpectedly treated CEE3ABD as terminal")
+        if json.loads(g_ruled.read_bytes())["nodes"][1]["reachability"] != "unreachable":
+            raise ValueError("--rules failed to terminate CALL 'CEE3ABD'")
+
+        # Portal cache must invalidate when --rules changes.
+        cache = base / "cache"
+        r1 = subprocess.run([candidate, src, "--portal", "--graph", "--cache-dir", cache, "--rules", rules_a, "-o", base / "p1"],
+                            capture_output=True, text=True, check=True)
+        r2 = subprocess.run([candidate, src, "--portal", "--graph", "--cache-dir", cache, "--rules", rules_a, "-o", base / "p2"],
+                            capture_output=True, text=True, check=True)
+        r3 = subprocess.run([candidate, src, "--portal", "--graph", "--cache-dir", cache, "--rules", rules_b, "-o", base / "p3"],
+                            capture_output=True, text=True, check=True)
+        if "0 reused, 1 rebuilt" not in r1.stderr or "1 reused, 0 rebuilt" not in r2.stderr or "0 reused, 1 rebuilt" not in r3.stderr:
+            raise ValueError(f"Unexpected rules cache invalidation: {r1.stderr} / {r2.stderr} / {r3.stderr}")
+
+        # Missing or invalid rules files must fail fast.
+        bad_yaml = base / "bad.yaml"
+        bad_yaml.write_text("runtime_modules: [unclosed\n", encoding="ascii")
+        for bad in (base / "missing.yaml", bad_yaml):
+            res = subprocess.run([candidate, pgm, "--graph", "--rules", bad, "-o", base / f"err-{bad.stem}.json"],
+                                 capture_output=True, text=True)
+            if res.returncode == 0:
+                raise ValueError(f"Invalid rules file {bad} was accepted")
+        print("Verified --rules graph semantics, cache invalidation and fail-fast errors")
+
+
 if __name__ == "__main__":
     for directory, include, names in CASES:
         for name in names.split():
@@ -526,3 +579,4 @@ if __name__ == "__main__":
     portal_refresh(Path(sys.argv[1]).resolve())
     portal_parallel(Path(sys.argv[1]).resolve())
     portal_ops(Path(sys.argv[1]).resolve())
+    rules_cli(Path(sys.argv[1]).resolve())

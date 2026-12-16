@@ -1096,3 +1096,69 @@ fn corresponding_projects_by_name_for_all_three_verbs() {
         assert_eq!(fields[4]["references"], json!(["MAIN-PARA"]), "{operation}");
     }
 }
+
+#[test]
+fn rules_runtime_module_terminates_path_only_when_configured() {
+    let source = "       IDENTIFICATION DIVISION.
+       PROGRAM-ID. ABENDMOD.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           CALL 'CEE3ABD'.
+       AFTER-CALL.
+           GOBACK.";
+    let program = cobol_rs::analyze_str(source, "abend.cbl", &ParseOptions::default()).unwrap();
+
+    // Without --rules, conservative semantics do not treat CALL 'CEE3ABD' as terminal.
+    let default_graph = serde_json::to_value(graph::build(&program)).unwrap();
+    assert_eq!(default_graph["nodes"][1]["reachability"], "reachable");
+    assert_eq!(default_graph["edges"].as_array().unwrap().len(), 1);
+
+    // With --rules, CALL 'CEE3ABD' terminates MAIN-PARA.
+    let rules = crate::rules::Rules::from_yaml("runtime_modules: [CEE3ABD]\n").unwrap();
+    let ruled_graph =
+        serde_json::to_value(graph::build_with_rules(&program, Some(&rules))).unwrap();
+    assert_eq!(ruled_graph["nodes"][1]["reachability"], "unreachable");
+    assert!(ruled_graph["edges"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn rules_primitives_and_paragraph_overrides_govern_termination_and_role() {
+    let source = "       IDENTIFICATION DIVISION.
+       PROGRAM-ID. RULEPROG.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           PERFORM 999-ABEND
+           DISPLAY 'AFTER'
+           EXIT PROGRAM.
+       AFTER-EXIT.
+           GOBACK.
+       999-ABEND.
+           DISPLAY 'ERR'.";
+    let program = cobol_rs::analyze_str(source, "ruleprog.cbl", &ParseOptions::default()).unwrap();
+
+    // 999-ABEND marked terminal by strict rule -> PERFORM does not return, AFTER-EXIT unreachable.
+    let rules = crate::rules::Rules::from_yaml(
+        "paragraph_names:\n  strict: [999-ABEND]\nstatement_rules:\n  syntax_primitives:\n    exit_program: false\n",
+    )
+    .unwrap();
+    let g1 = serde_json::to_value(graph::build_with_rules(&program, Some(&rules))).unwrap();
+    assert_eq!(g1["nodes"][2]["node_type"], "ERROR_HANDLING");
+    assert!(g1["analysis"]["returns"].as_array().unwrap().is_empty());
+
+    // Overriding 999-ABEND as non-terminal restores PERFORM return, and exit_program: false lets MAIN-PARA fall through to AFTER-EXIT.
+    let override_rules = crate::rules::Rules::from_yaml(
+        "paragraph_names:\n  strict: [999-ABEND]\nstatement_rules:\n  syntax_primitives:\n    exit_program: false\nprograms:\n  RULEPROG:\n    non_terminal_paragraphs: [999-ABEND]\n",
+    )
+    .unwrap();
+    let g2 =
+        serde_json::to_value(graph::build_with_rules(&program, Some(&override_rules))).unwrap();
+    assert_eq!(g2["analysis"]["returns"].as_array().unwrap().len(), 1);
+    assert_eq!(g2["nodes"][1]["reachability"], "reachable");
+    assert!(
+        g2["analysis"]["uncertain_lines"]
+            .as_array()
+            .unwrap()
+            .is_empty(),
+        "exit_program: false must not mark EXIT PROGRAM as uncertain"
+    );
+}

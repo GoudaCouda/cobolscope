@@ -40,6 +40,7 @@ impl<'a> Cache<'a> {
                 options.include_xlsx,
                 options.parser.ignore_syntax_errors,
                 format!("{:?}", options.parser.format),
+                options.rules.map(|r| r.fingerprint().as_slice()),
             ),
         )?;
         Ok(Self {
