@@ -16,9 +16,18 @@ use std::{
 };
 
 #[derive(Clone, Copy, clap::ValueEnum)]
+enum GraphFormat {
+    Json,
+    Dot,
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
 enum DictionaryFormat {
     Json,
     Html,
+    Csv,
+    #[value(alias = "md")]
+    Markdown,
 }
 
 /// Export a COBOL dictionary or a team portal. HTML and portal exports include source code.
@@ -39,12 +48,23 @@ struct Cli {
     hide_fillers: bool,
     #[arg(long, required_unless_present_any = ["portal","graph"], conflicts_with_all = ["portal","graph"])]
     dict: bool,
-    /// Recursively build an offline source and dictionary portal in a new directory.
+    /// Recursively build an offline portal in a new directory or with --zip.
     #[arg(long, conflicts_with = "dict_format")]
     portal: bool,
-    /// Export a structural procedure graph as JSON or include graphs in a portal.
+    /// Write a self-contained ZIP file instead of a portal directory.
+    #[arg(long, requires = "portal", conflicts_with = "dict")]
+    zip: bool,
+    /// Export a procedure graph or include graphs in a portal.
     #[arg(long, conflicts_with = "dict_format")]
     graph: bool,
+    #[arg(
+        long,
+        requires = "graph",
+        conflicts_with_all = ["portal", "dict"],
+        value_enum,
+        default_value = "json"
+    )]
+    graph_format: GraphFormat,
     #[arg(long, default_value = "json", value_enum)]
     dict_format: DictionaryFormat,
     #[arg(long)]
@@ -68,6 +88,7 @@ fn run(cli: Cli) -> Result<(), String> {
             &options,
             cli.hide_fillers,
             cli.graph,
+            cli.zip,
         )
         .map_err(|e| format!("{}: {e}", cli.output.display()));
     }
@@ -94,8 +115,14 @@ fn run(cli: Cli) -> Result<(), String> {
         )
         .map_err(|e| format!("{}: {e}", cli.output.display()))?;
     } else {
-        serde_json::to_writer_pretty(&mut out, &graph::build(&program))
-            .map_err(|e| format!("{}: {e}", cli.output.display()))?;
+        let graph = graph::build(&program);
+        match cli.graph_format {
+            GraphFormat::Json => {
+                serde_json::to_writer_pretty(&mut out, &graph).map_err(std::io::Error::from)
+            }
+            GraphFormat::Dot => graph::write_dot(&mut out, &graph),
+        }
+        .map_err(output_error)?;
     }
     out.flush().map_err(output_error)
 }
@@ -107,6 +134,14 @@ fn main() -> ExitCode {
             eprintln!("cobolscope: {error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[test]
+fn dictionary_rejects_unrelated_output_options() {
+    for extra in [vec!["--zip"], vec!["--graph-format", "dot"]] {
+        let args = ["cobolscope", "in.cbl", "--dict", "-o", "out"];
+        assert!(Cli::try_parse_from(args.into_iter().chain(extra)).is_err());
     }
 }
 

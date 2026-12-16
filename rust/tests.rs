@@ -820,3 +820,40 @@ fn copied_paragraphs_keep_members_and_section_qualified_access() {
         assert!(reads.first().unwrap().ends_with(&format!("{side}-VALUE")));
     }
 }
+
+#[test]
+fn markdown_keeps_literals_in_cells_and_preserves_qualified_fields() {
+    let source = "       IDENTIFICATION DIVISION.
+       PROGRAM-ID. FIELD-REPORT.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01 CUSTOMER-REC.
+          05 TITLE-FIELD PIC X(12) VALUE 'A|<img>B'.
+          05 FLAG-VALUE PIC X.
+             88 IS-VALID VALUE 'Y'.
+       PROCEDURE DIVISION.
+       REPORT-PARA.
+           DISPLAY TITLE-FIELD
+           GOBACK.";
+    let program = cobol_rs::analyze_str(source, "reports.cbl", &ParseOptions::default()).unwrap();
+    let mut bytes = vec![];
+    dictionary::write(
+        &program,
+        source,
+        false,
+        DictionaryFormat::Markdown,
+        &[],
+        &mut bytes,
+    )
+    .unwrap();
+    let report = String::from_utf8(bytes).unwrap();
+    assert!(report.contains("Total Data Items | 3"));
+    let row = report
+        .lines()
+        .find(|s| s.contains("CUSTOMER-REC.TITLE-FIELD"))
+        .unwrap();
+    assert_eq!(row.matches('|').count(), 11);
+    assert!(row.contains("A&#124;&#60;img&#62;B"));
+    assert!(row.contains("REPORT-PARA"));
+    assert!(report.contains("88 IS-VALID"));
+}

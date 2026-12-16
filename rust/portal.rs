@@ -90,12 +90,66 @@ fn discover(dir: &Path, files: &mut Vec<PathBuf>) -> io::Result<()> {
     Ok(())
 }
 
+// Both outputs receive the same generated names and byte streams. Never
+// walk an existing directory or use COBOL identifiers as archive paths.
+enum Output<'a> {
+    Directory(&'a Path),
+    Archive(Box<zip::ZipWriter<BufWriter<fs::File>>>),
+}
+
+impl<'a> Output<'a> {
+    fn create(path: &'a Path, archive: bool) -> io::Result<Self> {
+        if archive {
+            let file = BufWriter::new(fs::File::create_new(path)?);
+            return Ok(Self::Archive(Box::new(zip::ZipWriter::new(file))));
+        }
+        fs::create_dir(path)?;
+        fs::create_dir(path.join("data"))?;
+        fs::create_dir(path.join("assets"))?;
+        Ok(Self::Directory(path))
+    }
+
+    fn file(
+        &mut self,
+        name: &str,
+        write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+    ) -> io::Result<()> {
+        match self {
+            Self::Directory(root) => {
+                let mut file = BufWriter::new(fs::File::create_new(root.join(name))?);
+                write(&mut file)?;
+                file.flush()
+            }
+            Self::Archive(zip) => {
+                let options = zip::write::SimpleFileOptions::default()
+                    .compression_method(zip::CompressionMethod::Deflated);
+                zip.start_file(name, options)?;
+                let mut entry = BufWriter::new(zip);
+                write(&mut entry)?;
+                entry.flush()
+            }
+        }
+    }
+
+    fn bytes(&mut self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        self.file(name, |out| out.write_all(bytes))
+    }
+
+    fn finish(self) -> io::Result<()> {
+        if let Self::Archive(zip) = self {
+            zip.finish()?.flush()?;
+        }
+        Ok(())
+    }
+}
+
 pub fn generate(
     input: &Path,
     output: &Path,
     options: &ParseOptions,
     hide_fillers: bool,
     graphs: bool,
+    archive: bool,
 ) -> io::Result<()> {
     let mut paths = Vec::new();
     discover(input, &mut paths)?;
@@ -106,8 +160,7 @@ pub fn generate(
         )));
     }
     paths.sort();
-    fs::create_dir(output)?;
-    fs::create_dir(output.join("data"))?;
+    let mut output = Output::create(output, archive)?;
     let mut programs = Vec::new();
     let mut seen = HashMap::new();
     let mut failures = 0;
@@ -138,22 +191,22 @@ pub fn generate(
         let source = fs::read_to_string(path)?;
         // Program IDs are user input. Keep them out of filesystem paths.
         let url = format!("data/{i}.js");
-        let mut out = BufWriter::new(fs::File::create_new(output.join(&url))?);
         let mut resolved = crate::references::resolve(&program, graphs);
         let graph =
             graphs.then(|| graph::with_access(&program, std::mem::take(&mut resolved.by_routine)));
         dictionary::with_dictionary(&program, &source, hide_fillers, &resolved, |dict, bytes| {
-            write_unit(
-                &mut out,
-                &program,
-                &source,
-                bytes,
-                &dict.fields,
-                graph.as_ref(),
-                &options.copybook_dirs,
-            )
+            output.file(&url, |out| {
+                write_unit(
+                    out,
+                    &program,
+                    &source,
+                    bytes,
+                    &dict.fields,
+                    graph.as_ref(),
+                    &options.copybook_dirs,
+                )
+            })
         })?;
-        out.flush()?;
         let mut entry = json!({
             "program_id": id, "status": "SUCCESS", "has_call_graph": false,
             "total_paragraphs": program.procedure.paragraphs.len(),
@@ -181,19 +234,18 @@ pub fn generate(
     let manifest = serde_json::to_string(
         &json!({"programs": programs, "jobs": [], "portfolio": {"call_bindings": bindings}}),
     )?;
-    fs::write(output.join("manifest.json"), &manifest)?;
-    fs::create_dir(output.join("assets"))?;
-    fs::write(
-        output.join("assets/portal.css"),
+    output.bytes("manifest.json", manifest.as_bytes())?;
+    output.bytes(
+        "assets/portal.css",
         include_bytes!("../cobolscope/templates/assets/portal.css"),
     )?;
-    fs::write(
-        output.join("assets/portal.bundle.js"),
+    output.bytes(
+        "assets/portal.bundle.js",
         include_bytes!("../cobolscope/templates/assets/portal.bundle.js"),
     )?;
     let vendor = if graphs {
-        fs::write(
-            output.join("assets/vendor.bundle.js"),
+        output.bytes(
+            "assets/vendor.bundle.js",
             include_bytes!("../cobolscope/templates/assets/vendor.bundle.js"),
         )?;
         r#"<script src="assets/vendor.bundle.js"></script>"#
@@ -215,7 +267,8 @@ pub fn generate(
 <script id="cobolscope-manifest" type="application/json">{manifest}</script>
 {vendor}<script src="assets/portal.bundle.js"></script></body></html>"#
     );
-    fs::write(output.join("index.html"), index)?;
+    output.bytes("index.html", index.as_bytes())?;
+    output.finish()?;
     if failures > 0 {
         return Err(io::Error::other(format!(
             "{failures} of {} programs failed. See index.html",

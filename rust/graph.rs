@@ -1,4 +1,6 @@
 //! Keep syntactic transfers separate from executable paths through PERFORM ranges.
+mod dot;
+pub use dot::write_dot;
 mod flow;
 mod profile;
 use cobol_rs::{

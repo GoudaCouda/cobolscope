@@ -7,8 +7,10 @@ import subprocess
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from zipfile import ZipFile
 
 from tests.harness.migration_corpus import REFERENCE, generate
+from tests.harness.migration_oracles import facts
 from tests.harness.migration_runner import BANK, FIXTURES, LAYOUT, dictionary_facts
 
 PROBES = Path("tests/grammar_probe/fixtures")
@@ -43,6 +45,26 @@ def compare(candidate, source, include):
         if actual != expected_dictionary(old, source):
             raise ValueError(f"Unexpected dictionary difference for {source}")
         print(f"{source.name} matched {len(actual['fields'])} fields")
+
+
+def compare_exports(candidate):
+    """Decode the same source using the frozen CSV writer and the native CLI."""
+    with TemporaryDirectory() as folder:
+        old, new = (Path(folder) / name for name in ("reference.csv", "native.csv"))
+        source = REFERENCE / FIXTURES / "TEST-DATA-DICT.cbl"
+        args = [source, "--dict", "--dict-format", "csv", "--no-cache", "-o"]
+        subprocess.run([sys.executable, "-m", "cobolscope.cli", *args, old], cwd=REFERENCE, check=True)
+        subprocess.run([candidate, *args, new], check=True)
+        expected = facts(old)["rows"]
+        header = expected[0]
+        for row in expected[1:]:
+            # Apply the reviewed STAGE2-002 File Manager codes only.
+            usage = row[header.index("USAGE")]
+            if usage in {"COMP_1", "COMP_2", "COMP_3"}:
+                row[header.index("FM Type")] = "PD" if usage == "COMP_3" else "FP"
+        if facts(new)["rows"] != expected:
+            raise ValueError("Decoded native field CSV differs from the reviewed Python export")
+        print(f"Checked {len(header)} CSV columns across {len(expected) - 1} fields")
 
 
 def check_portal(source, site, *, graphs=False):
@@ -144,6 +166,15 @@ def portal_smoke(candidate):
         graph_site = Path(folder) / "graphs"
         subprocess.run([*args, graph_site, "--graph"], check=True)
         check_portal(source, graph_site, graphs=True)
+        archive = Path(folder) / "team.zip"
+        subprocess.run([*args, archive, "--graph", "--zip"], check=True)
+        files = {f.relative_to(graph_site).as_posix(): f for f in graph_site.rglob("*") if f.is_file()}
+        with ZipFile(archive) as package:
+            if sorted(package.namelist()) != sorted(files):
+                raise ValueError("Archive membership differs from the folder including multiplicity")
+            for name, path in files.items():
+                if package.read(name) != path.read_bytes():
+                    raise ValueError(f"Archive content differs for {name}")
         nested = source / "nested"
         nested.mkdir()
         duplicate = nested / "another.COB"
@@ -163,4 +194,5 @@ if __name__ == "__main__":
     for directory, include, names in CASES:
         for name in names.split():
             compare(Path(sys.argv[1]).resolve(), directory / f"{name}.cbl", include)
+    compare_exports(Path(sys.argv[1]).resolve())
     portal_smoke(Path(sys.argv[1]).resolve())

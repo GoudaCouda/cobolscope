@@ -51,6 +51,25 @@ function triggerDownload(filename: string, content: BlobPart, mimeType: string):
   window.setTimeout(() => URL.revokeObjectURL(url), 100);
 }
 
+// Same field order as the CLI. Export all filtered rows, including those
+// beyond the current render window.
+export function dictionaryCsv(rows: DictionaryRow[]): string {
+  const lines = [
+    "Section,Level,Field Name,Field ID,Qualified Path,Logical Type,PIC,USAGE,Byte Offset,Relative Offset,Byte Length,Occurs,Redefines,Initial Value,Level 88 Conditions,Referencing Paragraphs,Is Filler,Start Pos,End Pos,FM Type",
+  ];
+  for (const r of rows) {
+    const conditions = (r.conditions_88 ?? []).map(c => `${c.name} = ${(c.values ?? []).join(",")}`);
+    const cells = [
+      r.section, r.level, r.name, r.id, r.qualified_name, r.logical_type, r.pic, r.usage,
+      r.byte_offset, r.relative_offset, r.byte_length, r.occurs_str ?? r.occurs, r.redefines,
+      r.value ?? r.initial_value, conditions.join("; "), r.references?.join("; "),
+      r.is_filler ? "True" : "False", r.start_pos, r.end_pos, r.fm_type,
+    ];
+    lines.push(cells.map(value => `"${String(value ?? "").replaceAll('"', '""')}"`).join(","));
+  }
+  return lines.join("\n") + "\n";
+}
+
 export function createDataDictionaryView(
   options: DataDictionaryViewOptions = {}
 ): DataDictionaryView {
@@ -227,25 +246,9 @@ export function createDataDictionaryView(
 
   function exportCsv(): void {
     if (!currentPayload || !filteredRows.length) return;
-    const cols: Array<keyof DictionaryRow> = [
-      "section",
-      "level",
-      "name",
-      "qualified_name",
-      "logical_type",
-      "pic",
-      "usage",
-      "start_pos",
-      "end_pos",
-      "byte_length",
-    ];
-    const lines = [cols.join(",")];
-    filteredRows.forEach((r) => {
-      lines.push(cols.map((c) => `"${String(r[c] ?? "").replace(/"/g, '""')}"`).join(","));
-    });
     triggerDownload(
       `${currentPayload.program_id || "dictionary"}_dict.csv`,
-      lines.join("\n"),
+      dictionaryCsv(filteredRows),
       "text/csv;charset=utf-8"
     );
   }

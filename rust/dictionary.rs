@@ -1,3 +1,4 @@
+mod export;
 use crate::references;
 use cobol_rs::{asg::data_extractor::DataFieldIr as Field, ProgramAsg};
 use serde::Serialize;
@@ -270,6 +271,10 @@ pub fn write(
         hide_fillers,
         &references::resolve(program, false),
         |dict, ws_bytes| match format {
+            crate::DictionaryFormat::Csv => export::csv(out, &dict.fields),
+            crate::DictionaryFormat::Markdown => {
+                export::markdown(out, program, &dict.fields, ws_bytes)
+            }
             crate::DictionaryFormat::Json => Ok(serde_json::to_writer_pretty(out, dict)?),
             crate::DictionaryFormat::Html => {
                 crate::html::write(out, dict, program, source, ws_bytes, dirs)

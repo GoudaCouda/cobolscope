@@ -134,7 +134,20 @@ target/release/cobolscope tests/fixtures/bank_of_z/cobol --portal --graph -I tes
 target/release/cobolscope tests/fixtures/TEST-GRAPH-EDGE-CASES.cbl --graph -o graph.json
 ```
 
-For a single source file, use `--dict --dict-format json` or `--dict --dict-format html` with `-o` pointing to a new file.
+#### Export and share
+
+Use `--portal --zip` with a new file path to write one offline archive. Extract the entire archive before opening `index.html`. The ZIP includes source and mapped copybooks. It does not require a server, Python or WASM. Check the exit status before sharing. A parse failure leaves a usable partial portal with failed programs listed. An interrupted write or duplicate program ID can leave incomplete output.
+
+```sh
+target/release/cobolscope tests/fixtures/bank_of_z/cobol --portal --graph --zip -I tests/fixtures/bank_of_z/copy -o cobolscope-portal.zip
+target/release/cobolscope tests/fixtures/TEST-DATA-DICT.cbl --dict --dict-format csv -o fields.csv
+target/release/cobolscope tests/fixtures/TEST-DATA-DICT.cbl --dict --dict-format markdown -o fields.md
+target/release/cobolscope tests/fixtures/TEST-GRAPH-EDGE-CASES.cbl --graph --graph-format dot -o routines.dot
+```
+
+For one program, `--dict` defaults to JSON. Choose `html` for a standalone interactive dictionary, `markdown` or `md` for a report, or `csv` for the full field table. The viewer's CSV download includes all rows matching the current filters. Import CSV as text to preserve identifiers, leading zeros and literal values that spreadsheets may interpret as formulas.
+
+Single-program `--graph` defaults to JSON. The DOT export preserves structural transfer sites, including repeated edges and unresolved targets. To render SVG with an existing Graphviz installation, run `dot -Tsvg routines.dot -o routines.svg`.
 
 ### 1. Repository-Level Batch Processing (Recommended)
 

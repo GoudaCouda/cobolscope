@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createConnectionsBar } from "../views/ConnectionsBar";
-import { createDataDictionaryView } from "../views/DataDictionaryView";
+import { createDataDictionaryView, dictionaryCsv } from "../views/DataDictionaryView";
 import type { DataDictionaryPayload, JobEntry, ProgramEntry } from "../types/portal";
 
 describe("DataDictionaryView", () => {
@@ -155,4 +155,14 @@ describe("ConnectionsBar", () => {
     const jobPills = Array.from(barEl.querySelectorAll(".conn-pill")) as HTMLButtonElement[];
     expect(jobPills.map((p) => p.textContent)).toEqual(["PGMA"]);
   });
+});
+
+it("exports the full field schema and quotes multiline values and condition lists", () => {
+  const csv = dictionaryCsv([{
+    name: "CODE", relative_offset: 2, initial_value: 'a,"b"\nc', fm_type: "CH",
+    conditions_88: [{ name: "VALID", values: ["1", "2"] }], references: ["A", "B"],
+  }]);
+  expect(csv.split("\n")[0].split(",")).toHaveLength(20);
+  expect(csv).toContain('"a,""b""\nc","VALID = 1,2","A; B","False"');
+  expect(csv.endsWith('"CH"\n')).toBe(true);
 });

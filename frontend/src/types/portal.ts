@@ -205,6 +205,8 @@ export interface DictionaryRow {
   pic?: string;
   usage?: string;
   byte_offset?: number;
+  relative_offset?: number;
+  fm_type?: string;
   start_pos?: number;
   end_pos?: number;
   byte_length?: number;
