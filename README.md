@@ -37,7 +37,17 @@ Powered by the native Rust [`cobol-rs`](https://github.com/GoudaCouda/cobol-rs) 
 
 Each CobolScope wheel bundles the native `cobol-rs` binary inside `cobolscope/bin/`, so there are no separate parser binaries or `PATH` entries to manage.
 
-### Option 1: Install from PyPI (Recommended — No Rust Required)
+### Option 0: Standalone Native CLI (Zero Python Runtime)
+
+Download the pre-built native archive for Linux (`x86_64-unknown-linux-musl`), Windows (`x86_64-pc-windows-msvc`), or macOS (`aarch64-apple-darwin`, `x86_64-apple-darwin`) from [GitHub Releases](https://github.com/GoudaCouda/cobolscope/releases), or install from source with Cargo:
+
+```bash
+cargo install --path . --locked
+# Or package & verify a standalone release archive with SHA-256 + provenance receipt:
+python scripts/package_native.py --strict --output-dir dist --verify-run
+```
+
+### Option 1: Install Python Package from PyPI (No Rust Required)
 
 ```bash
 # With uv (isolated CLI install)

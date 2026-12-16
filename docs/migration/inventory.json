@@ -1117,6 +1117,15 @@
   },
   {
     "kind": "module",
+    "key": "scripts/package_native.py",
+    "owner": "CobolScope build and release",
+    "consumer": "Standalone native CLI CI and GitHub Release packaging",
+    "disposition": "Build, archive, checksum, and verify standalone native cobolscope releases without a Python runtime.",
+    "evidence": "tests/test_native_packaging.py, .github/workflows/ci.yml, .github/workflows/release.yml",
+    "status": "established"
+  },
+  {
+    "kind": "module",
     "key": "scripts/parser_build.py",
     "owner": "CobolScope build and release",
     "consumer": "Native and WASM staging commands",
@@ -1492,6 +1501,15 @@
     "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
     "evidence": "tests/test_migration_inventory.py",
     "status": "verification"
+  },
+  {
+    "kind": "module",
+    "key": "tests/test_native_packaging.py",
+    "owner": "CobolScope verification",
+    "consumer": "Standalone native CLI release verification",
+    "disposition": "Verify standalone native archive layout, checksums, provenance receipts, and Python-free execution.",
+    "evidence": "scripts/package_native.py, tests/test_native_packaging.py",
+    "status": "established"
   },
   {
     "kind": "module",
