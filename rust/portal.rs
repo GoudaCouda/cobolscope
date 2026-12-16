@@ -491,24 +491,24 @@ pub fn generate(input: &Path, output: &Path, options: Options<'_>) -> io::Result
                         for warning in stderr_warnings {
                             eprintln!("{warning}");
                         }
-                        failures += 1;
-                        eprintln!("{}: {error}", relative.display());
-                        let id = relative.to_string_lossy();
-                        register(&mut seen, &id, relative)?;
-                        programs.push(json!({"program_id":id,"status":"FAILED","error":error}));
-                        return Ok(());
+                        return record_failure(
+                            &mut failures,
+                            &mut seen,
+                            &mut programs,
+                            relative,
+                            error,
+                        );
                     }
                     UnitOutcome::Fatal(error) => return Err(error),
                 };
-                register(&mut seen, &summary.id, relative)?;
-                for warning in &summary.warnings {
-                    eprintln!("{}: {warning}", relative.display());
-                }
-                for callee in &summary.callees {
-                    bindings.push(json!({"caller_program":summary.id,"callee_program":callee}));
-                }
-                programs.push(summary.manifest(&url));
-                Ok(())
+                record_summary(
+                    &mut seen,
+                    &mut bindings,
+                    &mut programs,
+                    relative,
+                    &url,
+                    summary,
+                )
             },
         )?;
     } else {
@@ -526,11 +526,7 @@ pub fn generate(input: &Path, output: &Path, options: Options<'_>) -> io::Result
                 let program = match analyze_file(path, options.parser) {
                     Ok(program) => program,
                     Err(error) => {
-                        failures += 1;
-                        eprintln!("{}: {error}", relative.display());
-                        let id = relative.to_string_lossy();
-                        register(&mut seen, &id, relative)?;
-                        programs.push(json!({"program_id":id,"status":"FAILED","error":error}));
+                        record_failure(&mut failures, &mut seen, &mut programs, relative, error)?;
                         continue;
                     }
                 };
@@ -554,14 +550,14 @@ pub fn generate(input: &Path, output: &Path, options: Options<'_>) -> io::Result
                     output.file(&url, |out| render(out, &program, &source, &options, None))?
                 }
             };
-            register(&mut seen, &summary.id, relative)?;
-            for warning in &summary.warnings {
-                eprintln!("{}: {warning}", relative.display());
-            }
-            for callee in &summary.callees {
-                bindings.push(json!({"caller_program":summary.id,"callee_program":callee}));
-            }
-            programs.push(summary.manifest(&url));
+            record_summary(
+                &mut seen,
+                &mut bindings,
+                &mut programs,
+                relative,
+                &url,
+                summary,
+            )?;
         }
     }
     if cache.is_some() {
@@ -614,6 +610,40 @@ pub fn generate(input: &Path, output: &Path, options: Options<'_>) -> io::Result
             paths.len()
         )));
     }
+    Ok(())
+}
+
+fn record_failure<'a>(
+    failures: &mut usize,
+    seen: &mut HashMap<String, &'a Path>,
+    programs: &mut Vec<serde_json::Value>,
+    relative: &'a Path,
+    error: String,
+) -> io::Result<()> {
+    *failures += 1;
+    eprintln!("{}: {error}", relative.display());
+    let id = relative.to_string_lossy();
+    register(seen, &id, relative)?;
+    programs.push(json!({"program_id":id,"status":"FAILED","error":error}));
+    Ok(())
+}
+
+fn record_summary<'a>(
+    seen: &mut HashMap<String, &'a Path>,
+    bindings: &mut Vec<serde_json::Value>,
+    programs: &mut Vec<serde_json::Value>,
+    relative: &'a Path,
+    url: &str,
+    summary: Summary,
+) -> io::Result<()> {
+    register(seen, &summary.id, relative)?;
+    for warning in &summary.warnings {
+        eprintln!("{}: {warning}", relative.display());
+    }
+    for callee in &summary.callees {
+        bindings.push(json!({"caller_program":summary.id,"callee_program":callee}));
+    }
+    programs.push(summary.manifest(url));
     Ok(())
 }
 
