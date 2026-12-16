@@ -119,6 +119,17 @@ Open `bank-portal/index.html` locally. Keep the folder together when sharing it.
 
 Use a new output directory for each run. The CLI scans subdirectories for `.cbl`, `.cob` and `.cobol` files. Repeat `-I` to specify additional copybook directories. Select a copied field to open its original member in a source tab. Ctrl-click or Cmd-click a COPY or SQL INCLUDE name in source to open an embedded member. For COPY REPLACING, the field name in the dictionary may differ from the original text. A member needs a source-map entry and a unique filename in the include directories.
 
+For repeated builds, pass the same private `--cache-dir` and a new output path each time. To force a fresh build, omit the cache directory or add `--no-cache`. Both options work with graph, workbook and ZIP output.
+
+```sh
+target/release/cobolscope tests/fixtures/bank_of_z/cobol --portal --graph -I tests/fixtures/bank_of_z/copy --cache-dir build/bank-cache -o bank-v1
+target/release/cobolscope tests/fixtures/bank_of_z/cobol --portal --graph -I tests/fixtures/bank_of_z/copy --cache-dir build/bank-cache -o bank-v2
+```
+
+Each run checks the current expanded COBOL and original source text, then regenerates the roster and links. The CLI reports how many units were reused, rebuilt or failed. Keep inputs stable during generation. A cold cache adds preprocessing and disk writes. Use it for repeated builds of larger programs. For small programs or changes to widely shared members, a clean build can be faster.
+
+**Keep the cache private and outside the published portal.** It contains source and executable viewer scripts. Only use a directory you control. Entries for deleted or renamed programs can remain on disk. The cache is disposable when no build is running.
+
 A parse failure appears in the program list and causes a nonzero exit. Duplicate program IDs stop generation before publication of the index.
 
 Add `--graph` to include procedure graphs and connections between programs with literal CALL targets. The graph shows possible transfers, including fallthrough. A PERFORM range records both endpoints. Select a routine to inspect modeled reachability and possible PERFORM returns. The inspector also shows an inferred routine role and counts of parsed operations.

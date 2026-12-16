@@ -1,9 +1,10 @@
 use crate::{dictionary, graph, html};
 use cobol_rs::{analyze_file, ParseOptions, ProgramAsg};
-use serde::Serialize;
+mod cache;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs,
     io::{self, BufWriter, Write},
     path::{Path, PathBuf},
@@ -112,24 +113,26 @@ impl<'a> Output<'a> {
         Ok(Self::Directory(path))
     }
 
-    fn file(
+    fn file<T>(
         &mut self,
         name: &str,
-        write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
-    ) -> io::Result<()> {
+        write: impl FnOnce(&mut dyn Write) -> io::Result<T>,
+    ) -> io::Result<T> {
         match self {
             Self::Directory(root) => {
                 let mut file = BufWriter::new(fs::File::create_new(root.join(name))?);
-                write(&mut file)?;
-                file.flush()
+                let result = write(&mut file)?;
+                file.flush()?;
+                Ok(result)
             }
             Self::Archive(zip) => {
                 let options = zip::write::SimpleFileOptions::default()
                     .compression_method(zip::CompressionMethod::Deflated);
                 zip.start_file(name, options)?;
                 let mut entry = BufWriter::new(zip);
-                write(&mut entry)?;
-                entry.flush()
+                let result = write(&mut entry)?;
+                entry.flush()?;
+                Ok(result)
             }
         }
     }
@@ -146,15 +149,88 @@ impl<'a> Output<'a> {
     }
 }
 
-pub fn generate(
-    input: &Path,
-    output: &Path,
-    options: &ParseOptions,
-    hide_fillers: bool,
-    graphs: bool,
-    archive: bool,
-    include_xlsx: bool,
-) -> io::Result<()> {
+pub struct Options<'a> {
+    pub parser: &'a ParseOptions,
+    pub hide_fillers: bool,
+    pub graphs: bool,
+    pub archive: bool,
+    pub include_xlsx: bool,
+    pub cache_dir: Option<&'a Path>,
+}
+
+// Keep roster facts separate from the per-run ordinal, URLs and portfolio bindings.
+#[derive(Serialize, Deserialize)]
+struct Summary {
+    id: String,
+    paragraphs: usize,
+    statements: Option<usize>,
+    has_graph: bool,
+    callees: BTreeSet<String>,
+}
+
+impl Summary {
+    fn manifest(&self, url: &str) -> serde_json::Value {
+        let id = &self.id;
+        let mut entry = json!({
+            "program_id":id,"status":"SUCCESS","has_call_graph":self.has_graph,
+            "total_paragraphs":self.paragraphs,
+            "artifacts":{"unit_data":url,"source":format!("#program={id}&tab=source"),
+                "data_dictionary":format!("#program={id}&tab=data_dictionary")}
+        });
+        if let Some(count) = self.statements {
+            entry["total_statements"] = json!(count);
+        }
+        if self.has_graph {
+            entry["artifacts"]["call_graph"] = json!(format!("#program={id}&tab=call_graph"));
+        }
+        entry
+    }
+}
+
+fn render(
+    out: &mut dyn Write,
+    program: &ProgramAsg,
+    source: &str,
+    options: &Options<'_>,
+) -> io::Result<Summary> {
+    let mut resolved = crate::references::resolve(program, options.graphs, options.include_xlsx);
+    let graph = options
+        .graphs
+        .then(|| graph::with_access(program, std::mem::take(&mut resolved.by_routine)));
+    dictionary::with_dictionary(
+        program,
+        source,
+        options.hide_fillers,
+        options.include_xlsx,
+        &resolved,
+        |dict, bytes| {
+            write_unit(
+                out,
+                program,
+                source,
+                bytes,
+                dict,
+                graph.as_ref(),
+                &options.parser.copybook_dirs,
+            )
+        },
+    )?;
+    Ok(Summary {
+        id: program.program_id.clone(),
+        paragraphs: program.procedure.paragraphs.len(),
+        statements: graph
+            .as_ref()
+            .map(|g| g.nodes.iter().map(|n| n.statement_count).sum()),
+        has_graph: graph.as_ref().is_some_and(|g| !g.nodes.is_empty()),
+        callees: graph
+            .iter()
+            .flat_map(|g| &g.nodes)
+            .flat_map(|n| n.external_calls.iter().cloned())
+            .collect(),
+    })
+}
+
+pub fn generate(input: &Path, output: &Path, options: Options<'_>) -> io::Result<()> {
     let mut paths = Vec::new();
     discover(input, &mut paths)?;
     if paths.is_empty() {
@@ -164,83 +240,68 @@ pub fn generate(
         )));
     }
     paths.sort();
-    let mut output = Output::create(output, archive)?;
+    let cache = options
+        .cache_dir
+        .map(|dir| cache::Cache::open(dir, &options))
+        .transpose()?;
+    let mut hits = 0;
+    let mut output = Output::create(output, options.archive)?;
     let mut programs = Vec::new();
     let mut seen = HashMap::new();
     let mut failures = 0;
     let mut bindings = Vec::new();
     for (i, path) in paths.iter().enumerate() {
         let relative = path.strip_prefix(input).unwrap_or(path);
-        let parsed = analyze_file(path, options);
-        let id = match &parsed {
-            Ok(program) => program.program_id.clone(),
-            Err(_) => relative.to_string_lossy().into_owned(),
-        };
-        if let Some(previous) = seen.insert(id.to_ascii_uppercase(), relative) {
-            return Err(io::Error::other(format!(
-                "duplicate program ID {id} in {} and {}",
-                previous.display(),
-                relative.display()
-            )));
-        }
-        let program = match parsed {
-            Ok(program) => program,
-            Err(error) => {
-                failures += 1;
-                eprintln!("{}: {error}", relative.display());
-                programs.push(json!({"program_id": id, "status": "FAILED", "error": error}));
-                continue;
-            }
-        };
-        let source = fs::read_to_string(path)?;
-        // Program IDs are user input. Keep them out of filesystem paths.
         let url = format!("data/{i}.js");
-        let mut resolved = crate::references::resolve(&program, graphs, include_xlsx);
-        let graph =
-            graphs.then(|| graph::with_access(&program, std::mem::take(&mut resolved.by_routine)));
-        dictionary::with_dictionary(
-            &program,
-            &source,
-            hide_fillers,
-            include_xlsx,
-            &resolved,
-            |dict, bytes| {
-                output.file(&url, |out| {
-                    write_unit(
-                        out,
-                        &program,
-                        &source,
-                        bytes,
-                        dict,
-                        graph.as_ref(),
-                        &options.copybook_dirs,
-                    )
-                })
-            },
-        )?;
-        let mut entry = json!({
-            "program_id": id, "status": "SUCCESS", "has_call_graph": false,
-            "total_paragraphs": program.procedure.paragraphs.len(),
-            "artifacts": {
-                "unit_data": url,
-                "source": format!("#program={id}&tab=source"),
-                "data_dictionary": format!("#program={id}&tab=data_dictionary")
+        let prepare = || cache.as_ref().and_then(|c| c.prepare(path, options.parser));
+        let slot = prepare();
+        let summary = if let Some((summary, script)) = slot.as_ref().and_then(cache::Slot::read) {
+            hits += 1;
+            output.bytes(&url, &script)?;
+            summary
+        } else {
+            let program = match analyze_file(path, options.parser) {
+                Ok(program) => program,
+                Err(error) => {
+                    failures += 1;
+                    eprintln!("{}: {error}", relative.display());
+                    let id = relative.to_string_lossy();
+                    register(&mut seen, &id, relative)?;
+                    programs.push(json!({"program_id":id,"status":"FAILED","error":error}));
+                    continue;
+                }
+            };
+            let source = fs::read_to_string(path)?;
+            if let Some(slot) = slot {
+                let mut script = Vec::new();
+                let summary = render(&mut script, &program, &source, &options)?;
+                output.bytes(&url, &script)?;
+                // Never persist a result if inputs changed while the parser ran.
+                if prepare().as_ref() != Some(&slot) {
+                    return Err(io::Error::other(format!(
+                        "{}: inputs changed during generation, rerun with stable sources",
+                        relative.display()
+                    )));
+                }
+                if let Err(e) = slot.store(&summary, &script) {
+                    eprintln!("{}: cache write failed: {e}", relative.display());
+                }
+                summary
+            } else {
+                output.file(&url, |out| render(out, &program, &source, &options))?
             }
-        });
-        if let Some(graph) = graph {
-            entry["total_statements"] =
-                json!(graph.nodes.iter().map(|n| n.statement_count).sum::<usize>());
-            if !graph.nodes.is_empty() {
-                entry["has_call_graph"] = json!(true);
-                entry["artifacts"]["call_graph"] = json!(format!("#program={id}&tab=call_graph"));
-            }
-            let targets: std::collections::BTreeSet<_> =
-                graph.nodes.iter().flat_map(|n| &n.external_calls).collect();
-            for callee in targets {
-                bindings.push(json!({"caller_program": id, "callee_program": callee}));
-            }
+        };
+        register(&mut seen, &summary.id, relative)?;
+        for callee in &summary.callees {
+            bindings.push(json!({"caller_program":summary.id,"callee_program":callee}));
         }
-        programs.push(entry);
+        programs.push(summary.manifest(&url));
+    }
+    if cache.is_some() {
+        eprintln!(
+            "Portal cache: {hits} reused, {} rebuilt, {failures} failed",
+            paths.len() - hits - failures
+        );
     }
     let manifest = serde_json::to_string(
         &json!({"programs": programs, "jobs": [], "portfolio": {"call_bindings": bindings}}),
@@ -254,7 +315,7 @@ pub fn generate(
         "assets/portal.bundle.js",
         include_bytes!("../cobolscope/templates/assets/portal.bundle.js"),
     )?;
-    let vendor = if graphs {
+    let vendor = if options.graphs {
         output.bytes(
             "assets/vendor.bundle.js",
             include_bytes!("../cobolscope/templates/assets/vendor.bundle.js"),
@@ -284,6 +345,17 @@ pub fn generate(
         return Err(io::Error::other(format!(
             "{failures} of {} programs failed. See index.html",
             paths.len()
+        )));
+    }
+    Ok(())
+}
+
+fn register<'a>(seen: &mut HashMap<String, &'a Path>, id: &str, path: &'a Path) -> io::Result<()> {
+    if let Some(previous) = seen.insert(id.to_ascii_uppercase(), path) {
+        return Err(io::Error::other(format!(
+            "duplicate program ID {id} in {} and {}",
+            previous.display(),
+            path.display()
         )));
     }
     Ok(())

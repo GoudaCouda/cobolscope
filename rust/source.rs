@@ -12,7 +12,14 @@ pub fn copybook_name(primary: &str, file: Option<&str>) -> Option<String> {
 // The parser records display filenames, not filesystem paths. Only snapshot
 // mapped files with a unique match inside the configured include directories.
 pub fn copybooks<'a>(program: &'a ProgramAsg, dirs: &[PathBuf]) -> BTreeMap<&'a str, String> {
-    let map = &program.source_map;
+    mapped_copybooks(&program.source_map, dirs, &program.program_id)
+}
+
+pub(crate) fn mapped_copybooks<'a>(
+    map: &'a cobol_rs::preprocessor::SourceMap,
+    dirs: &[PathBuf],
+    label: &str,
+) -> BTreeMap<&'a str, String> {
     let names: BTreeSet<_> = map
         .entries
         .iter()
@@ -46,7 +53,7 @@ pub fn copybooks<'a>(program: &'a ProgramAsg, dirs: &[PathBuf]) -> BTreeMap<&'a 
         }
         eprintln!(
             "{}: copybook source unavailable or ambiguous: {name}",
-            program.program_id
+            label
         );
     }
     sources

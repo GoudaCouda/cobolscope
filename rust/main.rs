@@ -74,6 +74,10 @@ struct Cli {
     graph_format: GraphFormat,
     #[arg(long, default_value = "json", value_enum)]
     dict_format: DictionaryFormat,
+    /// Reuse generated portal units in a private directory outside the published site.
+    #[arg(long, requires = "portal", conflicts_with = "dict")]
+    cache_dir: Option<PathBuf>,
+    /// Bypass both reads and writes, even when --cache-dir is set.
     #[arg(long)]
     no_cache: bool,
 }
@@ -95,11 +99,14 @@ fn run(cli: Cli) -> Result<(), String> {
         return portal::generate(
             &cli.source,
             &cli.output,
-            &options,
-            cli.hide_fillers,
-            cli.graph,
-            cli.zip,
-            cli.include_xlsx,
+            portal::Options {
+                parser: &options,
+                hide_fillers: cli.hide_fillers,
+                graphs: cli.graph,
+                archive: cli.zip,
+                include_xlsx: cli.include_xlsx,
+                cache_dir: cli.cache_dir.as_deref().filter(|_| !cli.no_cache),
+            },
         )
         .map_err(|e| format!("{}: {e}", cli.output.display()));
     }

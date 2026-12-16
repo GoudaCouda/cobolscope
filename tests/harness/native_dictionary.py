@@ -254,6 +254,71 @@ def check_bank_sites(site):
     print(f"Checked {count} explicit transfers in {len(programs)} Bank of Z programs")
 
 
+def portal_refresh(candidate):
+    """Every cache state must reproduce an independently rebuilt site, including roster and assets."""
+    with TemporaryDirectory() as folder:
+        base = Path(folder)
+        source, cache = base / "src", base / "cache"
+        generate(3, 42, source)
+        member = source / "SHARED.cpy"
+        leaf = source / "LEAF.cpy"
+        leaf.write_bytes(member.read_bytes())
+        member.write_bytes(b"       COPY LEAF.\n")
+        args = [candidate, source, "--portal", "--graph", "-I", source]
+
+        def snapshot(path):
+            return {p.relative_to(path): p.read_bytes() for p in path.rglob("*") if p.is_file()}
+
+        def compare(label, reused, failed=0):
+            site, clean = base / label, base / (label + "-clean")
+            result = subprocess.run([*args, "--cache-dir", cache, "-o", site], capture_output=True, text=True)
+            if f"Portal cache: {reused} reused," not in result.stderr:
+                raise ValueError(f"{label}: unexpected reuse: {result.stderr}")
+            fresh = subprocess.run([*args, "--no-cache", "-o", clean], capture_output=True)
+            if f"{failed} failed" not in result.stderr:
+                raise ValueError(f"{label}: unexpected failure count")
+            if result.returncode != fresh.returncode or bool(result.returncode) != bool(failed):
+                raise ValueError(f"{label}: inconsistent exit status")
+            if snapshot(site) != snapshot(clean):
+                raise ValueError(f"{label}: stale portal output")
+            return site
+
+        compare("cold", 0)
+        check_portal(source, compare("warm", 3), graphs=True)
+        leaf.write_bytes(leaf.read_bytes().replace(b"X(5)", b"X(9)"))
+        compare("nested-edit", 1)
+        leaf.write_bytes(leaf.read_bytes() + b"      * source-only change\n")
+        compare("comment", 1)
+        program = source / "P0000000.cbl"
+        program.write_bytes(program.read_bytes().replace(b"P0000001", b"EXTERNAL"))
+        compare("changed-call", 2)
+        program.rename(source / "Z.cbl")
+        compare("reordered", 2)
+        leaf.rename(base / "missing.cpy")
+        compare("missing", 1, failed=2)
+        (base / "missing.cpy").rename(leaf)
+        compare("restored", 3)
+        args.extend(["--include-xlsx", "--hide-fillers"])
+        compare("options", 0)
+        next(cache.glob("*.unit")).write_bytes(b"truncated")
+        compare("corrupt", 2)
+        before = snapshot(cache)
+        subprocess.run([*args, "--cache-dir", cache, "--no-cache", "-o", base / "bypass"], check=True)
+        if snapshot(cache) != before or snapshot(base / "bypass") != snapshot(base / "options"):
+            raise ValueError("Cache bypass changed cache contents or output")
+        archive = base / "cached.zip"
+        subprocess.run([*args, "--cache-dir", cache, "--zip", "-o", archive], check=True)
+        with ZipFile(archive) as package:
+            files = snapshot(base / "options")
+            if sorted(package.namelist()) != sorted(p.as_posix() for p in files):
+                raise ValueError("Cached ZIP membership differs from clean output")
+            if any(package.read(p.as_posix()) != data for p, data in files.items()):
+                raise ValueError("Cached ZIP content differs from clean output")
+        (source / "Z.cbl").rename(base / "outside.cbl")
+        compare("removed", 2)
+        print("Verified cold, warm, edited, failed, reordered, removed, archived and corrupt cache cases")
+
+
 def portal_smoke(candidate):
     with TemporaryDirectory() as folder:
         source = Path(folder) / "src"
@@ -296,3 +361,4 @@ if __name__ == "__main__":
     compare_exports(Path(sys.argv[1]).resolve())
     compare_records(Path(sys.argv[1]).resolve())
     portal_smoke(Path(sys.argv[1]).resolve())
+    portal_refresh(Path(sys.argv[1]).resolve())
