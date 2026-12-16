@@ -166,6 +166,7 @@ struct Summary {
     statements: Option<usize>,
     has_graph: bool,
     callees: BTreeSet<String>,
+    warnings: Vec<String>,
 }
 
 impl Summary {
@@ -197,13 +198,14 @@ fn render(
     let graph = options
         .graphs
         .then(|| graph::with_access(program, std::mem::take(&mut resolved.by_routine)));
+    let mut warnings = std::mem::take(&mut resolved.warnings);
     dictionary::with_dictionary(
         program,
-        source,
         options.hide_fillers,
         options.include_xlsx,
         &resolved,
-        |dict, bytes| {
+        &mut warnings,
+        |dict, bytes, _| {
             write_unit(
                 out,
                 program,
@@ -217,6 +219,7 @@ fn render(
     )?;
     Ok(Summary {
         id: program.program_id.clone(),
+        warnings,
         paragraphs: program.procedure.paragraphs.len(),
         statements: graph
             .as_ref()
@@ -292,6 +295,9 @@ pub fn generate(input: &Path, output: &Path, options: Options<'_>) -> io::Result
             }
         };
         register(&mut seen, &summary.id, relative)?;
+        for warning in &summary.warnings {
+            eprintln!("{}: {warning}", relative.display());
+        }
         for callee in &summary.callees {
             bindings.push(json!({"caller_program":summary.id,"callee_program":callee}));
         }

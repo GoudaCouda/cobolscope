@@ -222,14 +222,13 @@ export interface DictionaryRow {
   start_line?: number;
   end_line?: number;
   references?: string[];
-  tree_guides?: string[];
-  is_05_break?: boolean;
+  parent_id?: string | null;
   child_count?: number;
   in_redefines?: boolean;
   is_redefines_root?: boolean;
   source_file?: string;
   is_from_copybook?: boolean;
-  copy_line?: number;
+  copy_line?: number | null;
 }
 
 export interface ParagraphLocation {

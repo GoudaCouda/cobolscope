@@ -3,7 +3,7 @@ mod records;
 use crate::references;
 use cobol_rs::{asg::data_extractor::DataFieldIr as Field, ProgramAsg};
 use serde::Serialize;
-use std::{collections::HashMap, io::Write, path::Path};
+use std::{io::Write, path::Path};
 
 #[derive(Serialize)]
 pub(crate) struct Dictionary<'a> {
@@ -35,7 +35,6 @@ pub(crate) struct Row<'a> {
     element_byte_length: i64,
     occurs: String,
     redefines: &'a str,
-    initial_value: &'a str,
     conditions_88: Vec<Condition<'a>>,
     references: &'a [String],
     is_filler: bool,
@@ -49,17 +48,13 @@ pub(crate) struct Row<'a> {
     in_redefines: bool,
     is_redefines_root: bool,
     redefines_depth: usize,
-    redefines_ancestors: Vec<&'a str>,
     has_children: bool,
-    tree_guides: Vec<&'static str>,
-    is_05_break: bool,
     child_count: usize,
-    group_ancestors: Vec<&'a str>,
-    occurs_str: String,
+    parent_id: Option<&'a str>,
     value: &'a str,
     source_file: &'a str,
     is_from_copybook: bool,
-    copy_line: usize,
+    copy_line: Option<usize>,
 }
 
 fn occurs(field: &Field) -> String {
@@ -98,40 +93,12 @@ fn file_manager_type(field: &Field) -> &'static str {
     }
 }
 
-// Display hint only. Resolution and source locations belong to cobol-rs.
-fn copy_lines(source: &str) -> HashMap<String, usize> {
-    let mut lines = HashMap::new();
-    for (i, line) in source.lines().enumerate() {
-        if matches!(line.as_bytes().get(6), Some(b'*' | b'/'))
-            || line.trim_start().starts_with("*>")
-        {
-            continue;
-        }
-        let mut words = line.split_ascii_whitespace();
-        if words.any(|w| w.eq_ignore_ascii_case("COPY")) {
-            if let Some(name) = words.next() {
-                let stem = name
-                    .trim_start_matches(['\'', '"'])
-                    .split(['.', '\'', '"'])
-                    .next()
-                    .unwrap_or_default();
-                lines.entry(stem.to_ascii_uppercase()).or_insert(i + 1);
-            }
-        }
-    }
-    lines
-}
-
 struct Layout<'a> {
     dictionary: Dictionary<'a>,
     references: &'a references::Index,
-    primary: &'a str,
-    copies: HashMap<String, usize>,
     hide_fillers: bool,
     parents: Vec<&'a str>,
-    overlays: Vec<&'a str>,
-    guides: Vec<&'static str>,
-    seen_05: bool,
+    overlay_depth: usize,
 }
 
 impl<'a> Layout<'a> {
@@ -140,7 +107,6 @@ impl<'a> Layout<'a> {
             if self.hide_fillers && root.is_filler {
                 continue;
             }
-            self.seen_05 = false;
             self.visit(section, root, root);
         }
     }
@@ -158,20 +124,8 @@ impl<'a> Layout<'a> {
             .file_name()
             .and_then(|s| s.to_str())
             .unwrap_or_default();
-        let stem = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or_default();
-        let is_from_copybook = !source_file.is_empty() && source_file != self.primary;
-        let copy_line = if is_from_copybook {
-            self.copies
-                .get(&stem.to_ascii_uppercase())
-                .copied()
-                .unwrap_or_default()
-        } else {
-            0
-        };
-        let is_05 = field.level == 5 && !self.parents.is_empty();
+        let copy_line = location.include_line;
+        let is_from_copybook = copy_line.is_some();
         let redefines = field.redefines.as_deref().unwrap_or_default();
         let overlay = !redefines.is_empty();
         let value = field.value.as_deref().unwrap_or_default();
@@ -189,10 +143,8 @@ impl<'a> Layout<'a> {
             relative_offset: field.relative_offset,
             byte_length: field.byte_length,
             element_byte_length: field.element_byte_length,
-            occurs_str: occurs.clone(),
             occurs,
             redefines,
-            initial_value: value,
             value,
             conditions_88: field
                 .conditions88
@@ -215,45 +167,28 @@ impl<'a> Layout<'a> {
             end_pos: relative + field.byte_length.max(1),
             fm_type: file_manager_type(field),
             root_field_id: &root.id,
-            in_redefines: overlay || !self.overlays.is_empty(),
+            in_redefines: overlay || self.overlay_depth > 0,
             is_redefines_root: overlay,
-            redefines_depth: self.overlays.len() + usize::from(overlay),
-            redefines_ancestors: self.overlays.clone(),
+            redefines_depth: self.overlay_depth + usize::from(overlay),
             has_children: !field.children.is_empty(),
-            tree_guides: self.guides.clone(),
-            is_05_break: is_05 && self.seen_05,
             child_count: 0,
-            group_ancestors: self.parents.clone(),
+            parent_id: self.parents.last().copied(),
             source_file,
             is_from_copybook,
             copy_line,
         });
-        self.seen_05 |= is_05;
         if overlay {
-            self.overlays.push(&field.id);
+            self.overlay_depth += 1;
         }
         self.parents.push(&field.id);
-        let hide = self.hide_fillers;
-        let mut children = field
-            .children
-            .iter()
-            .filter(|c| !hide || !c.is_filler)
-            .peekable();
-        if let Some(last) = self.guides.last_mut() {
-            *last = if *last == "tee" { "line" } else { "" };
-        }
-        while let Some(child) = children.next() {
-            self.guides.push(if children.peek().is_some() {
-                "tee"
-            } else {
-                "elbow"
-            });
-            self.visit(section, root, child);
-            self.guides.pop();
+        for child in &field.children {
+            if !self.hide_fillers || !child.is_filler {
+                self.visit(section, root, child);
+            }
         }
         self.parents.pop();
         if overlay {
-            self.overlays.pop();
+            self.overlay_depth -= 1;
         }
         // The existing export counts all visible descendants.
         self.dictionary.fields[index].child_count = self.dictionary.fields.len() - index - 1;
@@ -273,31 +208,36 @@ pub fn write(
     if matches!(format, RecordCsv | Copybook) {
         return records::write(program, hide_fillers, matches!(format, Copybook), out);
     }
-    let resolved = references::resolve(program, false, include_xlsx || matches!(format, Xlsx));
-    with_dictionary(
+    let mut resolved = references::resolve(program, false, include_xlsx || matches!(format, Xlsx));
+    let mut warnings = std::mem::take(&mut resolved.warnings);
+    let result = with_dictionary(
         program,
-        source,
         hide_fillers,
         include_xlsx,
         &resolved,
-        |dict, ws_bytes| match format {
+        &mut warnings,
+        |dict, ws_bytes, warnings| match format {
             RecordCsv | Copybook => unreachable!(),
-            Xlsx => records::xlsx::write(out, program, &resolved, &dict.fields),
+            Xlsx => records::xlsx::write(out, program, &resolved, &dict.fields, warnings),
             Csv => export::csv(out, &dict.fields),
             Markdown => export::markdown(out, program, &dict.fields, ws_bytes),
             Json => Ok(serde_json::to_writer_pretty(out, dict)?),
             Html => crate::html::write(out, dict, program, source, ws_bytes, dirs),
         },
-    )
+    );
+    for warning in warnings {
+        eprintln!("{}: {warning}", program.program_id);
+    }
+    result
 }
 
 pub fn with_dictionary(
     program: &ProgramAsg,
-    source: &str,
     hide_fillers: bool,
     include_xlsx: bool,
-    resolved: &references::Resolved<'_>,
-    render: impl FnOnce(&Dictionary<'_>, i64) -> std::io::Result<()>,
+    resolved: &references::Resolved,
+    warnings: &mut Vec<String>,
+    render: impl FnOnce(&Dictionary<'_>, i64, &mut Vec<String>) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
     let data = &resolved.data;
     let mut layout = Layout {
@@ -306,14 +246,10 @@ pub fn with_dictionary(
             fields: Vec::new(),
             xlsx_base64: None,
         },
-        primary: resolved.primary,
-        copies: copy_lines(source),
         references: &resolved.by_field,
         hide_fillers,
         parents: vec![],
-        overlays: vec![],
-        guides: vec![],
-        seen_05: false,
+        overlay_depth: 0,
     };
     let sections: Vec<_> = data
         .file_section
@@ -329,8 +265,14 @@ pub fn with_dictionary(
     if include_xlsx {
         use base64::{engine::general_purpose::STANDARD, Engine};
         let mut bytes = Vec::new();
-        records::xlsx::write(&mut bytes, program, resolved, &layout.dictionary.fields)?;
+        records::xlsx::write(
+            &mut bytes,
+            program,
+            resolved,
+            &layout.dictionary.fields,
+            warnings,
+        )?;
         layout.dictionary.xlsx_base64 = Some(STANDARD.encode(bytes));
     }
-    render(&layout.dictionary, data.working_storage_bytes)
+    render(&layout.dictionary, data.working_storage_bytes, warnings)
 }

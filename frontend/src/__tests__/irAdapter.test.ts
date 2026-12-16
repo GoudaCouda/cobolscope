@@ -217,7 +217,7 @@ describe("adaptIrToUnitPayload", () => {
     expect(edgeData.target).toBe("PAYCALC:INIT-PARA");
   });
 
-  it("maps dataItems byteOffset, byteLength, redefines, occurs_str, conditions_88, and copybook flags", () => {
+  it("maps dataItems byteOffset, byteLength, redefines, occurs, conditions_88, and copybook flags", () => {
     const result = adaptIrToUnitPayload(JSON.stringify(SAMPLE_IR), SAMPLE_SOURCE, "PAYCALC.cbl");
     const dd = result.unitPayload.data_dictionary;
     expect(dd).toBeDefined();
@@ -245,7 +245,7 @@ describe("adaptIrToUnitPayload", () => {
     expect(amtRow?.references).toContain("MAIN-SECTION > INIT-PARA");
 
     const ratesRow = rows.find((r) => r.name === "WS-RATES");
-    expect(ratesRow?.occurs_str).toBe("3");
+    expect(ratesRow?.occurs).toBe("3");
     expect(ratesRow?.byte_offset).toBe(4);
     expect(ratesRow?.byte_length).toBe(12);
 

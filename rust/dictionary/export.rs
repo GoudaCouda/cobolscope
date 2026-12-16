@@ -44,7 +44,7 @@ pub(super) fn csv(out: impl Write, rows: &[Row<'_>]) -> io::Result<()> {
             &r.byte_offset.to_string(),
             &r.relative_offset.to_string(),
             &r.byte_length.to_string(),
-            &r.occurs_str,
+            &r.occurs,
             r.redefines,
             r.value,
             &conditions,
@@ -135,7 +135,7 @@ pub(super) fn markdown(
         let mut attributes = Vec::new();
         for (label, value) in [
             ("REDEFINES", r.redefines),
-            ("OCCURS", r.occurs_str.as_str()),
+            ("OCCURS", r.occurs.as_str()),
             ("VALUE", r.value),
         ] {
             if !value.is_empty() {

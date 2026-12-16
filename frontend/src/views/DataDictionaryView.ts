@@ -70,6 +70,33 @@ export function dictionaryCsv(rows: DictionaryRow[]): string {
   return lines.join("\n") + "\n";
 }
 
+// Derive tree furniture once from the complete preorder, before filtering or pagination.
+function dictionaryTree(rows: DictionaryRow[]) {
+  const layout = new Map<DictionaryRow, { guides: string[]; sectionBreak: boolean }>();
+  const ancestors: string[] = [];
+  let seen05 = false;
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    const depth = row.depth ?? 0;
+    if (!depth) {
+      seen05 = false;
+      ancestors.length = 0;
+      continue;
+    }
+    let next = i + 1;
+    while (next < rows.length && (rows[next].depth ?? 0) > depth) next++;
+    const sibling = rows[next]?.depth === depth;
+    ancestors.length = depth - 1;
+    layout.set(row, {
+      guides: [...ancestors, sibling ? "tee" : "elbow"],
+      sectionBreak: row.level === 5 && seen05,
+    });
+    ancestors.push(sibling ? "line" : "");
+    if (row.level === 5) seen05 = true;
+  }
+  return layout;
+}
+
 export function createDataDictionaryView(
   options: DataDictionaryViewOptions = {}
 ): DataDictionaryView {
@@ -77,6 +104,7 @@ export function createDataDictionaryView(
   let currentSource = "";
   let copies: Record<string, string> = {};
   let currentRows: DictionaryRow[] = [];
+  let tree = dictionaryTree(currentRows);
   let filteredRows: DictionaryRow[] = [];
   let codeHost: TabbedCodeHost | null = null;
   let activeRow: DictionaryRow | undefined;
@@ -324,7 +352,7 @@ export function createDataDictionaryView(
   }
 
   function buildTreeCellHtml(r: DictionaryRow, badges: string[]): string {
-    const guides = Array.isArray(r.tree_guides) && r.tree_guides.length > 0 ? r.tree_guides : null;
+    const guides = tree.get(r)?.guides;
     const guidesHtml = guides
       ? `<div class="tree-guides" aria-hidden="true">${guides
           .map((g) => `<span class="tree-guide-col${g ? ` ${escapeHtml(g)}` : ""}"></span>`)
@@ -360,7 +388,7 @@ export function createDataDictionaryView(
     const tr = document.createElement("tr");
     const isGrp = Boolean(r.has_children);
     const classes = [r.level === 1 ? "ndict-row-root" : isGrp ? "ndict-row-group" : "ndict-row-leaf"];
-    if (r.is_05_break) classes.push("ndict-row-sec-break");
+    if (tree.get(r)?.sectionBreak) classes.push("ndict-row-sec-break");
     if (r.is_filler) classes.push("ndict-filler-row");
     if (r.in_redefines) classes.push("ndict-redef-member");
     if (r.is_redefines_root) classes.push("ndict-redef-root");
@@ -531,6 +559,7 @@ export function createDataDictionaryView(
       currentSource = sourceText || "";
       copies = copybookSources;
       currentRows = payload.dictionary_rows || [];
+      tree = dictionaryTree(currentRows);
       activeRow = undefined;
       renderLimit = INITIAL_ROW_LIMIT;
 

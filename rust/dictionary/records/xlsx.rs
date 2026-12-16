@@ -410,7 +410,7 @@ fn overlays(book: &mut Workbook, records: &[Record<'_>], styles: &Styles) -> Res
             let target = rec.rows[..i]
                 .iter()
                 .rev()
-                .find(|s| s.name == r.redefines && s.group_ancestors == r.group_ancestors);
+                .find(|s| s.name == r.redefines && s.parent_id == r.parent_id);
             let span = target.map(|s| rec.span(s)).unwrap_or_default();
             let l = rec.layout;
 
@@ -470,7 +470,12 @@ fn overlays(book: &mut Workbook, records: &[Record<'_>], styles: &Styles) -> Res
 }
 
 mod comparison;
-fn workbook(program: &ProgramAsg, resolved: &Resolved<'_>, rows: &[Row<'_>]) -> Result<Workbook> {
+fn workbook(
+    program: &ProgramAsg,
+    resolved: &Resolved,
+    rows: &[Row<'_>],
+    warnings: &mut Vec<String>,
+) -> Result<Workbook> {
     let mut book = Workbook::new();
     // Match the ZIP epoch so repeated exports do not embed the current wall clock.
     let epoch = rust_xlsxwriter::ExcelDateTime::from_ymd(1980, 1, 1)?;
@@ -480,7 +485,7 @@ fn workbook(program: &ProgramAsg, resolved: &Resolved<'_>, rows: &[Row<'_>]) -> 
     let mut bindings = Bindings::new(data);
     bindings.transfers = Some(HashMap::new());
     for statements in &resolved.file_statements {
-        bindings.observe(statements);
+        bindings.observe(statements, warnings);
     }
     let transfers = bindings.transfers.take().unwrap_or_default();
     let layouts = bindings.layouts(data);
@@ -496,10 +501,11 @@ fn workbook(program: &ProgramAsg, resolved: &Resolved<'_>, rows: &[Row<'_>]) -> 
 pub(in crate::dictionary) fn write(
     out: impl Write + Send,
     program: &ProgramAsg,
-    resolved: &Resolved<'_>,
+    resolved: &Resolved,
     rows: &[Row<'_>],
+    warnings: &mut Vec<String>,
 ) -> io::Result<()> {
-    workbook(program, resolved, rows)
+    workbook(program, resolved, rows, warnings)
         .and_then(|mut w| w.save_to_writer(out))
         .map_err(io::Error::other)
 }

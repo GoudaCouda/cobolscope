@@ -57,7 +57,7 @@ fn group_move_projects_only_overlapping_bytes_and_keeps_hidden_storage() {
     assert_eq!(fields[1]["references"], json!(["MAIN-PARA"]));
     assert_eq!(fields[2]["start_pos"], 4);
     assert_eq!(fields[2]["references"], json!([]));
-    assert_eq!(fields[2]["tree_guides"], json!(["elbow"]));
+    assert_eq!(fields[2]["parent_id"], fields[0]["id"]);
     assert_eq!(fields[4]["references"], json!(["MAIN-PARA"]));
 }
 
@@ -970,4 +970,129 @@ fn workbook_pairs_require_unique_evidence_and_store_literal_cells() {
     assert!(xml.contains("TRAILING SLACK BYTES"));
     assert!(xml.contains("=1+1"));
     assert!(!xml.contains("FILLER</t>"));
+}
+
+#[test]
+fn repeated_expansions_keep_their_own_primary_directives() {
+    for (name, expected) in [("COPY-TREE", [6, 8]), ("COPY-FORMS", [8, 12])] {
+        let root = PathBuf::from("tests/grammar_probe/fixtures");
+        let file = root.join(format!("{name}.cbl"));
+        let program = analyze_file(
+            &file,
+            &ParseOptions {
+                copybook_dirs: vec![root],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let mut out = Vec::new();
+        dictionary::write(
+            &program,
+            "",
+            false,
+            DictionaryFormat::Json,
+            false,
+            &[],
+            &mut out,
+        )
+        .unwrap();
+        let dict: Value = serde_json::from_slice(&out).unwrap();
+        let mut sites: Vec<_> = dict["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|r| r["copy_line"].as_u64())
+            .collect();
+        sites.sort();
+        assert_eq!(sites, expected);
+    }
+}
+
+#[test]
+fn ambiguous_sql_hosts_never_pick_a_first_declaration() {
+    let source = "       IDENTIFICATION DIVISION.
+       PROGRAM-ID. SQLBOUND.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01 A-REC.
+           05 WS-KEY PIC X.
+       01 B-REC.
+           05 WS-KEY PIC X.
+       PROCEDURE DIVISION.
+       LOOKUP-ROW.
+           EXEC SQL
+             SELECT COL INTO :WS-KEY FROM T WHERE K = :B-REC.WS-KEY
+           END-EXEC
+           GOBACK.";
+    let p = cobol_rs::analyze_str(source, "query.cbl", &ParseOptions::default()).unwrap();
+    let resolved = references::resolve(&p, true, false);
+    assert_eq!(resolved.warnings.len(), 1);
+    assert!(resolved.warnings[0].contains("ambiguous SQL host :WS-KEY"));
+    assert!(!resolved
+        .by_field
+        .contains_key(&resolved.data.working_storage[0].children[0].id));
+    assert_eq!(
+        resolved.by_field[&resolved.data.working_storage[1].children[0].id],
+        ["LOOKUP-ROW"]
+    );
+}
+
+#[test]
+fn file_manager_codes_follow_storage_on_independent_declarations() {
+    let fields = rows(
+        "       IDENTIFICATION DIVISION.
+       PROGRAM-ID. STORAGETEST.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01 RATE-A USAGE COMP-1.
+       01 RATE-B USAGE COMP-2.
+       01 WS-U-TIME PIC S9(15) COMP-3.
+       01 CNT-BIN PIC S9(8) BINARY.
+       PROCEDURE DIVISION.
+           GOBACK.",
+        "storage.cbl",
+        false,
+    );
+    let observed: Vec<_> = fields
+        .iter()
+        .map(|r| {
+            (
+                r["fm_type"].as_str().unwrap(),
+                r["byte_length"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(observed, [("FP", 4), ("FP", 8), ("PD", 8), ("BI", 4)]);
+}
+
+#[test]
+fn corresponding_projects_by_name_for_all_three_verbs() {
+    for operation in [
+        "ADD CORRESPONDING SRC-REC TO DST-REC",
+        "SUBTRACT CORRESPONDING SRC-REC FROM DST-REC",
+        "MOVE CORRESPONDING SRC-REC TO DST-REC",
+    ] {
+        let fields = rows(
+            &format!(
+                "       IDENTIFICATION DIVISION.
+       PROGRAM-ID. REORDER.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01 SRC-REC.
+           05 WS-EXTRA PIC 99.
+           05 WS-KEY PIC 99.
+       01 DST-REC.
+           05 WS-KEY PIC 99.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           {operation}
+           GOBACK."
+            ),
+            "op.cbl",
+            false,
+        );
+        assert_eq!(fields[1]["references"], json!([]), "{operation}");
+        assert_eq!(fields[2]["references"], json!(["MAIN-PARA"]), "{operation}");
+        assert_eq!(fields[4]["references"], json!(["MAIN-PARA"]), "{operation}");
+    }
 }

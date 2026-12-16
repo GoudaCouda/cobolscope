@@ -23,18 +23,60 @@ CASES = [
 ]
 
 
+def reviewed_fm(usage, original):
+    """Only the frozen BI misclassification is approved for STAGE2-002."""
+    expected = {"COMP_1": "FP", "COMP_2": "FP", "COMP_3": "PD"}.get(usage)
+    if expected and original != "BI":
+        raise ValueError(f"Unexpected Python FM type {original} for {usage}")
+    return expected or original
+
+
 def expected_dictionary(path, source):
-    """Apply only the independently checked STAGE2-002 differences to reference rows."""
-    data = json.loads(path.read_bytes())
-    copy_sites = {"GETCOMPY": 31, "GETSCODE": 33, "INQACC": 199, "XFRFUN": 265}
-    for field in data["fields"]:
-        if field["source_file"] == source.name:
-            field["is_from_copybook"] = False
-        elif source.stem in copy_sites and field["source_file"] == source.with_suffix(".cpy").name:
-            field.update(is_from_copybook=True, copy_line=copy_sites[source.stem])
-        if field["usage"] in {"COMP_1", "COMP_2", "COMP_3"}:
-            field["fm_type"] = "PD" if field["usage"] == "COMP_3" else "FP"
-    return data
+    """Project the immutable reference onto the native shape, checking every known deviation."""
+    original = json.loads(path.read_bytes())
+    lines = (REFERENCE / source).read_text(encoding="utf-8").splitlines()
+    # These fixtures use one fixed-format COPY per line. Resolve repeated sites
+    # by the enclosing declaration, never by a field from the candidate.
+    directives = {
+        number: match[1].upper() for number, line in enumerate(lines, 1)
+        if (match := re.match(r"^.{6} +COPY +([\w-]+)", line, re.I))
+    }
+    roots = {row["id"]: row for row in original["fields"] if row["depth"] == 0}
+    fields = []
+    for row in original["fields"]:
+        field = row.copy()
+        if field.pop("initial_value") != row["value"] or field.pop("occurs_str") != row["occurs"]:
+            raise ValueError("Python aliases diverged")
+        for key in ("tree_guides", "is_05_break", "redefines_ancestors"):
+            field.pop(key)
+        ancestors = field.pop("group_ancestors")
+        field["parent_id"] = ancestors[-1] if ancestors else None
+        field["fm_type"] = reviewed_fm(row["usage"], row["fm_type"])
+        if row["source_file"] == source.name:
+            if row["copy_line"] != 0 or row["is_from_copybook"] != (source.stem != original["program_id"]):
+                raise ValueError(f"Unexpected primary source classification in {source}")
+            field.update(is_from_copybook=False, copy_line=None)
+        else:
+            member = Path(row["source_file"]).stem.upper()
+            sites = [n for n, name in directives.items() if name == member]
+            same_stem = member == source.stem.upper()
+            if not sites or row["copy_line"] != (0 if same_stem else sites[0]) or row["is_from_copybook"] == same_stem:
+                raise ValueError(f"Unexpected Python COPY mapping in {source} for {member}")
+            site = sites[0]
+            root = roots[row["root_field_id"]]
+            if root["source_file"] == source.name and root["start_line"] + 1 in directives:
+                site = root["start_line"] + 1
+                if root["name"] not in lines[site - 2]:
+                    raise ValueError(f"Check enclosing declaration in {source}")
+                if directives[site] != member:
+                    wrapper = REFERENCE / source.parent / f"{directives[site]}.cpy"
+                    if wrapper.read_text(encoding="utf-8").strip() != f"COPY {member}.":
+                        raise ValueError(f"Unexpected nested COPY in {source}")
+            elif len(sites) != 1:
+                raise ValueError(f"Ambiguous COPY evidence in {source} for {member}")
+            field.update(is_from_copybook=True, copy_line=site)
+        fields.append(field)
+    return {**original, "fields": fields}
 
 
 def compare(candidate, source, include):
@@ -89,11 +131,12 @@ def compare_workbook(candidate, folder, source):
             for address, (_, value) in cells.items():
                 if address.startswith(usage) and value in {"COMP_1", "COMP_2", "COMP_3"}:
                     target = fm + address[len(usage):]
-                    if cells[target] != ("inlineStr", "BI"):
-                        raise ValueError("Revisit STAGE2-002 File Manager correction")
-                    cells[target] = ("inlineStr", "PD" if value == "COMP_3" else "FP")
+                    kind, original = cells[target]
+                    cells[target] = (kind, reviewed_fm(value, original))
     if expected["Overview"].get("C2") == ("inlineStr", "No File Section records"):
-        del expected["Overview"]["F2"]  # Python placed a field count in the byte-length column.
+        count = sum(re.fullmatch(r"C[0-9]+", address) is not None for address in expected["Full_Dictionary"]) - 1
+        if expected["Overview"].pop("F2") != ("n", str(count)):
+            raise ValueError("Unexpected Python no-record length")
     actual = workbook_cells(new)
     if list(actual) != list(expected) or actual != expected:
         raise ValueError("Workbook sheets or typed cells differ from reviewed Python output")
@@ -114,8 +157,7 @@ def compare_records(candidate):
             if fmt == "record_csv":
                 expected = facts(old)["rows"]
                 for row in expected[1:]:
-                    if row[12] == "COMP_3":
-                        row[7] = "PD"
+                    row[7] = reviewed_fm(row[12], row[7])
                 if facts(new)["rows"] != expected:
                     raise ValueError("Record CSV differs from the reviewed Python export")
             elif new.read_text() != old.read_text().replace("USAGE COMP_3.", "USAGE COMP-3."):
@@ -159,8 +201,8 @@ def compare_exports(candidate):
         for row in expected[1:]:
             # Apply the reviewed STAGE2-002 File Manager codes only.
             usage = row[header.index("USAGE")]
-            if usage in {"COMP_1", "COMP_2", "COMP_3"}:
-                row[header.index("FM Type")] = "PD" if usage == "COMP_3" else "FP"
+            fm = header.index("FM Type")
+            row[fm] = reviewed_fm(usage, row[fm])
         if facts(new)["rows"] != expected:
             raise ValueError("Decoded native field CSV differs from the reviewed Python export")
         print(f"Checked {len(header)} CSV columns across {len(expected) - 1} fields")
@@ -316,7 +358,23 @@ def portal_refresh(candidate):
                 raise ValueError("Cached ZIP content differs from clean output")
         (source / "Z.cbl").rename(base / "outside.cbl")
         compare("removed", 2)
-        print("Verified cold, warm, edited, failed, reordered, removed, archived and corrupt cache cases")
+        diagnostic = source / "diagnostic.cbl"
+        diagnostic.write_text("""       IDENTIFICATION DIVISION.
+       PROGRAM-ID. WARNINGSAMPLE.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           EXEC SQL SELECT COL INTO :MISSING FROM T END-EXEC
+           GOBACK.
+""", encoding="ascii")
+        for mode in ("uncached", "cold", "warm"):
+            flags = ["--no-cache"] if mode == "uncached" else ["--cache-dir", cache]
+            run = subprocess.run([*args, *flags, "-o", base / f"warning-{mode}"],
+                                 capture_output=True, text=True, check=True)
+            if run.stderr.count("unresolved or ambiguous SQL host :MISSING") != 1:
+                raise ValueError(f"{mode}: unresolved host diagnostic lost or repeated")
+            if mode == "warm" and "Portal cache: 3 reused," not in run.stderr:
+                raise ValueError("Diagnostic check missed the warm cache path")
+        print("Verified portal refresh, including diagnostic replay on warm hits")
 
 
 def portal_smoke(candidate):

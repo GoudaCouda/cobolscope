@@ -334,10 +334,11 @@ impl Symbols {
 }
 
 pub fn build(program: &ProgramAsg) -> Graph {
-    with_access(
-        program,
-        crate::references::resolve(program, true, false).by_routine,
-    )
+    let resolved = crate::references::resolve(program, true, false);
+    for warning in resolved.warnings {
+        eprintln!("{}: {warning}", program.program_id);
+    }
+    with_access(program, resolved.by_routine)
 }
 
 pub fn with_access(program: &ProgramAsg, mut access: crate::references::ByRoutine) -> Graph {

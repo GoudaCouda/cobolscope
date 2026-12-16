@@ -1,10 +1,12 @@
 use super::{file_manager_type, occurs, Field};
-use crate::references::{blocks, ids};
+use cobol_rs::asg::{
+    procedure_extractor::{resolved_blocks, Operation, ResolvedStatement},
+    statement_asg::OpenMode,
+};
 use cobol_rs::{
     asg::data_extractor::{extract_data_division, ExtractedDataDivision},
     ProgramAsg,
 };
-use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
     io::{self, Write},
@@ -109,93 +111,104 @@ impl<'a> Bindings<'a> {
         bindings
     }
 
-    fn observe(&mut self, node: &Value) {
-        match node {
-            Value::Array(items) => {
-                for item in items {
-                    self.observe(item)
-                }
-            }
-            Value::Object(map) => {
-                self.statement(node);
-                for value in map.values() {
-                    self.observe(value)
-                }
-            }
-            _ => (),
-        }
-    }
-
-    fn statement(&mut self, node: &Value) {
+    fn observe(&mut self, stmt: &ResolvedStatement, warnings: &mut Vec<String>) {
         use Direction::*;
-        let verb = node["type"].as_str().unwrap_or_default();
-        let sources = ids(&node["sourceFieldIds"]);
-        let targets = ids(&node["targetFieldIds"]);
-        match verb {
-            // OPEN and DELETE currently lack structured operands in cobol-rs.
-            "OPEN" | "DELETE" => {
-                let text = node["expression"]
-                    .as_str()
-                    .or_else(|| node["rawText"].as_str())
-                    .unwrap_or_default()
-                    .to_ascii_uppercase();
-                let mut mode = if verb == "DELETE" { Both } else { Unknown };
-                for token in text.split_ascii_whitespace().skip(1) {
-                    match token.trim_matches([',', '.', ';']) {
-                        "INPUT" => mode = Input,
-                        "OUTPUT" | "EXTEND" => mode = Output,
-                        "I-O" => mode = Both,
-                        name => {
-                            if let Some(&i) = self.files.get(name) {
-                                self.usage[i].direction.add(mode);
-                                if verb == "DELETE" {
-                                    break;
-                                }
-                            }
-                        }
+        let mut warn = |detail: &str| {
+            warnings.push(format!(
+                "{}:{}: {}: {detail}",
+                stmt.location.source_file.as_deref().unwrap_or("<unknown>"),
+                stmt.location.start_line,
+                stmt.verb
+            ))
+        };
+        let mut file_index = |name: Option<&str>| {
+            let index = name
+                .and_then(|n| self.files.get(&n.to_ascii_uppercase()))
+                .copied();
+            if index.is_none() {
+                warn(&format!("unresolved file {}", name.unwrap_or("<missing>")));
+            }
+            index
+        };
+        let sources = stmt.source_field_ids.iter().map(String::as_str);
+        let targets = stmt.target_field_ids.iter().map(String::as_str);
+        match &stmt.operation {
+            Operation::Open(files) => {
+                if files.is_empty() {
+                    warn("no resolved file operands");
+                    return;
+                }
+                for (mode, name) in files {
+                    if let Some(i) = file_index(Some(name)) {
+                        self.usage[i].direction.add(match mode {
+                            OpenMode::Input => Input,
+                            OpenMode::InputOutput => Both,
+                            OpenMode::Output | OpenMode::Extend => Output,
+                        });
                     }
                 }
             }
-            "READ" => {
-                let Some(&i) = node["file"]
-                    .as_str()
-                    .and_then(|s| self.files.get(&s.to_ascii_uppercase()))
-                else {
+            Operation::Delete { file } => {
+                if let Some(i) = file_index(file.as_deref()) {
+                    self.usage[i].direction.add(Both);
+                }
+            }
+            Operation::Read { file, into } => {
+                let Some(i) = file_index(file.as_deref()) else {
                     return;
                 };
                 self.usage[i].direction.add(Input);
-                if node["into"].is_string() {
-                    if let Some(&(buffer, _)) = targets.filter_map(|id| self.buffers.get(id)).next()
+                if let Some(name) = into {
+                    let Some(&(buffer, _)) = targets.filter_map(|id| self.buffers.get(id)).next()
+                    else {
+                        warn(&format!("unresolved INTO buffer {name}"));
+                        return;
+                    };
+                    let mut found = false;
+                    for &(_, root) in sources
+                        .filter_map(|id| self.records.get(id))
+                        .filter(|(file, _)| *file == i)
                     {
-                        for &(_, root) in sources
-                            .filter_map(|id| self.records.get(id))
-                            .filter(|(file, _)| *file == i)
-                        {
-                            self.usage[i].direct.push((root, buffer, "READ_INTO"));
-                        }
+                        self.usage[i].direct.push((root, buffer, "READ_INTO"));
+                        found = true;
+                    }
+                    if !found {
+                        warn("no file record resolved for READ INTO");
                     }
                 }
             }
-            "WRITE" | "REWRITE" => {
+            Operation::Write {
+                record,
+                from,
+                rewrite,
+            } => {
                 let Some(&(i, root)) = targets.filter_map(|id| self.records.get(id)).next() else {
+                    warn(&format!(
+                        "unresolved record {}",
+                        record.as_deref().unwrap_or("<missing>")
+                    ));
                     return;
                 };
-                let (mode, kind) = if verb == "WRITE" {
-                    (Output, "WRITE_FROM")
-                } else {
+                let (mode, kind) = if *rewrite {
                     (Both, "REWRITE_FROM")
+                } else {
+                    (Output, "WRITE_FROM")
                 };
                 self.usage[i].direction.add(mode);
-                if node["fromExpr"].is_string() {
+                if let Some(name) = from {
                     if let Some(&(buffer, _)) = sources.filter_map(|id| self.buffers.get(id)).next()
                     {
                         self.usage[i].direct.push((root, buffer, kind));
+                    } else {
+                        warn(&format!("no data item resolved for FROM {name}"));
                     }
                 }
             }
-            "MOVE" if node["isCorresponding"] != true && node["refModifications"].is_null() => {
+            Operation::Move {
+                reference_modified: false,
+            } if !stmt.corresponding => {
                 for src in sources {
-                    for dst in ids(&node["targetFieldIds"]) {
+                    for dst in targets.clone() {
                         if let Some(links) = &mut self.transfers {
                             links
                                 .entry(src.to_owned())
@@ -215,7 +228,8 @@ impl<'a> Bindings<'a> {
                     }
                 }
             }
-            _ => (),
+            Operation::Move { .. } | Operation::Call | Operation::Sql { .. } | Operation::Other => {
+            }
         }
     }
 
@@ -284,8 +298,14 @@ pub(super) fn write(
         return Ok(());
     }
     let mut bindings = Bindings::new(&data);
-    for block in blocks(&program.procedure, &data) {
-        bindings.observe(&block["statements"]);
+    let mut warnings = Vec::new();
+    for block in resolved_blocks(&program.procedure, &data) {
+        for stmt in &block.statements {
+            bindings.observe(stmt, &mut warnings);
+        }
+    }
+    for warning in warnings {
+        eprintln!("{warning}");
     }
     let layouts = bindings.layouts(&data);
     if cpy {

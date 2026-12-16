@@ -162,6 +162,10 @@ target/release/cobolscope tests/fixtures/TEST-GRAPH-EDGE-CASES.cbl --graph --gra
 
 For one program, `--dict` defaults to JSON. Choose `html` for a standalone interactive dictionary, `markdown` or `md` for a report, or `csv` for the full field table. The viewer's CSV download includes all rows matching the current filters. Import CSV as text to preserve identifiers, leading zeros and literal values that spreadsheets may interpret as formulas.
 
+Native JSON rows carry `parent_id`, `occurs` and `value`. A root has a null parent. The viewer computes tree guides and level-05 breaks. For declarations expanded from COPY or SQL INCLUDE, `copy_line` identifies the initiating directive in the main program, even through a wrapper. `source_file` and `start_line` identify the declaration in the member. Direct declarations have a null `copy_line`.
+
+Check CLI warnings when reviewing SQL references and file layouts. Unknown or ambiguous SQL hosts are reported and excluded from field links. Unresolved file and buffer operands can leave the file direction or record association unknown.
+
 Use `record-csv` (alias `record_csv`) for 1-based file layouts and associated buffers. The DSN column stays empty without JCL bindings. `copybook` reconstructs fixed-format declarations for those layouts and always retains filler storage. Both formats produce an empty file when the program has no file records. Review generated declarations before reuse, especially literal spelling, alignment and dependencies outside the selected layouts. A token too long for a fixed-format line stops the export and may leave a partial file.
 
 Excel workbooks include an overview and full dictionary, with record, overlay and I/O comparison sheets when applicable. A comparison describes byte layout. Check the source before inferring data flow. The exporter marks inferred pairs and skips ties.

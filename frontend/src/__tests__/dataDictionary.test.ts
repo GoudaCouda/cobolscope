@@ -33,7 +33,6 @@ describe("DataDictionaryView", () => {
       source_file: i === 2 ? "CUSTCPY.cpy" : "PGMA.cbl",
       copy_line: i === 2 ? 5 : 0,
       references: i === 1 ? ["MAIN-SEC > 1000-INIT"] : [],
-      tree_guides: i === 0 ? [] : ["elbow"],
       conditions_88: i === 1 ? [{ name: "VALID-FIELD", values: ["'Y'"] }] : [],
     }));
 
@@ -61,7 +60,10 @@ describe("DataDictionaryView", () => {
     view.mount(container, payload, srcLines.join("\n"), copybookSources);
 
     expect(document.getElementById("ndict-stats")?.textContent).toContain("300 fields");
-    expect(document.querySelectorAll(".tree-guide-col.elbow").length).toBeGreaterThan(0);
+    expect(document.querySelectorAll(".tree-guide-col.tee")).toHaveLength(249);
+    expect(document.querySelectorAll(".ndict-row-sec-break")).toHaveLength(248);
+    (document.querySelector("#ndict-tbody tr:last-child button") as HTMLButtonElement).click();
+    expect(document.querySelectorAll(".tree-guide-col.elbow")).toHaveLength(1);
     expect(document.querySelector(".ndict-cond88-block")?.textContent).toContain("88 VALID-FIELD");
     expect(document.querySelectorAll(".ndict-zone-gap").length).toBeGreaterThan(0);
     // Group row shows dash instead of GROUP, and parentheticals are stripped from Type pills
@@ -73,8 +75,7 @@ describe("DataDictionaryView", () => {
     expect((document.getElementById("ndict-export-xlsx") as HTMLButtonElement).hidden).toBe(false);
     expect((document.getElementById("ndict-export-cpy") as HTMLButtonElement).hidden).toBe(false);
     expect((document.getElementById("ndict-export-csv") as HTMLButtonElement).hidden).toBe(false);
-    // 250 rows + 1 "Show more" row
-    expect(document.querySelectorAll("#ndict-tbody tr").length).toBe(251);
+    expect(document.querySelectorAll("#ndict-tbody tr")).toHaveLength(300);
 
     // Filter by section
     const secSelect = document.getElementById("ndict-section") as HTMLSelectElement;

@@ -84,6 +84,7 @@ impl<'a> Cache<'a> {
                     e.source_file,
                     e.orig_start_line,
                     e.orig_end_line,
+                    e.include_line,
                 ),
             )
             .ok()?;
