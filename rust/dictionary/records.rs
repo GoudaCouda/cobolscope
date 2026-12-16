@@ -305,7 +305,7 @@ pub(super) fn write(
         }
     }
     for warning in warnings {
-        eprintln!("{warning}");
+        eprintln!("{}: {warning}", program.program_id);
     }
     let layouts = bindings.layouts(&data);
     if cpy {

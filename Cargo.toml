@@ -18,3 +18,9 @@ csv = "1.4"
 rust_xlsxwriter = "0.106"
 base64 = "0.22"
 blake3 = "1"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = 0
