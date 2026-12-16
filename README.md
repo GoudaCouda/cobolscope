@@ -168,19 +168,19 @@ Native JSON rows carry `parent_id`, `occurs` and `value`. A root has a null pare
 
 Check CLI warnings when reviewing SQL references and file layouts. Unknown or ambiguous SQL hosts are reported and excluded from field links. Unresolved file and buffer operands can leave the file direction or record association unknown.
 
-Use `record-csv` (alias `record_csv`) for 1-based file layouts and associated buffers. The DSN column stays empty without JCL bindings. `copybook` reconstructs fixed-format declarations for those layouts and always retains filler storage. Both formats produce an empty file when the program has no file records. Review generated declarations before reuse, especially literal spelling, alignment and dependencies outside the selected layouts. A token too long for a fixed-format line stops the export and may leave a partial file.
+Use `record-csv` (alias `record_csv`) for 1-based file layouts and associated buffers. Pass one or more `-J, --jcl <PATH>` files or directories with `--dict` (or place `.jcl`/`.job` files in a `--portal` root) to populate the `DSN` column in `record-csv` and Excel `Overview` sheets from matching JCL `EXEC PGM=` + `DD` statements; without JCL bindings, `DSN` stays empty. `copybook` reconstructs fixed-format declarations for those layouts and always retains filler storage. Both formats produce an empty file when the program has no file records. Review generated declarations before reuse, especially literal spelling, alignment and dependencies outside the selected layouts. A token too long for a fixed-format line stops the export and may leave a partial file.
 
 Excel workbooks include an overview, full dictionary, and per-record layout sheets (with `REDEFINES` overlays inline in COBOL declaration order, shaded and filterable via the `REDEFINES` column, plus I/O comparison sheets when applicable). A comparison describes byte layout. Check the source before inferring data flow. The exporter marks inferred pairs and skips ties.
 
 Add `--include-xlsx` to `--portal` (including `--zip`) or `--dict --dict-format html` to enable offline Excel downloads. Each program embeds its complete generated workbook, so leave this option off for smaller portals. Browser filters apply to CSV. Excel reflects the original generation options, including `--hide-fillers`.
 
-Single-program `--graph` defaults to JSON. The DOT export preserves structural transfer sites, including repeated edges and unresolved targets. To render SVG with an existing Graphviz installation, run `dot -Tsvg routines.dot -o routines.svg`.
+Single-program `--graph` defaults to JSON (and supports `.jcl`/`.job` inputs for parsed `JclJob` model JSON). The DOT export for COBOL programs preserves structural transfer sites, including repeated edges and unresolved targets. To render SVG with an existing Graphviz installation, run `dot -Tsvg routines.dot -o routines.svg`.
 
 Pass `-r, --rules <FILE>` with `--graph` or `--portal --graph` to load a declarative YAML rules file (`runtime_modules`, `paragraph_names.strict`/patterns, `statement_rules.syntax_primitives`, and per-program `programs.<ID>` overrides). Without `--rules`, native graph analysis keeps its conservative built-in termination rules. Changing `--rules` invalidates affected portal cache entries automatically.
 
 ### 1. Repository-Level Batch Processing (Recommended)
 
-Run CobolScope with `--graph` and `--dict` on a folder of COBOL programs, copybooks, and JCL streams to generate a standalone interactive **HTML documentation portal**:
+Run CobolScope with `--graph` and `--dict` on a folder of COBOL programs, copybooks, and JCL streams to generate a standalone interactive **HTML documentation portal** (with interactive Job -> Step -> Dataset JCL pipelines, `jcl_invocations` links on invoked programs, and shared `copybook_usage` entries in `manifest.json`):
 
 ```bash
 # Full build with interactive call graphs, data dictionaries, and web portal

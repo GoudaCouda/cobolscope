@@ -491,7 +491,7 @@ fn overview(book: &mut Workbook, id: &str, records: &[Record<'_>], styles: &Styl
                 T(&l.source_label()),
                 N(len),
                 T(&mismatch),
-                T(""),
+                T(&l.dsn),
                 T(&rec.tab),
             ],
             if mismatch.is_empty() {
@@ -792,6 +792,7 @@ fn workbook(
     program: &ProgramAsg,
     resolved: &Resolved,
     rows: &[Row<'_>],
+    jobs: &[crate::jcl::JclJob],
     warnings: &mut Vec<String>,
 ) -> Result<Workbook> {
     let mut book = Workbook::new();
@@ -806,7 +807,8 @@ fn workbook(
         bindings.observe(statements, warnings);
     }
     let transfers = bindings.transfers.take().unwrap_or_default();
-    let layouts = bindings.layouts(data);
+    let dsns = crate::jcl::program_dsns(program, jobs);
+    let layouts = bindings.layouts(data, &dsns);
     let records = records(&layouts, rows);
     overview(&mut book, &program.program_id, &records, &styles)?;
     comparison::write(&mut book, &records, &transfers, &styles)?;
@@ -820,9 +822,10 @@ pub(in crate::dictionary) fn write(
     program: &ProgramAsg,
     resolved: &Resolved,
     rows: &[Row<'_>],
+    jobs: &[crate::jcl::JclJob],
     warnings: &mut Vec<String>,
 ) -> io::Result<()> {
-    workbook(program, resolved, rows, warnings)
+    workbook(program, resolved, rows, jobs, warnings)
         .and_then(|mut w| w.save_to_writer(out))
         .map_err(io::Error::other)
 }

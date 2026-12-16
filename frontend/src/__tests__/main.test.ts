@@ -77,6 +77,29 @@ describe("Portal bootstrap (main.ts)", () => {
     expect(msgContainer.style.display).toBe("flex");
   });
 
+  it("opens JCL-only portals cleanly without showing No Programs Found", () => {
+    setupPortalDom({
+      programs: [],
+      jobs: [{ job_name: "NIGHTLY", artifacts: {} }],
+    });
+    bootstrapPortal();
+    expect(document.getElementById("btn-scope-jobs")?.classList.contains("active")).toBe(true);
+    expect(document.getElementById("message-title")?.textContent).not.toBe("No Programs Found");
+
+    window.location.hash = "";
+    setupPortalDom({
+      programs: [],
+      jobs: [
+        { job_name: "JOB1", artifacts: {} },
+        { job_name: "JOB2", artifacts: {} },
+      ],
+    });
+    bootstrapPortal();
+    expect(document.getElementById("btn-scope-jobs")?.classList.contains("active")).toBe(true);
+    expect((document.getElementById("blank-state-container") as HTMLElement).style.display).toBe("flex");
+    expect((document.getElementById("message-container") as HTMLElement).style.display).toBe("none");
+  });
+
   it("starts in blank state when multiple programs exist and no hash is set", () => {
     setupPortalDom({
       programs: [

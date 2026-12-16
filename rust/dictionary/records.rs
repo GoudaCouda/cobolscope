@@ -48,6 +48,7 @@ struct Layout<'a> {
     root: &'a Field,
     source: &'static str,
     siblings: &'a [Field],
+    dsn: String,
 }
 impl<'a> Layout<'a> {
     fn source_label(&self) -> String {
@@ -233,9 +234,17 @@ impl<'a> Bindings<'a> {
         }
     }
 
-    fn layouts(self, data: &'a ExtractedDataDivision) -> Vec<Layout<'a>> {
+    fn layouts(
+        self,
+        data: &'a ExtractedDataDivision,
+        dsns: &HashMap<String, String>,
+    ) -> Vec<Layout<'a>> {
         let mut result = Vec::new();
         for ((file, _, roots), usage) in data.file_section.iter().zip(self.usage) {
+            let dsn = dsns
+                .get(&file.to_ascii_uppercase())
+                .cloned()
+                .unwrap_or_default();
             let direction = usage.direction;
             let mut seen = HashSet::new();
             let mut hidden = HashSet::new();
@@ -265,6 +274,7 @@ impl<'a> Bindings<'a> {
                     root,
                     source,
                     siblings,
+                    dsn: dsn.clone(),
                 });
             }
             for root in roots {
@@ -278,6 +288,7 @@ impl<'a> Bindings<'a> {
                     root,
                     source: "FD_RECORD",
                     siblings: roots,
+                    dsn: dsn.clone(),
                 });
             }
             result.extend(associated);
@@ -291,6 +302,7 @@ pub(super) fn write(
     program: &ProgramAsg,
     hide: bool,
     cpy: bool,
+    jobs: &[crate::jcl::JclJob],
     out: impl Write,
 ) -> io::Result<()> {
     let data = extract_data_division(&program.data, &program.source_map.primary_source_file);
@@ -307,7 +319,8 @@ pub(super) fn write(
     for warning in warnings {
         eprintln!("{}: {warning}", program.program_id);
     }
-    let layouts = bindings.layouts(&data);
+    let dsns = crate::jcl::program_dsns(program, jobs);
+    let layouts = bindings.layouts(&data, &dsns);
     if cpy {
         copybook::write(out, &program.program_id, &layouts)
     } else {
@@ -379,7 +392,7 @@ fn csv(out: impl Write, layouts: &[Layout<'_>], hide: bool) -> io::Result<()> {
                     f.redefines.as_deref().unwrap_or_default(),
                     &occurs(f),
                     &conditions,
-                    "",
+                    &l.dsn,
                 ])?;
             }
         }

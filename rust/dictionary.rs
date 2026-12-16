@@ -195,6 +195,7 @@ impl<'a> Layout<'a> {
     }
 }
 
+#[cfg(test)]
 pub fn write(
     program: &ProgramAsg,
     source: &str,
@@ -204,21 +205,45 @@ pub fn write(
     dirs: &[std::path::PathBuf],
     out: impl Write + Send,
 ) -> std::io::Result<()> {
+    write_with_jobs(
+        program,
+        source,
+        hide_fillers,
+        format,
+        include_xlsx,
+        dirs,
+        &[],
+        out,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn write_with_jobs(
+    program: &ProgramAsg,
+    source: &str,
+    hide_fillers: bool,
+    format: crate::DictionaryFormat,
+    include_xlsx: bool,
+    dirs: &[std::path::PathBuf],
+    jobs: &[crate::jcl::JclJob],
+    out: impl Write + Send,
+) -> std::io::Result<()> {
     use crate::DictionaryFormat::*;
     if matches!(format, RecordCsv | Copybook) {
-        return records::write(program, hide_fillers, matches!(format, Copybook), out);
+        return records::write(program, hide_fillers, matches!(format, Copybook), jobs, out);
     }
     let mut resolved = references::resolve(program, false, include_xlsx || matches!(format, Xlsx));
     let mut warnings = std::mem::take(&mut resolved.warnings);
-    let result = with_dictionary(
+    let result = with_dictionary_and_jobs(
         program,
         hide_fillers,
         include_xlsx,
         &resolved,
+        jobs,
         &mut warnings,
         |dict, ws_bytes, warnings| match format {
             RecordCsv | Copybook => unreachable!(),
-            Xlsx => records::xlsx::write(out, program, &resolved, &dict.fields, warnings),
+            Xlsx => records::xlsx::write(out, program, &resolved, &dict.fields, jobs, warnings),
             Csv => export::csv(out, &dict.fields),
             Markdown => export::markdown(out, program, &dict.fields, ws_bytes),
             Json => Ok(serde_json::to_writer_pretty(out, dict)?),
@@ -231,11 +256,12 @@ pub fn write(
     result
 }
 
-pub fn with_dictionary(
+pub fn with_dictionary_and_jobs(
     program: &ProgramAsg,
     hide_fillers: bool,
     include_xlsx: bool,
     resolved: &references::Resolved,
+    jobs: &[crate::jcl::JclJob],
     warnings: &mut Vec<String>,
     render: impl FnOnce(&Dictionary<'_>, i64, &mut Vec<String>) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
@@ -270,6 +296,7 @@ pub fn with_dictionary(
             program,
             resolved,
             &layout.dictionary.fields,
+            jobs,
             warnings,
         )?;
         layout.dictionary.xlsx_base64 = Some(STANDARD.encode(bytes));

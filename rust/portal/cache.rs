@@ -27,7 +27,11 @@ pub(super) struct Slot {
 }
 
 impl<'a> Cache<'a> {
-    pub fn open(dir: &'a Path, options: &Options<'_>) -> io::Result<Self> {
+    pub fn open(
+        dir: &'a Path,
+        options: &Options<'_>,
+        jcl_digest: Option<[u8; 32]>,
+    ) -> io::Result<Self> {
         fs::create_dir_all(dir)?;
         // The executable covers the parser revision, compiled features and renderer.
         let mut build = Hasher::new();
@@ -41,6 +45,7 @@ impl<'a> Cache<'a> {
                 options.parser.ignore_syntax_errors,
                 format!("{:?}", options.parser.format),
                 options.rules.map(|r| r.fingerprint().as_slice()),
+                jcl_digest.as_ref().map(|d| d.as_slice()),
             ),
         )?;
         Ok(Self {

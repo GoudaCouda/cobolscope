@@ -2,6 +2,7 @@
 mod dictionary;
 mod graph;
 mod html;
+mod jcl;
 mod portal;
 mod references;
 mod rules;
@@ -97,6 +98,9 @@ struct Cli {
     /// Path to declarative YAML rules file governing terminal/abend graph analysis.
     #[arg(short = 'r', long, requires = "graph", conflicts_with = "dict")]
     rules: Option<PathBuf>,
+    /// JCL file or directory for dataset (DSN) bindings in record exports and portals (repeatable).
+    #[arg(short = 'J', long = "jcl", value_name = "PATH")]
+    jcl_paths: Vec<PathBuf>,
 }
 
 fn file_url(path: &Path) -> String {
@@ -146,6 +150,7 @@ fn run(cli: Cli) -> Result<(), String> {
                 clear_cache: cli.clear_cache,
                 prune_cache: cli.prune_cache,
                 rules: loaded_rules.as_ref(),
+                jcl_paths: &cli.jcl_paths,
             },
         )
         .map_err(|e| format!("{}: {e}", cli.output.display()))?;
@@ -160,6 +165,31 @@ fn run(cli: Cli) -> Result<(), String> {
         }
         return Ok(());
     }
+    let output_error = |e: std::io::Error| format!("{}: {e}", cli.output.display());
+    if cli.graph && jcl::is_jcl_file(&cli.source) {
+        if !matches!(cli.graph_format, GraphFormat::Json) {
+            return Err("JCL --graph export supports JSON format only".into());
+        }
+        let job =
+            jcl::parse_file(&cli.source).map_err(|e| format!("{}: {e}", cli.source.display()))?;
+        let mut out = BufWriter::new(fs::File::create_new(&cli.output).map_err(output_error)?);
+        serde_json::to_writer_pretty(&mut out, &job)
+            .map_err(std::io::Error::from)
+            .map_err(output_error)?;
+        out.flush().map_err(output_error)?;
+        let abs = std::path::absolute(&cli.output).unwrap_or_else(|_| cli.output.clone());
+        println!("JCL graph written ({}) -> {}", job.job_name, abs.display());
+        return Ok(());
+    }
+    let jcl_jobs: Vec<jcl::JclJob> = if cli.jcl_paths.is_empty() {
+        Vec::new()
+    } else {
+        jcl::collect_jobs(&cli.jcl_paths)
+            .map_err(|e| format!("JCL load failed: {e}"))?
+            .into_iter()
+            .map(|(_, _, job)| job)
+            .collect()
+    };
     let program = analyze_file(&cli.source, &options)
         .map_err(|e| format!("{}: {e}", cli.source.display()))?;
     let source = if cli.graph {
@@ -170,16 +200,16 @@ fn run(cli: Cli) -> Result<(), String> {
                 .map_err(|e| format!("{}: {e}", cli.source.display()))?,
         )
     };
-    let output_error = |e: std::io::Error| format!("{}: {e}", cli.output.display());
     let mut out = BufWriter::new(fs::File::create_new(&cli.output).map_err(output_error)?);
     if let Some(source) = source {
-        dictionary::write(
+        dictionary::write_with_jobs(
             &program,
             &source,
             cli.hide_fillers,
             cli.dict_format,
             cli.include_xlsx,
             &options.copybook_dirs,
+            &jcl_jobs,
             &mut out,
         )
         .map_err(|e| format!("{}: {e}", cli.output.display()))?;
@@ -374,6 +404,62 @@ fn rules_flag_accepts_graph_and_portal_and_rejects_dict() {
         "out"
     ])
     .is_err());
+}
+
+#[test]
+fn jcl_flag_parses_multiple_paths_and_rejects_dot_on_jcl_graph() {
+    let parsed = Cli::try_parse_from([
+        "cobolscope",
+        "in.cbl",
+        "--dict",
+        "--dict-format",
+        "xlsx",
+        "-J",
+        "a.jcl",
+        "--jcl",
+        "jobs/",
+        "-o",
+        "out.xlsx",
+    ])
+    .unwrap();
+    assert_eq!(
+        parsed.jcl_paths,
+        vec![PathBuf::from("a.jcl"), PathBuf::from("jobs/")]
+    );
+    let dir = tempfile_dir("jcl-dot-reject");
+    let jcl_file = dir.join("job.jcl");
+    fs::write(&jcl_file, "//TEST JOB\n//S1 EXEC PGM=IEFBR14\n").unwrap();
+    let jcl_dot = Cli::try_parse_from([
+        "cobolscope",
+        jcl_file.to_str().unwrap(),
+        "--graph",
+        "--graph-format",
+        "dot",
+        "-o",
+        dir.join("out.dot").to_str().unwrap(),
+    ])
+    .unwrap();
+    let err = run(jcl_dot).unwrap_err();
+    let _ = fs::remove_dir_all(&dir);
+    assert!(err.contains("JSON format only"), "unexpected error: {err}");
+}
+
+#[cfg(test)]
+fn tempfile_dir(prefix: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "cobolscope-{prefix}-{}-{}",
+        std::process::id(),
+        file_url_nonce()
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[cfg(test)]
+fn file_url_nonce() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos())
 }
 
 #[test]

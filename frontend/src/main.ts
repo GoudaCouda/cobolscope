@@ -599,6 +599,14 @@ export function bootstrapPortal(): void {
   ) {
     store.selectProgram(st.programs[0].program_id);
     sidebar.collapse();
+  } else if (st.programs.length === 0 && st.jobs.length > 0) {
+    store.switchScope("jobs");
+    if (st.jobs.length === 1) {
+      store.selectJob(st.jobs[0].job_name);
+      sidebar.collapse();
+    } else {
+      showBlankState();
+    }
   } else if (st.programs.length > 0) {
     showBlankState();
   } else {

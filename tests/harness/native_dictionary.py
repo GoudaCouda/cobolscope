@@ -569,6 +569,127 @@ def rules_cli(candidate):
         print("Verified --rules graph semantics, cache invalidation and fail-fast errors")
 
 
+def jcl_differential(candidate):
+    """Compare native JclJob output field-for-field against Python JclParser on all JCL fixtures."""
+    from cobolscope.parser.jcl_parser import parse_jcl_file
+
+    jcl_dir = FIXTURES / "jcl"
+    fixtures = sorted(jcl_dir.glob("*.jcl"))
+    if len(fixtures) < 4:
+        raise ValueError(f"Expected >= 4 JCL fixtures in {jcl_dir}")
+    with TemporaryDirectory() as folder:
+        base = Path(folder)
+        for fixture in fixtures:
+            out = base / f"{fixture.stem}.json"
+            subprocess.run([candidate, fixture, "--graph", "-o", out], check=True, capture_output=True)
+            native = json.loads(out.read_bytes())
+            py = parse_jcl_file(fixture).to_dict()
+            for key in ("job_name", "job_card", "joblib", "comments", "source_file"):
+                if native.get(key) != py.get(key, [] if key in ("joblib", "comments") else {} if key == "job_card" else None):
+                    raise ValueError(f"{fixture.name} {key} mismatch: native={native.get(key)} python={py.get(key)}")
+            py_steps = py.get("steps", [])
+            if len(native["steps"]) != len(py_steps):
+                raise ValueError(f"{fixture.name} step count mismatch")
+            for ns, ps in zip(native["steps"], py_steps):
+                for key in ("name", "step_type", "target", "proc_name", "actual_program", "db2_plan", "parm", "cond", "steplib", "comments"):
+                    expected = ps.get(key, [] if key in ("steplib", "comments") else None)
+                    if ns.get(key) != expected:
+                        raise ValueError(f"{fixture.name} step {ps.get('name')} {key} mismatch: native={ns.get(key)} python={expected}")
+                py_dds = ps.get("dd_statements", [])
+                if len(ns["dd_statements"]) != len(py_dds):
+                    raise ValueError(f"{fixture.name} step {ps.get('name')} DD count mismatch")
+                for nd, pd in zip(ns["dd_statements"], py_dds):
+                    for key in ("dd_name", "dsn", "base_dsn", "gdg_generation", "disp", "io_type", "is_temporary", "unit", "space", "sysout", "sysin_data", "is_concatenation"):
+                        default = [] if key == "disp" else False if key in ("is_temporary", "is_concatenation") else None
+                        expected = pd.get(key, default)
+                        if nd.get(key) != expected:
+                            raise ValueError(f"{fixture.name} {ps.get('name')}.{pd.get('dd_name')} {key} mismatch: native={nd.get(key)} python={expected}")
+    print(f"Verified exact JCL differential parity across {len(fixtures)} multi-step fixtures")
+
+
+def jcl_portal_and_dsn(candidate):
+    """Verify end-to-end JCL discovery in portals, manifest jcl_invocations, and DSN bindings in record-csv/xlsx."""
+    with TemporaryDirectory() as folder:
+        base = Path(folder)
+        src = base / "src"
+        src.mkdir()
+        cbl = src / "ACCTREP.cbl"
+        cbl.write_text(
+            "       IDENTIFICATION DIVISION.\n"
+            "       PROGRAM-ID. ACCTREP.\n"
+            "       ENVIRONMENT DIVISION.\n"
+            "       INPUT-OUTPUT SECTION.\n"
+            "       FILE-CONTROL.\n"
+            "           SELECT CUST-IN ASSIGN TO UT-S-CUSTIN.\n"
+            "           SELECT REP-OUT ASSIGN TO REPOUT.\n"
+            "       DATA DIVISION.\n"
+            "       FILE SECTION.\n"
+            "       FD  CUST-IN.\n"
+            "       01  CUST-REC PIC X(25).\n"
+            "       FD  REP-OUT.\n"
+            "       01  REP-REC PIC X(80).\n"
+            "       PROCEDURE DIVISION.\n"
+            "       MAIN-PARA.\n"
+            "           OPEN INPUT CUST-IN OUTPUT REP-OUT\n"
+            "           READ CUST-IN\n"
+            "           WRITE REP-REC\n"
+            "           CLOSE CUST-IN REP-OUT\n"
+            "           GOBACK.\n",
+            encoding="ascii",
+        )
+        jcl = src / "NIGHTLY.jcl"
+        jcl.write_text(
+            "//NIGHTLY  JOB (ACCT999),'NIGHTLY',CLASS=A,MSGCLASS=X,NOTIFY=OPER1\n"
+            "//STEP01   EXEC PGM=ACCTREP\n"
+            "//CUSTIN   DD DSN=BANK.PROD.CUSTOMER.MASTER,DISP=SHR\n"
+            "//REPOUT   DD DSN=BANK.DAILY.REPORT,DISP=(NEW,CATLG,DELETE)\n",
+            encoding="ascii",
+        )
+        rec_csv = base / "records.csv"
+        subprocess.run([candidate, cbl, "--dict", "--dict-format", "record-csv", "--jcl", jcl, "-o", rec_csv], check=True)
+        rows = facts(rec_csv)["rows"]
+        dsn_col = rows[0].index("DSN")
+        observed_dsns = {row[dsn_col] for row in rows[1:]}
+        if observed_dsns != {"BANK.PROD.CUSTOMER.MASTER", "BANK.DAILY.REPORT"}:
+            raise ValueError(f"Unexpected record-csv DSNs: {observed_dsns}")
+
+        wb = base / "records.xlsx"
+        subprocess.run([candidate, cbl, "--dict", "--dict-format", "xlsx", "--jcl", jcl, "-o", wb], check=True)
+        overview = workbook_cells(wb)["Overview"]
+        if ("inlineStr", "BANK.PROD.CUSTOMER.MASTER") not in overview.values() or ("inlineStr", "BANK.DAILY.REPORT") not in overview.values():
+            raise ValueError(f"Missing DSN in XLSX Overview: {overview}")
+
+        site = base / "portal"
+        cache_dir = base / "cache"
+        overlap_jcl = src / ".." / "src" / "NIGHTLY.jcl"
+        subprocess.run(
+            [candidate, src, "--portal", "--graph", "--include-xlsx", "--cache-dir", cache_dir, "-J", overlap_jcl, "--jobs", "2", "-v", "-o", site],
+            check=True,
+        )
+        manifest = json.loads((site / "manifest.json").read_bytes())
+        if len(manifest["jobs"]) != 1 or manifest["jobs"][0]["job_name"] != "NIGHTLY":
+            raise ValueError(f"Unexpected jobs manifest: {manifest['jobs']}")
+        if manifest["programs"][0]["jcl_invocations"] != [{"job_name": "NIGHTLY", "step_name": "STEP01"}]:
+            raise ValueError(f"Unexpected jcl_invocations: {manifest['programs'][0]}")
+        if 'id="btn-scope-jobs"' not in (site / "index.html").read_text(encoding="utf-8"):
+            raise ValueError("Missing JCL Jobs scope selector in portal index.html")
+        job_js = (site / manifest["jobs"][0]["artifacts"]["unit_data"]).read_text(encoding="utf-8")
+        if "BANK.PROD.CUSTOMER.MASTER" not in job_js or "BANK.DAILY.REPORT" not in job_js:
+            raise ValueError("Job unit payload missing DSNs")
+
+        # Separate OS process with multi-key JOB card must hit warm cache under --include-xlsx.
+        warm_site = base / "portal-warm"
+        warm = subprocess.run(
+            [candidate, src, "--portal", "--graph", "--include-xlsx", "--cache-dir", cache_dir, "-v", "-o", warm_site],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        if "1 reused" not in warm.stderr:
+            raise ValueError(f"Expected warm cache hit with multi-key JOB card + --include-xlsx, got stderr: {warm.stderr!r}")
+        print("Verified JCL portal units, manifest invocations, warm cache reuse, and record-csv/xlsx DSN bindings")
+
+
 if __name__ == "__main__":
     for directory, include, names in CASES:
         for name in names.split():
@@ -580,3 +701,5 @@ if __name__ == "__main__":
     portal_parallel(Path(sys.argv[1]).resolve())
     portal_ops(Path(sys.argv[1]).resolve())
     rules_cli(Path(sys.argv[1]).resolve())
+    jcl_differential(Path(sys.argv[1]).resolve())
+    jcl_portal_and_dsn(Path(sys.argv[1]).resolve())

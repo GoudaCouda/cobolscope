@@ -173,6 +173,7 @@ pub struct Options<'a> {
     pub clear_cache: bool,
     pub prune_cache: bool,
     pub rules: Option<&'a crate::rules::Rules>,
+    pub jcl_paths: &'a [PathBuf],
 }
 
 // Keep roster facts separate from the per-run ordinal, URLs and portfolio bindings.
@@ -183,6 +184,8 @@ struct Summary {
     statements: Option<usize>,
     has_graph: bool,
     callees: BTreeSet<String>,
+    #[serde(default)]
+    copybooks: BTreeSet<String>,
     warnings: Vec<String>,
 }
 
@@ -210,6 +213,7 @@ fn render(
     program: &ProgramAsg,
     source: &str,
     options: &Options<'_>,
+    jcl_jobs: &[crate::jcl::JclJob],
     copybook_warnings: Option<&mut Vec<String>>,
 ) -> io::Result<Summary> {
     let mut resolved = crate::references::resolve(program, options.graphs, options.include_xlsx);
@@ -221,11 +225,12 @@ fn render(
         )
     });
     let mut warnings = std::mem::take(&mut resolved.warnings);
-    dictionary::with_dictionary(
+    dictionary::with_dictionary_and_jobs(
         program,
         options.hide_fillers,
         options.include_xlsx,
         &resolved,
+        jcl_jobs,
         &mut warnings,
         |dict, bytes, _| {
             write_unit(
@@ -252,6 +257,14 @@ fn render(
             .iter()
             .flat_map(|g| &g.nodes)
             .flat_map(|n| n.external_calls.iter().cloned())
+            .collect(),
+        copybooks: program
+            .source_map
+            .entries
+            .iter()
+            .map(|e| e.source_file.as_str())
+            .filter(|&name| name != program.source_map.primary_source_file && !name.is_empty())
+            .map(str::to_owned)
             .collect(),
     })
 }
@@ -281,6 +294,7 @@ fn build_unit(
     path: &Path,
     relative: &Path,
     options: &Options<'_>,
+    jcl_jobs: &[crate::jcl::JclJob],
     cache: Option<&cache::Cache<'_>>,
 ) -> UnitOutcome {
     let mut stderr_warnings = Vec::new();
@@ -315,6 +329,7 @@ fn build_unit(
         &program,
         &source,
         options,
+        jcl_jobs,
         Some(&mut stderr_warnings),
     ) {
         Ok(summary) => summary,
@@ -442,17 +457,37 @@ pub fn generate(input: &Path, output: &Path, options: Options<'_>) -> io::Result
     let started = Instant::now();
     let mut paths = Vec::new();
     discover(input, &mut paths)?;
-    if paths.is_empty() {
+    let mut jcl_roots = vec![input.to_path_buf()];
+    jcl_roots.extend_from_slice(options.jcl_paths);
+    let parsed_jcl = crate::jcl::collect_jobs(&jcl_roots)?;
+    if paths.is_empty() && parsed_jcl.is_empty() {
         return Err(io::Error::other(format!(
-            "no COBOL programs in {}",
+            "no COBOL programs or JCL jobs in {}",
             input.display()
         )));
     }
+    let mut seen_jobs: HashMap<String, &Path> = HashMap::new();
+    for (jcl_path, _, job) in &parsed_jcl {
+        let key = job.job_name.to_ascii_uppercase();
+        if let Some(prev) = seen_jobs.insert(key, jcl_path) {
+            return Err(io::Error::other(format!(
+                "duplicate JCL job name {} in {} and {}",
+                job.job_name,
+                prev.display(),
+                jcl_path.display()
+            )));
+        }
+    }
     paths.sort();
     let total = paths.len();
+    let jcl_jobs: Vec<crate::jcl::JclJob> = parsed_jcl.iter().map(|(_, _, j)| j.clone()).collect();
+    let jcl_digest = (options.include_xlsx && !jcl_jobs.is_empty())
+        .then(|| serde_json::to_vec(&jcl_jobs).map(|b| *blake3::hash(&b).as_bytes()))
+        .transpose()?;
+    let invocations = crate::jcl::program_invocations(&jcl_jobs);
     let cache = options
         .cache_dir
-        .map(|dir| cache::Cache::open(dir, &options))
+        .map(|dir| cache::Cache::open(dir, &options, jcl_digest))
         .transpose()?;
     let mut hits = 0;
     let mut active_slots = HashSet::new();
@@ -469,6 +504,14 @@ pub fn generate(input: &Path, output: &Path, options: Options<'_>) -> io::Result
     let mut seen = HashMap::new();
     let mut failures = 0;
     let mut bindings = Vec::new();
+    let mut copybook_usage: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut commit = CommitState {
+        seen: &mut seen,
+        bindings: &mut bindings,
+        copybook_usage: &mut copybook_usage,
+        programs: &mut programs,
+        invocations: &invocations,
+    };
     if options.jobs > 1 && paths.len() > 1 {
         let workers = options.jobs.min(paths.len());
         let window = workers.saturating_mul(2);
@@ -479,7 +522,7 @@ pub fn generate(input: &Path, output: &Path, options: Options<'_>) -> io::Result
             |i| {
                 let path = &paths[i];
                 let relative = path.strip_prefix(input).unwrap_or(path);
-                build_unit(path, relative, &options, cache.as_ref())
+                build_unit(path, relative, &options, &jcl_jobs, cache.as_ref())
             },
             |i, outcome| {
                 let path = &paths[i];
@@ -526,7 +569,13 @@ pub fn generate(input: &Path, output: &Path, options: Options<'_>) -> io::Result
                         for warning in stderr_warnings {
                             eprintln!("{warning}");
                         }
-                        record_failure(&mut failures, &mut seen, &mut programs, relative, error)?;
+                        record_failure(
+                            &mut failures,
+                            commit.seen,
+                            commit.programs,
+                            relative,
+                            error,
+                        )?;
                         if options.verbose {
                             let id = relative.to_string_lossy();
                             eprintln!("{}", format_progress(i, total, "failed", &id, relative));
@@ -541,14 +590,7 @@ pub fn generate(input: &Path, output: &Path, options: Options<'_>) -> io::Result
                         format_progress(i, total, status, &summary.id, relative)
                     );
                 }
-                record_summary(
-                    &mut seen,
-                    &mut bindings,
-                    &mut programs,
-                    relative,
-                    &url,
-                    summary,
-                )
+                record_summary(&mut commit, relative, &url, summary)
             },
         )?;
     } else {
@@ -557,64 +599,91 @@ pub fn generate(input: &Path, output: &Path, options: Options<'_>) -> io::Result
             let url = format!("data/{i}.js");
             let prepare = || cache.as_ref().and_then(|c| c.prepare(path, options.parser));
             let slot = prepare();
-            let (summary, status) = if let Some((summary, script)) =
-                slot.as_ref().and_then(cache::Slot::read)
-            {
-                hits += 1;
-                if let Some(slot) = &slot {
-                    active_slots.insert(slot.path().to_path_buf());
-                }
-                output.bytes(&url, &script)?;
-                (summary, "reused")
-            } else {
-                let program = match analyze_file(path, options.parser) {
-                    Ok(program) => program,
-                    Err(error) => {
-                        record_failure(&mut failures, &mut seen, &mut programs, relative, error)?;
-                        if options.verbose {
-                            let id = relative.to_string_lossy();
-                            eprintln!("{}", format_progress(i, total, "failed", &id, relative));
-                        }
-                        continue;
+            let (summary, status) =
+                if let Some((summary, script)) = slot.as_ref().and_then(cache::Slot::read) {
+                    hits += 1;
+                    if let Some(slot) = &slot {
+                        active_slots.insert(slot.path().to_path_buf());
                     }
-                };
-                let source = fs::read_to_string(path)?;
-                let summary = if let Some(slot) = slot {
-                    let mut script = Vec::new();
-                    let summary = render(&mut script, &program, &source, &options, None)?;
                     output.bytes(&url, &script)?;
-                    // Never persist a result if inputs changed while the parser ran.
-                    if prepare().as_ref() != Some(&slot) {
-                        return Err(io::Error::other(format!(
-                            "{}: inputs changed during generation, rerun with stable sources",
-                            relative.display()
-                        )));
-                    }
-                    active_slots.insert(slot.path().to_path_buf());
-                    if let Err(e) = slot.store(&summary, &script) {
-                        eprintln!("{}: cache write failed: {e}", relative.display());
-                    }
-                    summary
+                    (summary, "reused")
                 } else {
-                    output.file(&url, |out| render(out, &program, &source, &options, None))?
+                    let program = match analyze_file(path, options.parser) {
+                        Ok(program) => program,
+                        Err(error) => {
+                            record_failure(
+                                &mut failures,
+                                commit.seen,
+                                commit.programs,
+                                relative,
+                                error,
+                            )?;
+                            if options.verbose {
+                                let id = relative.to_string_lossy();
+                                eprintln!("{}", format_progress(i, total, "failed", &id, relative));
+                            }
+                            continue;
+                        }
+                    };
+                    let source = fs::read_to_string(path)?;
+                    let summary = if let Some(slot) = slot {
+                        let mut script = Vec::new();
+                        let summary =
+                            render(&mut script, &program, &source, &options, &jcl_jobs, None)?;
+                        output.bytes(&url, &script)?;
+                        // Never persist a result if inputs changed while the parser ran.
+                        if prepare().as_ref() != Some(&slot) {
+                            return Err(io::Error::other(format!(
+                                "{}: inputs changed during generation, rerun with stable sources",
+                                relative.display()
+                            )));
+                        }
+                        active_slots.insert(slot.path().to_path_buf());
+                        if let Err(e) = slot.store(&summary, &script) {
+                            eprintln!("{}: cache write failed: {e}", relative.display());
+                        }
+                        summary
+                    } else {
+                        output.file(&url, |out| {
+                            render(out, &program, &source, &options, &jcl_jobs, None)
+                        })?
+                    };
+                    (summary, "rebuilt")
                 };
-                (summary, "rebuilt")
-            };
             if options.verbose {
                 eprintln!(
                     "{}",
                     format_progress(i, total, status, &summary.id, relative)
                 );
             }
-            record_summary(
-                &mut seen,
-                &mut bindings,
-                &mut programs,
-                relative,
-                &url,
-                summary,
-            )?;
+            record_summary(&mut commit, relative, &url, summary)?;
         }
+    }
+    let mut job_entries = Vec::with_capacity(parsed_jcl.len());
+    for (i, (_, jcl_source, job)) in parsed_jcl.iter().enumerate() {
+        let url = format!("data/job_{i}.js");
+        let payload = job.unit_payload(jcl_source);
+        output.file(&url, |out| {
+            write!(
+                out,
+                "window.__COBOLSCOPE_LOAD_UNIT__({}, ",
+                serde_json::to_string(&format!("job:{}", job.job_name))?
+            )?;
+            serde_json::to_writer(&mut *out, &payload)?;
+            writeln!(out, ");")
+        })?;
+        job_entries.push(json!({
+            "job_name": job.job_name,
+            "source_file": job.source_file,
+            "steps_count": job.steps.len(),
+            "programs_executed": job.programs_executed(),
+            "artifacts": {
+                "unit_data": url,
+                "jcl_graph": format!("#job={}&tab=jcl_graph", job.job_name),
+                "jcl_steps": format!("#job={}&tab=jcl_steps", job.job_name),
+                "source": format!("#job={}&tab=source", job.job_name),
+            }
+        }));
     }
     if let Some(cache) = &cache {
         let pruned = if options.prune_cache && failures == 0 {
@@ -632,9 +701,14 @@ pub fn generate(input: &Path, output: &Path, options: Options<'_>) -> io::Result
             paths.len() - hits - failures
         );
     }
-    let manifest = serde_json::to_string(
-        &json!({"programs": programs, "jobs": [], "portfolio": {"call_bindings": bindings}}),
-    )?;
+    let manifest = serde_json::to_string(&json!({
+        "programs": programs,
+        "jobs": job_entries,
+        "portfolio": {
+            "call_bindings": bindings,
+            "copybook_usage": copybook_usage
+        }
+    }))?;
     output.bytes("manifest.json", manifest.as_bytes())?;
     output.bytes(
         "assets/portal.css",
@@ -644,7 +718,7 @@ pub fn generate(input: &Path, output: &Path, options: Options<'_>) -> io::Result
         "assets/portal.bundle.js",
         include_bytes!("../cobolscope/templates/assets/portal.bundle.js"),
     )?;
-    let vendor = if options.graphs {
+    let vendor = if options.graphs || !job_entries.is_empty() {
         output.bytes(
             "assets/vendor.bundle.js",
             include_bytes!("../cobolscope/templates/assets/vendor.bundle.js"),
@@ -654,6 +728,24 @@ pub fn generate(input: &Path, output: &Path, options: Options<'_>) -> io::Result
         ""
     };
     let header = include_str!("../cobolscope/templates/portal/sidebar_header.html.j2");
+    let scope_selector = if job_entries.is_empty() {
+        String::new()
+    } else {
+        format!(
+            r#"<div class="sidebar-scope-selector" style="padding: 6px 12px 2px 12px;">
+          <div class="segmented-control" style="width:100%;">
+            <button class="segmented-btn active" id="btn-scope-programs" style="flex:1; text-align:center;">
+              Programs ({})
+            </button>
+            <button class="segmented-btn" id="btn-scope-jobs" style="flex:1; text-align:center;">
+              JCL Jobs ({})
+            </button>
+          </div>
+        </div>"#,
+            programs.len(),
+            job_entries.len()
+        )
+    };
     let list = include_str!("../cobolscope/templates/portal/sidebar_list.html.j2");
     let viewer = include_str!("../cobolscope/templates/portal/viewer.html.j2");
     let manifest = manifest.replace('<', r"\u003c");
@@ -664,7 +756,7 @@ pub fn generate(input: &Path, output: &Path, options: Options<'_>) -> io::Result
 <title>CobolScope documentation portal</title>
 <link rel="stylesheet" href="assets/portal.css"></head>
 <body><main class="portal-main"><div id="viewer-container" style="display:flex;width:100%;height:100%">
-{header}{list}{viewer}</div></main>
+{header}{scope_selector}{list}{viewer}</div></main>
 <script id="cobolscope-manifest" type="application/json">{manifest}</script>
 {vendor}<script src="assets/portal.bundle.js"></script></body></html>"#
     );
@@ -715,22 +807,45 @@ fn record_failure<'a>(
     Ok(())
 }
 
+struct CommitState<'a, 'b> {
+    seen: &'b mut HashMap<String, &'a Path>,
+    bindings: &'b mut Vec<serde_json::Value>,
+    copybook_usage: &'b mut BTreeMap<String, BTreeSet<String>>,
+    programs: &'b mut Vec<serde_json::Value>,
+    invocations: &'b HashMap<String, Vec<(String, String)>>,
+}
+
 fn record_summary<'a>(
-    seen: &mut HashMap<String, &'a Path>,
-    bindings: &mut Vec<serde_json::Value>,
-    programs: &mut Vec<serde_json::Value>,
+    state: &mut CommitState<'a, '_>,
     relative: &'a Path,
     url: &str,
     summary: Summary,
 ) -> io::Result<()> {
-    register(seen, &summary.id, relative)?;
+    register(state.seen, &summary.id, relative)?;
     for warning in &summary.warnings {
         eprintln!("{}: {warning}", relative.display());
     }
     for callee in &summary.callees {
-        bindings.push(json!({"caller_program":summary.id,"callee_program":callee}));
+        state
+            .bindings
+            .push(json!({"caller_program":summary.id,"callee_program":callee}));
     }
-    programs.push(summary.manifest(url));
+    for copybook in &summary.copybooks {
+        state
+            .copybook_usage
+            .entry(copybook.clone())
+            .or_default()
+            .insert(summary.id.clone());
+    }
+    let mut entry = summary.manifest(url);
+    if let Some(invs) = state.invocations.get(&summary.id.to_ascii_uppercase()) {
+        let jcl_invs: Vec<serde_json::Value> = invs
+            .iter()
+            .map(|(job_name, step_name)| json!({"job_name": job_name, "step_name": step_name}))
+            .collect();
+        entry["jcl_invocations"] = json!(jcl_invs);
+    }
+    state.programs.push(entry);
     Ok(())
 }
 
@@ -869,8 +984,9 @@ mod tests {
             clear_cache: false,
             prune_cache: false,
             rules: None,
+            jcl_paths: &[],
         };
-        let outcome = build_unit(&src.join("A.cbl"), Path::new("A.cbl"), &options, None);
+        let outcome = build_unit(&src.join("A.cbl"), Path::new("A.cbl"), &options, &[], None);
         match outcome {
             UnitOutcome::Rendered {
                 stderr_warnings, ..
@@ -961,6 +1077,7 @@ mod tests {
                     clear_cache: false,
                     prune_cache: false,
                     rules: None,
+                    jcl_paths: &[],
                 },
             );
             (out, res)
@@ -1012,6 +1129,7 @@ mod tests {
                 clear_cache: false,
                 prune_cache: false,
                 rules: None,
+                jcl_paths: &[],
             },
         );
         let _ = generate(
@@ -1029,6 +1147,7 @@ mod tests {
                 clear_cache: false,
                 prune_cache: false,
                 rules: None,
+                jcl_paths: &[],
             },
         );
         assert_eq!(fs::read(&seq_zip).unwrap(), fs::read(&par_zip).unwrap());
@@ -1074,6 +1193,7 @@ mod tests {
                 clear_cache: true,
                 prune_cache: false,
                 rules: None,
+                jcl_paths: &[],
             },
         )
         .unwrap();
@@ -1118,6 +1238,7 @@ mod tests {
                 clear_cache: true,
                 prune_cache: false,
                 rules: None,
+                jcl_paths: &[],
             },
         );
         assert!(err.is_err());
@@ -1154,6 +1275,7 @@ mod tests {
                     clear_cache: false,
                     prune_cache: false,
                     rules: None,
+                    jcl_paths: &[],
                 },
             )
             .unwrap();
@@ -1177,6 +1299,7 @@ mod tests {
                     clear_cache: false,
                     prune_cache: true,
                     rules: None,
+                    jcl_paths: &[],
                 },
             )
             .unwrap();
@@ -1217,6 +1340,7 @@ mod tests {
                 clear_cache: false,
                 prune_cache: false,
                 rules: None,
+                jcl_paths: &[],
             },
         )
         .unwrap();
@@ -1242,6 +1366,7 @@ mod tests {
                 clear_cache: false,
                 prune_cache: true,
                 rules: None,
+                jcl_paths: &[],
             },
         );
         assert!(err.is_err());
@@ -1273,5 +1398,156 @@ mod tests {
             format_summary(3, 1, 1, 42),
             "Portal completed: 2 ok (1 reused), 1 failed in 42 ms"
         );
+    }
+
+    #[test]
+    fn portal_manifest_records_shared_copybook_usage_index() {
+        let root = test_temp_dir("copybook-usage");
+        let src = root.join("src");
+        let copy = root.join("copy");
+        fs::create_dir(&src).unwrap();
+        fs::create_dir(&copy).unwrap();
+        fs::write(copy.join("SHARED.cpy"), "       01 WS-SHARED PIC X(5).\n").unwrap();
+        fs::write(copy.join("ONLYA.cpy"), "       01 WS-ONLYA PIC X(2).\n").unwrap();
+        fs::write(
+            src.join("A.cbl"),
+            "       IDENTIFICATION DIVISION.\n\
+             \x20      PROGRAM-ID. PROGA.\n\
+             \x20      DATA DIVISION.\n\
+             \x20      WORKING-STORAGE SECTION.\n\
+             \x20      COPY SHARED.\n\
+             \x20      COPY ONLYA.\n\
+             \x20      PROCEDURE DIVISION.\n\
+             \x20          GOBACK.\n",
+        )
+        .unwrap();
+        fs::write(
+            src.join("B.cbl"),
+            "       IDENTIFICATION DIVISION.\n\
+             \x20      PROGRAM-ID. PROGB.\n\
+             \x20      DATA DIVISION.\n\
+             \x20      WORKING-STORAGE SECTION.\n\
+             \x20      COPY SHARED.\n\
+             \x20      PROCEDURE DIVISION.\n\
+             \x20          GOBACK.\n",
+        )
+        .unwrap();
+
+        let parser = ParseOptions {
+            copybook_dirs: vec![copy],
+            ..Default::default()
+        };
+        let out = root.join("out");
+        generate(
+            &src,
+            &out,
+            Options {
+                parser: &parser,
+                hide_fillers: false,
+                graphs: false,
+                archive: false,
+                include_xlsx: false,
+                cache_dir: None,
+                jobs: 2,
+                verbose: false,
+                clear_cache: false,
+                prune_cache: false,
+                rules: None,
+                jcl_paths: &[],
+            },
+        )
+        .unwrap();
+
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(out.join("manifest.json")).unwrap()).unwrap();
+        assert_eq!(
+            manifest["portfolio"]["copybook_usage"],
+            json!({
+                "ONLYA.cpy": ["PROGA"],
+                "SHARED.cpy": ["PROGA", "PROGB"],
+            })
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn portal_reuses_cache_with_jcl_and_xlsx_and_rejects_duplicate_jobs_before_output() {
+        let root = std::env::temp_dir().join(format!(
+            "cobolscope-jcl-cache-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let src = root.join("src");
+        let cache = root.join("cache");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(
+            src.join("P.cbl"),
+            "       IDENTIFICATION DIVISION.\n\
+             \x20      PROGRAM-ID. PROGA.\n\
+             \x20      PROCEDURE DIVISION.\n\
+             \x20          GOBACK.\n",
+        )
+        .unwrap();
+        let jcl1 = src.join("J1.jcl");
+        fs::write(
+            &jcl1,
+            "//NIGHTLY JOB (ACCT),CLASS=A,MSGCLASS=X,NOTIFY=USER1,REGION=0M\n\
+             //S1 EXEC PGM=PROGA\n",
+        )
+        .unwrap();
+        let parser = ParseOptions::default();
+        let jcl_arg = vec![src.join("..").join("src").join("J1.jcl")];
+
+        let opts = |cache_dir| Options {
+            parser: &parser,
+            hide_fillers: false,
+            graphs: false,
+            archive: false,
+            include_xlsx: true,
+            cache_dir,
+            jobs: 1,
+            verbose: false,
+            clear_cache: false,
+            prune_cache: false,
+            rules: None,
+            jcl_paths: &jcl_arg,
+        };
+
+        let unit_count = || {
+            fs::read_dir(&cache)
+                .unwrap()
+                .filter_map(Result::ok)
+                .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("unit"))
+                .count()
+        };
+
+        let out1 = root.join("out1");
+        generate(&src, &out1, opts(Some(&cache))).unwrap();
+        let m1: serde_json::Value =
+            serde_json::from_slice(&fs::read(out1.join("manifest.json")).unwrap()).unwrap();
+        assert_eq!(m1["jobs"].as_array().unwrap().len(), 1);
+        assert_eq!(unit_count(), 1);
+
+        let out2 = root.join("out2");
+        generate(&src, &out2, opts(Some(&cache))).unwrap();
+        assert_eq!(unit_count(), 1);
+        assert_eq!(
+            fs::read(out1.join("data/0.js")).unwrap(),
+            fs::read(out2.join("data/0.js")).unwrap()
+        );
+
+        // Distinct files sharing the same job_name must fail before creating out3.
+        fs::write(
+            src.join("J2.jcl"),
+            "//NIGHTLY JOB (ACCT),CLASS=B\n//S1 EXEC PGM=PROGA\n",
+        )
+        .unwrap();
+        let out3 = root.join("out3");
+        let err = generate(&src, &out3, opts(None)).unwrap_err();
+        assert!(err.to_string().contains("duplicate JCL job name"));
+        assert!(!out3.exists());
+        let _ = fs::remove_dir_all(&root);
     }
 }
