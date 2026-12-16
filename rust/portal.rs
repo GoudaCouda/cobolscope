@@ -13,6 +13,8 @@ use std::{
 struct Dictionary<'a, Rows> {
     program_id: &'a str,
     dictionary_rows: &'a Rows,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    xlsx_base64: Option<&'a str>,
     summary: serde_json::Value,
     paragraph_locations: BTreeMap<String, html::Span>,
 }
@@ -40,7 +42,7 @@ fn write_unit(
     program: &ProgramAsg,
     source: &str,
     ws_bytes: i64,
-    rows: &impl Serialize,
+    dict: &dictionary::Dictionary<'_>,
     graph: Option<&graph::Graph>,
     dirs: &[PathBuf],
 ) -> io::Result<()> {
@@ -53,7 +55,8 @@ fn write_unit(
         copybook_sources: crate::source::copybooks(program, dirs),
         data_dictionary: Dictionary {
             program_id: id,
-            dictionary_rows: rows,
+            dictionary_rows: &dict.fields,
+            xlsx_base64: dict.xlsx_base64.as_deref(),
             summary: json!({"ws_bytes": ws_bytes}),
             paragraph_locations: html::paragraph_locations(program),
         },
@@ -150,6 +153,7 @@ pub fn generate(
     hide_fillers: bool,
     graphs: bool,
     archive: bool,
+    include_xlsx: bool,
 ) -> io::Result<()> {
     let mut paths = Vec::new();
     discover(input, &mut paths)?;
@@ -191,22 +195,29 @@ pub fn generate(
         let source = fs::read_to_string(path)?;
         // Program IDs are user input. Keep them out of filesystem paths.
         let url = format!("data/{i}.js");
-        let mut resolved = crate::references::resolve(&program, graphs);
+        let mut resolved = crate::references::resolve(&program, graphs, include_xlsx);
         let graph =
             graphs.then(|| graph::with_access(&program, std::mem::take(&mut resolved.by_routine)));
-        dictionary::with_dictionary(&program, &source, hide_fillers, &resolved, |dict, bytes| {
-            output.file(&url, |out| {
-                write_unit(
-                    out,
-                    &program,
-                    &source,
-                    bytes,
-                    &dict.fields,
-                    graph.as_ref(),
-                    &options.copybook_dirs,
-                )
-            })
-        })?;
+        dictionary::with_dictionary(
+            &program,
+            &source,
+            hide_fillers,
+            include_xlsx,
+            &resolved,
+            |dict, bytes| {
+                output.file(&url, |out| {
+                    write_unit(
+                        out,
+                        &program,
+                        &source,
+                        bytes,
+                        dict,
+                        graph.as_ref(),
+                        &options.copybook_dirs,
+                    )
+                })
+            },
+        )?;
         let mut entry = json!({
             "program_id": id, "status": "SUCCESS", "has_call_graph": false,
             "total_paragraphs": program.procedure.paragraphs.len(),

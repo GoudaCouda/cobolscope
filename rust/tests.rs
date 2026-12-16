@@ -9,6 +9,7 @@ fn rows(source: &str, name: &str, hide: bool) -> Vec<Value> {
         source,
         hide,
         DictionaryFormat::Json,
+        false,
         &[],
         &mut bytes,
     )
@@ -98,6 +99,7 @@ fn source_identity_uses_the_input_file_not_program_id_or_stem() {
         &fs::read_to_string(path).unwrap(),
         false,
         DictionaryFormat::Json,
+        false,
         &opts.copybook_dirs,
         &mut bytes,
     )
@@ -143,6 +145,7 @@ fn html_keeps_source_as_inert_json() {
         source,
         false,
         DictionaryFormat::Html,
+        false,
         &[],
         &mut html,
     )
@@ -842,6 +845,7 @@ fn markdown_keeps_literals_in_cells_and_preserves_qualified_fields() {
         source,
         false,
         DictionaryFormat::Markdown,
+        false,
         &[],
         &mut bytes,
     )
@@ -861,7 +865,7 @@ fn markdown_keeps_literals_in_cells_and_preserves_qualified_fields() {
 fn record_export(source: &str, format: DictionaryFormat, hide: bool) -> String {
     let program = cobol_rs::analyze_str(source, "io.cbl", &ParseOptions::default()).unwrap();
     let mut out = Vec::new();
-    dictionary::write(&program, source, hide, format, &[], &mut out).unwrap();
+    dictionary::write(&program, source, hide, format, false, &[], &mut out).unwrap();
     String::from_utf8(out).unwrap()
 }
 
@@ -926,4 +930,44 @@ fn copybook_wraps_at_token_boundaries_and_keeps_overlay_storage() {
     assert!(normalized
         .contains("88 MATCHED VALUE 'a' 'b' 'c' 'd' 'e' 'f' 'g' 'h' 'i' 'j' 'k' 'l' 'm' 'n'."));
     assert!(normalized.contains("01 OTHER-VIEW REDEFINES DETAIL-REC PIC X(10)."));
+}
+
+#[test]
+fn workbook_pairs_require_unique_evidence_and_store_literal_cells() {
+    use std::io::{Cursor, Read};
+    let sample = RECORD_IO
+        .replace("MOVE DETAIL-REC TO REPORT-REC", "CONTINUE")
+        .replace("CONTENT-A PIC X(10).", "CONTENT-A PIC X(10) VALUE '=1+1'.")
+        .replace(
+            "REDEFINES CONTENT-A PIC 9(10)",
+            "REDEFINES CONTENT-A PIC 9(6)",
+        );
+    let program = cobol_rs::analyze_str(&sample, "report.cbl", &ParseOptions::default()).unwrap();
+    let mut output = Vec::new();
+    dictionary::write(
+        &program,
+        &sample,
+        true,
+        DictionaryFormat::Xlsx,
+        false,
+        &[],
+        &mut output,
+    )
+    .unwrap();
+    let mut book = zip::ZipArchive::new(Cursor::new(output)).unwrap();
+    let mut xml = String::new();
+    book.by_name("xl/workbook.xml")
+        .unwrap()
+        .read_to_string(&mut xml)
+        .unwrap();
+    assert!(!xml.contains("IO_Diff"));
+    assert!(xml.contains("Redefines_Overlays"));
+    xml.clear();
+    book.by_name("xl/sharedStrings.xml")
+        .unwrap()
+        .read_to_string(&mut xml)
+        .unwrap();
+    assert!(xml.contains("TRAILING SLACK BYTES"));
+    assert!(xml.contains("=1+1"));
+    assert!(!xml.contains("FILLER</t>"));
 }

@@ -11,6 +11,7 @@ use std::{
 };
 
 mod copybook;
+pub(super) mod xlsx;
 
 #[derive(Default, Clone, Copy, Eq, PartialEq, Ord, PartialOrd)]
 enum Direction {
@@ -47,6 +48,13 @@ struct Layout<'a> {
     siblings: &'a [Field],
 }
 impl<'a> Layout<'a> {
+    fn source_label(&self) -> String {
+        if self.source == "FD_RECORD" {
+            self.source.into()
+        } else {
+            format!("{} (FD: {})", self.source, self.record.name)
+        }
+    }
     fn roots(&self) -> impl Iterator<Item = &'a Field> + '_ {
         std::iter::once(self.root).chain(
             self.siblings
@@ -75,6 +83,7 @@ struct Bindings<'a> {
     files: HashMap<String, usize>,
     records: HashMap<&'a str, (usize, &'a Field)>,
     buffers: Buffers<'a>,
+    transfers: Option<HashMap<String, HashSet<String>>>,
     usage: Vec<FileUse<'a>>,
 }
 
@@ -84,6 +93,7 @@ impl<'a> Bindings<'a> {
             files: HashMap::new(),
             records: HashMap::new(),
             buffers: HashMap::new(),
+            transfers: None,
             usage: Vec::new(),
         };
         for (i, (name, _, roots)) in data.file_section.iter().enumerate() {
@@ -186,6 +196,12 @@ impl<'a> Bindings<'a> {
             "MOVE" if node["isCorresponding"] != true && node["refModifications"].is_null() => {
                 for src in sources {
                     for dst in ids(&node["targetFieldIds"]) {
+                        if let Some(links) = &mut self.transfers {
+                            links
+                                .entry(src.to_owned())
+                                .or_default()
+                                .insert(dst.to_owned());
+                        }
                         for (fd, ws, kind) in [(src, dst, "MOVE_FROM_FD"), (dst, src, "MOVE_TO_FD")]
                         {
                             if let (Some(&(i, root)), Some(&(buffer, _))) =
@@ -303,11 +319,7 @@ fn csv(out: impl Write, layouts: &[Layout<'_>], hide: bool) -> io::Result<()> {
         ])?;
     }
     for l in layouts {
-        let source = if l.source == "FD_RECORD" {
-            l.source.into()
-        } else {
-            format!("{} (FD: {})", l.source, l.record.name)
-        };
+        let source = l.source_label();
         let mut number = 0;
         for root in l.roots() {
             let mut stack = vec![(root, 0)];

@@ -9,6 +9,8 @@ use std::{collections::HashMap, io::Write, path::Path};
 pub(crate) struct Dictionary<'a> {
     program_id: &'a str,
     pub fields: Vec<Row<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub xlsx_base64: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -263,28 +265,28 @@ pub fn write(
     source: &str,
     hide_fillers: bool,
     format: crate::DictionaryFormat,
+    include_xlsx: bool,
     dirs: &[std::path::PathBuf],
-    out: impl Write,
+    out: impl Write + Send,
 ) -> std::io::Result<()> {
     use crate::DictionaryFormat::*;
     if matches!(format, RecordCsv | Copybook) {
         return records::write(program, hide_fillers, matches!(format, Copybook), out);
     }
+    let resolved = references::resolve(program, false, include_xlsx || matches!(format, Xlsx));
     with_dictionary(
         program,
         source,
         hide_fillers,
-        &references::resolve(program, false),
+        include_xlsx,
+        &resolved,
         |dict, ws_bytes| match format {
             RecordCsv | Copybook => unreachable!(),
+            Xlsx => records::xlsx::write(out, program, &resolved, &dict.fields),
             Csv => export::csv(out, &dict.fields),
-            crate::DictionaryFormat::Markdown => {
-                export::markdown(out, program, &dict.fields, ws_bytes)
-            }
-            crate::DictionaryFormat::Json => Ok(serde_json::to_writer_pretty(out, dict)?),
-            crate::DictionaryFormat::Html => {
-                crate::html::write(out, dict, program, source, ws_bytes, dirs)
-            }
+            Markdown => export::markdown(out, program, &dict.fields, ws_bytes),
+            Json => Ok(serde_json::to_writer_pretty(out, dict)?),
+            Html => crate::html::write(out, dict, program, source, ws_bytes, dirs),
         },
     )
 }
@@ -293,6 +295,7 @@ pub fn with_dictionary(
     program: &ProgramAsg,
     source: &str,
     hide_fillers: bool,
+    include_xlsx: bool,
     resolved: &references::Resolved<'_>,
     render: impl FnOnce(&Dictionary<'_>, i64) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
@@ -301,6 +304,7 @@ pub fn with_dictionary(
         dictionary: Dictionary {
             program_id: &program.program_id,
             fields: Vec::new(),
+            xlsx_base64: None,
         },
         primary: resolved.primary,
         copies: copy_lines(source),
@@ -322,5 +326,11 @@ pub fn with_dictionary(
     layout.section("WORKING-STORAGE", &data.working_storage);
     layout.section("LINKAGE", &data.linkage);
     layout.section("LOCAL-STORAGE", &data.local_storage);
+    if include_xlsx {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let mut bytes = Vec::new();
+        records::xlsx::write(&mut bytes, program, resolved, &layout.dictionary.fields)?;
+        layout.dictionary.xlsx_base64 = Some(STANDARD.encode(bytes));
+    }
     render(&layout.dictionary, data.working_storage_bytes)
 }

@@ -336,7 +336,7 @@ impl Symbols {
 pub fn build(program: &ProgramAsg) -> Graph {
     with_access(
         program,
-        crate::references::resolve(program, true).by_routine,
+        crate::references::resolve(program, true, false).by_routine,
     )
 }
 

@@ -26,6 +26,7 @@ enum DictionaryFormat {
     Json,
     Html,
     Csv,
+    Xlsx,
     #[value(alias = "record_csv")]
     RecordCsv,
     Copybook,
@@ -49,6 +50,9 @@ struct Cli {
     ignore_syntax_errors: bool,
     #[arg(long)]
     hide_fillers: bool,
+    /// Embed an Excel download in HTML dictionaries or portal units.
+    #[arg(long)]
+    include_xlsx: bool,
     #[arg(long, required_unless_present_any = ["portal","graph"], conflicts_with_all = ["portal","graph"])]
     dict: bool,
     /// Recursively build an offline portal in a new directory or with --zip.
@@ -84,6 +88,9 @@ fn run(cli: Cli) -> Result<(), String> {
     if !cli.extensions.is_empty() {
         options.copybook_extensions = cli.extensions;
     }
+    if cli.include_xlsx && !cli.portal && !matches!(cli.dict_format, DictionaryFormat::Html) {
+        return Err("--include-xlsx requires --portal or --dict --dict-format html".into());
+    }
     if cli.portal {
         return portal::generate(
             &cli.source,
@@ -92,6 +99,7 @@ fn run(cli: Cli) -> Result<(), String> {
             cli.hide_fillers,
             cli.graph,
             cli.zip,
+            cli.include_xlsx,
         )
         .map_err(|e| format!("{}: {e}", cli.output.display()));
     }
@@ -113,6 +121,7 @@ fn run(cli: Cli) -> Result<(), String> {
             &source,
             cli.hide_fillers,
             cli.dict_format,
+            cli.include_xlsx,
             &options.copybook_dirs,
             &mut out,
         )

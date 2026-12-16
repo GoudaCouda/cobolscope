@@ -7,6 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from xml.etree import ElementTree
 from zipfile import ZipFile
 
 from tests.harness.gnucobol_runner import GnuCobolRunner
@@ -48,10 +49,63 @@ def compare(candidate, source, include):
         print(f"{source.name} matched {len(actual['fields'])} fields")
 
 
+def workbook_cells(path):
+    """Decode shared and inline strings while preserving sheet, address and numeric types."""
+    sheets = facts(path)["sheets"]
+    with ZipFile(path) as archive:
+        if archive.testzip() is not None:
+            raise ValueError("Workbook failed its CRC check")
+        shared = []
+        if "xl/sharedStrings.xml" in archive.namelist():
+            shared = ["".join(s.itertext()) for s in ElementTree.fromstring(archive.read("xl/sharedStrings.xml"))]
+        for part in archive.namelist():
+            if part.startswith("xl/worksheets/") and part.endswith(".xml"):
+                if ElementTree.fromstring(archive.read(part)).find(".//{*}f") is not None:
+                    raise ValueError("Unexpected formula in dictionary workbook")
+    decoded = {}
+    for sheet, cells in sheets.items():
+        values = {}
+        for address, kind, value in cells:
+            if kind == "s":
+                value, kind = shared[int(value)], "inlineStr"
+            if value not in ("", None):
+                values[address] = (kind, value)
+        decoded[sheet] = values
+    return decoded
+
+
+def compare_workbook(candidate, folder, source):
+    old, new = (Path(folder) / f"{source.stem}-{name}.xlsx" for name in ("reference", "native"))
+    args = [source, "--dict", "--dict-format", "xlsx", "--no-cache", "-o"]
+    subprocess.run([sys.executable, "-m", "cobolscope.cli", *args, old], cwd=REFERENCE, check=True)
+    subprocess.run([candidate, *args, new], check=True)
+    expected = workbook_cells(old)
+    # STAGE2-002 applies only to FM type cells with the corresponding storage usage.
+    for cells in expected.values():
+        headers = {v.upper(): a[:-1] for a, (_, v) in cells.items() if re.fullmatch(r"[A-Z]+1", a)}
+        fm = headers.get("FM TYPE") or headers.get("TYPE")
+        usage = headers.get("USAGE")
+        if fm and usage:
+            for address, (_, value) in cells.items():
+                if address.startswith(usage) and value in {"COMP_1", "COMP_2", "COMP_3"}:
+                    target = fm + address[len(usage):]
+                    if cells[target] != ("inlineStr", "BI"):
+                        raise ValueError("Revisit STAGE2-002 File Manager correction")
+                    cells[target] = ("inlineStr", "PD" if value == "COMP_3" else "FP")
+    if expected["Overview"].get("C2") == ("inlineStr", "No File Section records"):
+        del expected["Overview"]["F2"]  # Python placed a field count in the byte-length column.
+    actual = workbook_cells(new)
+    if list(actual) != list(expected) or actual != expected:
+        raise ValueError("Workbook sheets or typed cells differ from reviewed Python output")
+    print(f"Checked {len(actual)} worksheets and {sum(map(len, actual.values()))} populated cells")
+
+
 def compare_records(candidate):
     """Check both exports against Python and recompile the resulting declarations."""
     source = (FIXTURES / "TEST-RECORD-IO.cbl").resolve()
     with TemporaryDirectory() as folder:
+        compare_workbook(candidate, folder, source)
+        compare_workbook(candidate, folder, (FIXTURES / "TEST-DATA-DICT.cbl").resolve())
         for fmt, suffix in [("record_csv", "csv"), ("copybook", "cpy")]:
             old, new = (Path(folder) / f"{name}.{suffix}" for name in ("reference", "records"))
             args = [source, "--dict", "--dict-format", fmt, "--no-cache", "-o"]

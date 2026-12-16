@@ -144,12 +144,18 @@ target/release/cobolscope tests/fixtures/TEST-DATA-DICT.cbl --dict --dict-format
 target/release/cobolscope tests/fixtures/TEST-DATA-DICT.cbl --dict --dict-format markdown -o fields.md
 target/release/cobolscope tests/fixtures/TEST-RECORD-IO.cbl --dict --dict-format record-csv -o records.csv
 target/release/cobolscope tests/fixtures/TEST-RECORD-IO.cbl --dict --dict-format copybook -o records.cpy
+target/release/cobolscope tests/fixtures/TEST-RECORD-IO.cbl --dict --dict-format xlsx -o records.xlsx
+target/release/cobolscope tests/fixtures/TEST-RECORD-IO.cbl --dict --dict-format html --include-xlsx -o records.html
 target/release/cobolscope tests/fixtures/TEST-GRAPH-EDGE-CASES.cbl --graph --graph-format dot -o routines.dot
 ```
 
 For one program, `--dict` defaults to JSON. Choose `html` for a standalone interactive dictionary, `markdown` or `md` for a report, or `csv` for the full field table. The viewer's CSV download includes all rows matching the current filters. Import CSV as text to preserve identifiers, leading zeros and literal values that spreadsheets may interpret as formulas.
 
 Use `record-csv` (alias `record_csv`) for 1-based file layouts and associated buffers. The DSN column stays empty without JCL bindings. `copybook` reconstructs fixed-format declarations for those layouts and always retains filler storage. Both formats produce an empty file when the program has no file records. Review generated declarations before reuse, especially literal spelling, alignment and dependencies outside the selected layouts. A token too long for a fixed-format line stops the export and may leave a partial file.
+
+Excel workbooks include an overview and full dictionary, with record, overlay and I/O comparison sheets when applicable. A comparison describes byte layout. Check the source before inferring data flow. The exporter marks inferred pairs and skips ties.
+
+Add `--include-xlsx` to `--portal` (including `--zip`) or `--dict --dict-format html` to enable offline Excel downloads. Each program embeds its complete generated workbook, so leave this option off for smaller portals. Browser filters apply to CSV. Excel reflects the original generation options, including `--hide-fillers`.
 
 Single-program `--graph` defaults to JSON. The DOT export preserves structural transfer sites, including repeated edges and unresolved targets. To render SVG with an existing Graphviz installation, run `dot -Tsvg routines.dot -o routines.svg`.
 

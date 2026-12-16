@@ -159,25 +159,34 @@ pub struct Resolved<'a> {
     pub data: ExtractedDataDivision,
     pub by_field: Index,
     pub by_routine: ByRoutine,
+    // Only retained for reporting that needs a second traversal of the same resolved statements.
+    pub file_statements: Vec<Value>,
 }
 
-pub fn resolve(program: &cobol_rs::ProgramAsg, include_roles: bool) -> Resolved<'_> {
+pub fn resolve(
+    program: &cobol_rs::ProgramAsg,
+    include_roles: bool,
+    include_records: bool,
+) -> Resolved<'_> {
     let primary = std::path::Path::new(&program.source_map.primary_source_file)
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or_default();
     let data = cobol_rs::asg::data_extractor::extract_data_division(&program.data, primary);
     let mut by_routine = ByRoutine::new();
+    let mut file_statements = Vec::new();
     let by_field = build(
         &program.procedure,
         &data,
         include_roles.then_some(&mut by_routine),
+        (include_records && !data.file_section.is_empty()).then_some(&mut file_statements),
     );
     Resolved {
         primary,
         data,
         by_field,
         by_routine,
+        file_statements,
     }
 }
 
@@ -211,6 +220,7 @@ fn build(
     procedure: &ProcedureDivisionAsg,
     data: &ExtractedDataDivision,
     mut routines: Option<&mut ByRoutine>,
+    mut statements: Option<&mut Vec<Value>>,
 ) -> Index {
     let mut fields = Fields::new();
     for (_, _, roots) in &data.file_section {
@@ -222,7 +232,7 @@ fn build(
 
     let mut index = Index::new();
     let mut sql_refs = Vec::new();
-    for block in blocks(procedure, data) {
+    for mut block in blocks(procedure, data) {
         let name = block["name"].as_str().unwrap_or_default().trim();
         let label = routine_label(name, block["sectionParent"].as_str());
         let mut used = HashSet::new();
@@ -259,6 +269,11 @@ fn build(
             let labels = index.entry(id.to_owned()).or_default();
             if !labels.contains(&label) {
                 labels.push(label.clone());
+            }
+        }
+        if let Some(list) = &mut statements {
+            if let Some(body) = block.get_mut("statements") {
+                list.push(body.take());
             }
         }
     }

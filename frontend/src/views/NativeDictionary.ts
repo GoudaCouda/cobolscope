@@ -5,6 +5,7 @@ interface NativeDictionary {
   program_id: string;
   fields: DictionaryRow[];
   ws_bytes: number;
+  xlsx_base64?: string;
   source: string;
   copybook_sources?: Record<string, string>;
   paragraph_locations: Record<string, ParagraphLocation>;
@@ -41,6 +42,7 @@ export function mountNativeDictionary(container: HTMLElement, input: NativeDicti
   const payload = dictionaryPayload({
     program_id: input.program_id,
     dictionary_rows: input.fields,
+    xlsx_base64: input.xlsx_base64,
     paragraph_locations: input.paragraph_locations,
     summary: { ws_bytes: input.ws_bytes },
   });
