@@ -8,6 +8,7 @@ use cobol_rs::{
     ParseOptions,
 };
 use std::{
+    collections::HashSet,
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
@@ -45,6 +46,26 @@ impl<'a> Cache<'a> {
             dir,
             build: build.finalize(),
         })
+    }
+
+    pub fn clear(&self) -> io::Result<usize> {
+        self.prune(&HashSet::new())
+    }
+
+    pub fn prune(&self, active: &HashSet<PathBuf>) -> io::Result<usize> {
+        let mut removed = 0;
+        for entry in fs::read_dir(self.dir)? {
+            let entry = entry?;
+            let path = entry.path();
+            if entry.file_type()?.is_file()
+                && path.extension().is_some_and(|ext| ext == "unit")
+                && !active.contains(&path)
+            {
+                fs::remove_file(&path)?;
+                removed += 1;
+            }
+        }
+        Ok(removed)
     }
 
     pub fn prepare(&self, path: &Path, parser: &ParseOptions) -> Option<Slot> {
@@ -122,6 +143,10 @@ impl<'a> Cache<'a> {
 }
 
 impl Slot {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
     // File format: digest of input key + payload, one JSON summary line, then the exact unit script.
     // A mismatch (including truncation or corruption) is a miss. Use a trusted private cache.
     pub fn read(&self) -> Option<(Summary, Vec<u8>)> {

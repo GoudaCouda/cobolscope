@@ -84,6 +84,15 @@ struct Cli {
     /// Number of parallel worker threads for portal generation (default: 1).
     #[arg(short = 'j', long, requires = "portal", conflicts_with = "dict")]
     jobs: Option<NonZeroUsize>,
+    /// Print ordered per-program progress and elapsed time to stderr.
+    #[arg(short = 'v', long)]
+    verbose: bool,
+    /// Remove existing .unit files in --cache-dir before portal generation.
+    #[arg(long, requires = "cache_dir", conflicts_with = "no_cache")]
+    clear_cache: bool,
+    /// Remove orphaned .unit files in --cache-dir after a successful portal build.
+    #[arg(long, requires = "cache_dir", conflicts_with = "no_cache")]
+    prune_cache: bool,
 }
 
 fn run(cli: Cli) -> Result<(), String> {
@@ -111,6 +120,9 @@ fn run(cli: Cli) -> Result<(), String> {
                 include_xlsx: cli.include_xlsx,
                 cache_dir: cli.cache_dir.as_deref().filter(|_| !cli.no_cache),
                 jobs: cli.jobs.map_or(1, NonZeroUsize::get),
+                verbose: cli.verbose,
+                clear_cache: cli.clear_cache,
+                prune_cache: cli.prune_cache,
             },
         )
         .map_err(|e| format!("{}: {e}", cli.output.display()));
@@ -193,6 +205,55 @@ fn portal_jobs_flag_defaults_to_one_and_rejects_zero() {
         "out"
     ])
     .is_err());
+}
+
+#[test]
+fn portal_ops_flags_validate_cache_requirements() {
+    let ok = Cli::try_parse_from([
+        "cobolscope",
+        "in",
+        "--portal",
+        "-v",
+        "--cache-dir",
+        "cache",
+        "--clear-cache",
+        "--prune-cache",
+        "-o",
+        "out",
+    ])
+    .unwrap();
+    assert!(ok.verbose);
+    assert!(ok.clear_cache);
+    assert!(ok.prune_cache);
+    // --clear-cache and --prune-cache require --cache-dir and conflict with --no-cache.
+    for bad in [
+        vec!["cobolscope", "in", "--portal", "--clear-cache", "-o", "out"],
+        vec!["cobolscope", "in", "--portal", "--prune-cache", "-o", "out"],
+        vec![
+            "cobolscope",
+            "in",
+            "--portal",
+            "--cache-dir",
+            "cache",
+            "--no-cache",
+            "--clear-cache",
+            "-o",
+            "out",
+        ],
+        vec![
+            "cobolscope",
+            "in",
+            "--portal",
+            "--cache-dir",
+            "cache",
+            "--no-cache",
+            "--prune-cache",
+            "-o",
+            "out",
+        ],
+    ] {
+        assert!(Cli::try_parse_from(bad).is_err());
+    }
 }
 
 #[test]

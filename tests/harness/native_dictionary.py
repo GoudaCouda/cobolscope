@@ -474,6 +474,48 @@ def portal_parallel(candidate):
         print("Verified parallel portal parity across dirs, ZIPs, cache hits, failures and duplicate IDs")
 
 
+def portal_ops(candidate):
+    """Verify --verbose ordered progress, --clear-cache and --prune-cache safety."""
+    with TemporaryDirectory() as folder:
+        base = Path(folder)
+        source, cache = base / "src", base / "cache"
+        generate(4, 42, source)
+        args = [candidate, source, "--portal", "--graph", "-I", source]
+
+        def progress_lines(stderr):
+            return [line for line in stderr.splitlines() if line.startswith("[")]
+
+        seq = subprocess.run([*args, "--jobs", "1", "-v", "-o", base / "v-seq"],
+                             capture_output=True, text=True, check=True)
+        par = subprocess.run([*args, "--jobs", "4", "-v", "-o", base / "v-par"],
+                             capture_output=True, text=True, check=True)
+        if len(progress_lines(seq.stderr)) != 4 or progress_lines(seq.stderr) != progress_lines(par.stderr):
+            raise ValueError("Verbose progress lines differ between sequential and parallel runs")
+        if "Portal completed: 4 ok (0 reused), 0 failed in " not in par.stderr:
+            raise ValueError(f"Missing verbose summary: {par.stderr}")
+
+        # Populate cache, add a non-.unit sentinel file, then verify --clear-cache.
+        subprocess.run([*args, "--cache-dir", cache, "-o", base / "c1"], check=True)
+        keep = cache / "keep.txt"
+        keep.write_text("sentinel", encoding="ascii")
+        cleared = subprocess.run([*args, "--cache-dir", cache, "--clear-cache", "-v", "-o", base / "c2"],
+                                 capture_output=True, text=True, check=True)
+        if "Portal cache: 0 reused, 4 rebuilt, 0 failed" not in cleared.stderr:
+            raise ValueError(f"Expected 0 reused after --clear-cache: {cleared.stderr}")
+        if keep.read_text(encoding="ascii") != "sentinel":
+            raise ValueError("--clear-cache modified non-.unit file")
+
+        # Remove one program and verify --prune-cache deletes only the orphaned .unit.
+        (source / "P0000003.cbl").unlink()
+        pruned = subprocess.run([*args, "--jobs", "4", "--cache-dir", cache, "--prune-cache", "-o", base / "c3"],
+                                capture_output=True, text=True, check=True)
+        if "3 reused, 0 rebuilt, 0 failed, 1 pruned" not in pruned.stderr:
+            raise ValueError(f"Unexpected prune summary: {pruned.stderr}")
+        if len(list(cache.glob("*.unit"))) != 3 or keep.read_text(encoding="ascii") != "sentinel":
+            raise ValueError("--prune-cache did not leave exact 3 active units and sentinel")
+        print("Verified --verbose ordered telemetry, --clear-cache and --prune-cache")
+
+
 if __name__ == "__main__":
     for directory, include, names in CASES:
         for name in names.split():
@@ -483,3 +525,4 @@ if __name__ == "__main__":
     portal_smoke(Path(sys.argv[1]).resolve())
     portal_refresh(Path(sys.argv[1]).resolve())
     portal_parallel(Path(sys.argv[1]).resolve())
+    portal_ops(Path(sys.argv[1]).resolve())

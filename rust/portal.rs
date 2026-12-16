@@ -4,7 +4,7 @@ mod cache;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs,
     io::{self, BufWriter, Write},
     path::{Path, PathBuf},
@@ -13,6 +13,7 @@ use std::{
         mpsc, Mutex,
     },
     thread,
+    time::Instant,
 };
 
 #[derive(Serialize)]
@@ -168,6 +169,9 @@ pub struct Options<'a> {
     pub include_xlsx: bool,
     pub cache_dir: Option<&'a Path>,
     pub jobs: usize,
+    pub verbose: bool,
+    pub clear_cache: bool,
+    pub prune_cache: bool,
 }
 
 // Keep roster facts separate from the per-run ordinal, URLs and portfolio bindings.
@@ -251,11 +255,13 @@ enum UnitOutcome {
     Cached {
         summary: Summary,
         script: Vec<u8>,
+        slot_path: PathBuf,
         stderr_warnings: Vec<String>,
     },
     Rendered {
         summary: Summary,
         script: Vec<u8>,
+        slot_path: Option<PathBuf>,
         cache_error: Option<io::Error>,
         stderr_warnings: Vec<String>,
     },
@@ -275,12 +281,15 @@ fn build_unit(
     let mut stderr_warnings = Vec::new();
     let slot =
         cache.and_then(|c| c.fingerprint_with_warnings(path, options.parser, &mut stderr_warnings));
-    if let Some((summary, script)) = slot.as_ref().and_then(cache::Slot::read) {
-        return UnitOutcome::Cached {
-            summary,
-            script,
-            stderr_warnings,
-        };
+    if let Some(slot) = slot.as_ref() {
+        if let Some((summary, script)) = slot.read() {
+            return UnitOutcome::Cached {
+                summary,
+                script,
+                slot_path: slot.path().to_path_buf(),
+                stderr_warnings,
+            };
+        }
     }
     let program = match analyze_file(path, options.parser) {
         Ok(program) => program,
@@ -306,7 +315,7 @@ fn build_unit(
         Ok(summary) => summary,
         Err(error) => return UnitOutcome::Fatal(error),
     };
-    let cache_error = if let Some(slot) = slot {
+    let (slot_path, cache_error) = if let Some(slot) = slot {
         let recheck = cache
             .and_then(|c| c.fingerprint_with_warnings(path, options.parser, &mut stderr_warnings));
         if recheck.as_ref() != Some(&slot) {
@@ -315,13 +324,17 @@ fn build_unit(
                 relative.display()
             )));
         }
-        slot.store(&summary, &script).err()
+        (
+            Some(slot.path().to_path_buf()),
+            slot.store(&summary, &script).err(),
+        )
     } else {
-        None
+        (None, None)
     };
     UnitOutcome::Rendered {
         summary,
         script,
+        slot_path,
         cache_error,
         stderr_warnings,
     }
@@ -421,6 +434,7 @@ where
 }
 
 pub fn generate(input: &Path, output: &Path, options: Options<'_>) -> io::Result<()> {
+    let started = Instant::now();
     let mut paths = Vec::new();
     discover(input, &mut paths)?;
     if paths.is_empty() {
@@ -430,12 +444,22 @@ pub fn generate(input: &Path, output: &Path, options: Options<'_>) -> io::Result
         )));
     }
     paths.sort();
+    let total = paths.len();
     let cache = options
         .cache_dir
         .map(|dir| cache::Cache::open(dir, &options))
         .transpose()?;
     let mut hits = 0;
+    let mut active_slots = HashSet::new();
     let mut output = Output::create(output, options.archive)?;
+    if options.clear_cache {
+        if let Some(cache) = &cache {
+            let cleared = cache.clear()?;
+            if options.verbose {
+                eprintln!("Portal cache: cleared {cleared} cached unit(s)");
+            }
+        }
+    }
     let mut programs = Vec::new();
     let mut seen = HashMap::new();
     let mut failures = 0;
@@ -456,22 +480,25 @@ pub fn generate(input: &Path, output: &Path, options: Options<'_>) -> io::Result
                 let path = &paths[i];
                 let relative = path.strip_prefix(input).unwrap_or(path);
                 let url = format!("data/{i}.js");
-                let summary = match outcome {
+                let (summary, status) = match outcome {
                     UnitOutcome::Cached {
                         summary,
                         script,
+                        slot_path,
                         stderr_warnings,
                     } => {
                         for warning in stderr_warnings {
                             eprintln!("{warning}");
                         }
                         hits += 1;
+                        active_slots.insert(slot_path);
                         output.bytes(&url, &script)?;
-                        summary
+                        (summary, "reused")
                     }
                     UnitOutcome::Rendered {
                         summary,
                         script,
+                        slot_path,
                         cache_error,
                         stderr_warnings,
                     } => {
@@ -479,10 +506,13 @@ pub fn generate(input: &Path, output: &Path, options: Options<'_>) -> io::Result
                             eprintln!("{warning}");
                         }
                         output.bytes(&url, &script)?;
+                        if let Some(path) = slot_path {
+                            active_slots.insert(path);
+                        }
                         if let Some(e) = cache_error {
                             eprintln!("{}: cache write failed: {e}", relative.display());
                         }
-                        summary
+                        (summary, "rebuilt")
                     }
                     UnitOutcome::ParseFailed {
                         error,
@@ -491,16 +521,21 @@ pub fn generate(input: &Path, output: &Path, options: Options<'_>) -> io::Result
                         for warning in stderr_warnings {
                             eprintln!("{warning}");
                         }
-                        return record_failure(
-                            &mut failures,
-                            &mut seen,
-                            &mut programs,
-                            relative,
-                            error,
-                        );
+                        record_failure(&mut failures, &mut seen, &mut programs, relative, error)?;
+                        if options.verbose {
+                            let id = relative.to_string_lossy();
+                            eprintln!("{}", format_progress(i, total, "failed", &id, relative));
+                        }
+                        return Ok(());
                     }
                     UnitOutcome::Fatal(error) => return Err(error),
                 };
+                if options.verbose {
+                    eprintln!(
+                        "{}",
+                        format_progress(i, total, status, &summary.id, relative)
+                    );
+                }
                 record_summary(
                     &mut seen,
                     &mut bindings,
@@ -517,21 +552,29 @@ pub fn generate(input: &Path, output: &Path, options: Options<'_>) -> io::Result
             let url = format!("data/{i}.js");
             let prepare = || cache.as_ref().and_then(|c| c.prepare(path, options.parser));
             let slot = prepare();
-            let summary = if let Some((summary, script)) = slot.as_ref().and_then(cache::Slot::read)
+            let (summary, status) = if let Some((summary, script)) =
+                slot.as_ref().and_then(cache::Slot::read)
             {
                 hits += 1;
+                if let Some(slot) = &slot {
+                    active_slots.insert(slot.path().to_path_buf());
+                }
                 output.bytes(&url, &script)?;
-                summary
+                (summary, "reused")
             } else {
                 let program = match analyze_file(path, options.parser) {
                     Ok(program) => program,
                     Err(error) => {
                         record_failure(&mut failures, &mut seen, &mut programs, relative, error)?;
+                        if options.verbose {
+                            let id = relative.to_string_lossy();
+                            eprintln!("{}", format_progress(i, total, "failed", &id, relative));
+                        }
                         continue;
                     }
                 };
                 let source = fs::read_to_string(path)?;
-                if let Some(slot) = slot {
+                let summary = if let Some(slot) = slot {
                     let mut script = Vec::new();
                     let summary = render(&mut script, &program, &source, &options, None)?;
                     output.bytes(&url, &script)?;
@@ -542,14 +585,22 @@ pub fn generate(input: &Path, output: &Path, options: Options<'_>) -> io::Result
                             relative.display()
                         )));
                     }
+                    active_slots.insert(slot.path().to_path_buf());
                     if let Err(e) = slot.store(&summary, &script) {
                         eprintln!("{}: cache write failed: {e}", relative.display());
                     }
                     summary
                 } else {
                     output.file(&url, |out| render(out, &program, &source, &options, None))?
-                }
+                };
+                (summary, "rebuilt")
             };
+            if options.verbose {
+                eprintln!(
+                    "{}",
+                    format_progress(i, total, status, &summary.id, relative)
+                );
+            }
             record_summary(
                 &mut seen,
                 &mut bindings,
@@ -560,9 +611,19 @@ pub fn generate(input: &Path, output: &Path, options: Options<'_>) -> io::Result
             )?;
         }
     }
-    if cache.is_some() {
+    if let Some(cache) = &cache {
+        let pruned = if options.prune_cache && failures == 0 {
+            cache.prune(&active_slots)?
+        } else {
+            0
+        };
+        let suffix = if pruned > 0 {
+            format!(", {pruned} pruned")
+        } else {
+            String::new()
+        };
         eprintln!(
-            "Portal cache: {hits} reused, {} rebuilt, {failures} failed",
+            "Portal cache: {hits} reused, {} rebuilt, {failures} failed{suffix}",
             paths.len() - hits - failures
         );
     }
@@ -604,6 +665,12 @@ pub fn generate(input: &Path, output: &Path, options: Options<'_>) -> io::Result
     );
     output.bytes("index.html", index.as_bytes())?;
     output.finish()?;
+    if options.verbose {
+        eprintln!(
+            "{}",
+            format_summary(total, hits, failures, started.elapsed().as_millis())
+        );
+    }
     if failures > 0 {
         return Err(io::Error::other(format!(
             "{failures} of {} programs failed. See index.html",
@@ -611,6 +678,21 @@ pub fn generate(input: &Path, output: &Path, options: Options<'_>) -> io::Result
         )));
     }
     Ok(())
+}
+
+fn format_progress(index: usize, total: usize, status: &str, id: &str, relative: &Path) -> String {
+    format!(
+        "[{}/{total}] {status} {id} ({})",
+        index + 1,
+        relative.display()
+    )
+}
+
+fn format_summary(total: usize, hits: usize, failures: usize, elapsed_ms: u128) -> String {
+    format!(
+        "Portal completed: {} ok ({hits} reused), {failures} failed in {elapsed_ms} ms",
+        total - failures
+    )
 }
 
 fn record_failure<'a>(
@@ -778,6 +860,9 @@ mod tests {
             include_xlsx: false,
             cache_dir: None,
             jobs: 2,
+            verbose: false,
+            clear_cache: false,
+            prune_cache: false,
         };
         let outcome = build_unit(&src.join("A.cbl"), Path::new("A.cbl"), &options, None);
         match outcome {
@@ -866,6 +951,9 @@ mod tests {
                     include_xlsx: false,
                     cache_dir: cache,
                     jobs,
+                    verbose: false,
+                    clear_cache: false,
+                    prune_cache: false,
                 },
             );
             (out, res)
@@ -913,6 +1001,9 @@ mod tests {
                 include_xlsx: false,
                 cache_dir: None,
                 jobs: 1,
+                verbose: false,
+                clear_cache: false,
+                prune_cache: false,
             },
         );
         let _ = generate(
@@ -926,6 +1017,9 @@ mod tests {
                 include_xlsx: false,
                 cache_dir: None,
                 jobs: 4,
+                verbose: false,
+                clear_cache: false,
+                prune_cache: false,
             },
         );
         assert_eq!(fs::read(&seq_zip).unwrap(), fs::read(&par_zip).unwrap());
@@ -940,5 +1034,229 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn clear_cache_removes_only_unit_files_before_build() {
+        let root = test_temp_dir("clear-cache");
+        let src = root.join("src");
+        let cache = root.join("cache");
+        fs::create_dir(&src).unwrap();
+        fs::create_dir(&cache).unwrap();
+        fs::write(src.join("A.cbl"), sample_program("PROGA", None)).unwrap();
+        let stale = cache.join("stale.unit");
+        let keep = cache.join("keep.txt");
+        fs::write(&stale, b"old").unwrap();
+        fs::write(&keep, b"do not touch").unwrap();
+
+        let parser = ParseOptions::default();
+        generate(
+            &src,
+            &root.join("out"),
+            Options {
+                parser: &parser,
+                hide_fillers: false,
+                graphs: false,
+                archive: false,
+                include_xlsx: false,
+                cache_dir: Some(&cache),
+                jobs: 1,
+                verbose: false,
+                clear_cache: true,
+                prune_cache: false,
+            },
+        )
+        .unwrap();
+
+        assert!(!stale.exists(), "stale .unit file should be removed");
+        assert_eq!(fs::read(&keep).unwrap(), b"do not touch");
+        let units: Vec<_> = fs::read_dir(&cache)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().extension().is_some_and(|x| x == "unit"))
+            .collect();
+        assert_eq!(units.len(), 1);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn clear_cache_preserves_cache_when_output_already_exists() {
+        let root = test_temp_dir("clear-existing-out");
+        let src = root.join("src");
+        let cache = root.join("cache");
+        let existing_out = root.join("existing");
+        fs::create_dir(&src).unwrap();
+        fs::create_dir(&cache).unwrap();
+        fs::create_dir(&existing_out).unwrap();
+        fs::write(src.join("A.cbl"), sample_program("PROGA", None)).unwrap();
+        let cached = cache.join("existing.unit");
+        fs::write(&cached, b"keep-me").unwrap();
+
+        let parser = ParseOptions::default();
+        let err = generate(
+            &src,
+            &existing_out,
+            Options {
+                parser: &parser,
+                hide_fillers: false,
+                graphs: false,
+                archive: false,
+                include_xlsx: false,
+                cache_dir: Some(&cache),
+                jobs: 1,
+                verbose: false,
+                clear_cache: true,
+                prune_cache: false,
+            },
+        );
+        assert!(err.is_err());
+        assert!(
+            cached.exists(),
+            "--clear-cache must not wipe cache if output path already exists"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn prune_cache_removes_only_orphaned_unit_files_for_sequential_and_parallel() {
+        for jobs in [1, 2] {
+            let root = test_temp_dir(&format!("prune-j{jobs}"));
+            let src = root.join("src");
+            let cache = root.join("cache");
+            fs::create_dir(&src).unwrap();
+            fs::write(src.join("A.cbl"), sample_program("PROGA", None)).unwrap();
+            fs::write(src.join("B.cbl"), sample_program("PROGB", None)).unwrap();
+            let parser = ParseOptions::default();
+
+            generate(
+                &src,
+                &root.join("out1"),
+                Options {
+                    parser: &parser,
+                    hide_fillers: false,
+                    graphs: false,
+                    archive: false,
+                    include_xlsx: false,
+                    cache_dir: Some(&cache),
+                    jobs,
+                    verbose: false,
+                    clear_cache: false,
+                    prune_cache: false,
+                },
+            )
+            .unwrap();
+            let keep = cache.join("notes.txt");
+            fs::write(&keep, b"preserve").unwrap();
+            // Remove B.cbl so its .unit becomes orphaned.
+            fs::remove_file(src.join("B.cbl")).unwrap();
+
+            generate(
+                &src,
+                &root.join("out2"),
+                Options {
+                    parser: &parser,
+                    hide_fillers: false,
+                    graphs: false,
+                    archive: false,
+                    include_xlsx: false,
+                    cache_dir: Some(&cache),
+                    jobs,
+                    verbose: false,
+                    clear_cache: false,
+                    prune_cache: true,
+                },
+            )
+            .unwrap();
+
+            let units: Vec<_> = fs::read_dir(&cache)
+                .unwrap()
+                .filter_map(|e| e.ok())
+                .filter(|e| e.path().extension().is_some_and(|x| x == "unit"))
+                .collect();
+            assert_eq!(units.len(), 1, "jobs={jobs}: orphan .unit should be pruned");
+            assert_eq!(fs::read(&keep).unwrap(), b"preserve");
+            let _ = fs::remove_dir_all(&root);
+        }
+    }
+
+    #[test]
+    fn prune_cache_skips_deletion_when_any_program_fails() {
+        let root = test_temp_dir("prune-fail");
+        let src = root.join("src");
+        let cache = root.join("cache");
+        fs::create_dir(&src).unwrap();
+        fs::write(src.join("A.cbl"), sample_program("PROGA", None)).unwrap();
+        fs::write(src.join("B.cbl"), sample_program("PROGB", None)).unwrap();
+        let parser = ParseOptions::default();
+
+        generate(
+            &src,
+            &root.join("out1"),
+            Options {
+                parser: &parser,
+                hide_fillers: false,
+                graphs: false,
+                archive: false,
+                include_xlsx: false,
+                cache_dir: Some(&cache),
+                jobs: 2,
+                verbose: false,
+                clear_cache: false,
+                prune_cache: false,
+            },
+        )
+        .unwrap();
+
+        // Break B.cbl so this run has a failure; prune must not delete B's cached .unit.
+        fs::write(
+            src.join("B.cbl"),
+            "       IDENTIFICATION DIVISION.\n       BAD SYNTAX.\n",
+        )
+        .unwrap();
+        let err = generate(
+            &src,
+            &root.join("out2"),
+            Options {
+                parser: &parser,
+                hide_fillers: false,
+                graphs: false,
+                archive: false,
+                include_xlsx: false,
+                cache_dir: Some(&cache),
+                jobs: 2,
+                verbose: false,
+                clear_cache: false,
+                prune_cache: true,
+            },
+        );
+        assert!(err.is_err());
+
+        let units: Vec<_> = fs::read_dir(&cache)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().extension().is_some_and(|x| x == "unit"))
+            .collect();
+        assert_eq!(units.len(), 2, "failed build must not prune cache entries");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn verbose_progress_and_summary_lines_are_ordered_and_clear() {
+        assert_eq!(
+            format_progress(0, 3, "rebuilt", "PROGA", Path::new("A.cbl")),
+            "[1/3] rebuilt PROGA (A.cbl)"
+        );
+        assert_eq!(
+            format_progress(1, 3, "reused", "PROGB", Path::new("B.cbl")),
+            "[2/3] reused PROGB (B.cbl)"
+        );
+        assert_eq!(
+            format_progress(2, 3, "failed", "C.cbl", Path::new("C.cbl")),
+            "[3/3] failed C.cbl (C.cbl)"
+        );
+        assert_eq!(
+            format_summary(3, 1, 1, 42),
+            "Portal completed: 2 ok (1 reused), 1 failed in 42 ms"
+        );
     }
 }
