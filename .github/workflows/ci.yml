@@ -100,3 +100,59 @@ jobs:
         with:
           name: wheel-${{ runner.os }}
           path: dist/*.whl
+
+  native-cli:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            rust_target: x86_64-unknown-linux-gnu
+          - os: windows-latest
+            rust_target: x86_64-pc-windows-msvc
+          - os: macos-latest
+            rust_target: aarch64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+
+      - name: Check Rust formatting and Clippy
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Run native Rust tests
+        run: cargo test --locked
+
+      - name: Package and verify standalone native CLI binary
+        shell: bash
+        env:
+          MACOSX_DEPLOYMENT_TARGET: ${{ matrix.os == 'macos-latest' && '11.0' || '' }}
+        run: |
+          if [ "${{ matrix.os }}" = "macos-latest" ]; then
+            python scripts/package_native.py --strict --target "${{ matrix.rust_target }}" --output-dir dist --verify-run --check-macos-deployment
+          else
+            python scripts/package_native.py --strict --target "${{ matrix.rust_target }}" --output-dir dist --verify-run
+          fi
+
+      - name: Upload standalone CLI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-cli-${{ matrix.rust_target }}
+          path: |
+            dist/cobolscope-*
+            build/provenance/cobolscope-native-${{ matrix.rust_target }}.json
+          if-no-files-found: error

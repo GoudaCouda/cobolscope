@@ -35,7 +35,17 @@ SUITES = (
     "tests/test_gnucobol_parity.py",
     "tests/test_wasm_portal_e2e.py",
 )
-PRODUCT_INPUTS = ("cobolscope", "frontend", "scripts", "setup.py", "pyproject.toml", "poetry.lock")
+PRODUCT_INPUTS = (
+    "cobolscope",
+    "frontend",
+    "rust",
+    "Cargo.toml",
+    "Cargo.lock",
+    "scripts",
+    "setup.py",
+    "pyproject.toml",
+    "poetry.lock",
+)
 ROOT_PYTEST_CONFIG = {
     "pytest.ini", ".pytest.ini", "pytest.toml", ".pytest.toml", "pyproject.toml", "setup.cfg", "tox.ini",
 }
@@ -106,7 +116,7 @@ def _untracked_root_inputs() -> list[str]:
 def _ignored_inputs() -> list[str]:
     ignored = _git(
         "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z",
-        "--", "cobolscope/", "frontend/", "scripts/", "tests/",
+        "--", "cobolscope/", "frontend/", "rust/", "scripts/", "tests/",
     ).split(b"\0")
     paths = [os.fsdecode(entry) for entry in ignored if entry]
     return [

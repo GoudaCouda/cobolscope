@@ -89,6 +89,72 @@ jobs:
           path: dist/*.whl
           if-no-files-found: error
 
+  build-native-cli:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            rust_target: x86_64-unknown-linux-musl
+            run_verify: "true"
+          - os: windows-latest
+            rust_target: x86_64-pc-windows-msvc
+            run_verify: "true"
+          - os: macos-latest
+            rust_target: aarch64-apple-darwin
+            run_verify: "true"
+          - os: macos-latest
+            rust_target: x86_64-apple-darwin
+            run_verify: "false"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install musl linker
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+
+      - name: Build and verify standalone native CLI archive
+        shell: bash
+        env:
+          MACOSX_DEPLOYMENT_TARGET: ${{ matrix.rust_target == 'aarch64-apple-darwin' && '11.0' || (matrix.rust_target == 'x86_64-apple-darwin' && '10.15' || '') }}
+        run: |
+          EXTRA=""
+          if [[ "${GITHUB_REF_NAME:-}" == v* ]]; then
+            EXTRA="--version $GITHUB_REF_NAME"
+          fi
+          if [ "$RUNNER_OS" = macOS ]; then
+            EXTRA="$EXTRA --check-macos-deployment"
+          fi
+          if [ "${{ matrix.run_verify }}" = "true" ]; then
+            EXTRA="$EXTRA --verify-run"
+          fi
+          python scripts/package_native.py --strict --target "${{ matrix.rust_target }}" --output-dir dist $EXTRA
+
+      - name: Upload native CLI receipt
+        uses: actions/upload-artifact@v4
+        with:
+          name: cli-receipt-${{ matrix.rust_target }}
+          path: build/provenance/cobolscope-native-${{ matrix.rust_target }}.json
+          if-no-files-found: error
+
+      - name: Upload standalone native CLI archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-native-${{ matrix.rust_target }}
+          path: dist/cobolscope-*
+          if-no-files-found: error
+
   build-sdist:
     runs-on: ubuntu-latest
     steps:
@@ -186,7 +252,7 @@ jobs:
           if-no-files-found: error
 
   verify-release:
-    needs: [build-wheels, qualify-and-build-wasm]
+    needs: [build-wheels, build-native-cli, qualify-and-build-wasm]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -202,13 +268,31 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
+          pattern: cli-receipt-*
+          path: build/cli-receipts
+
+      - uses: actions/download-artifact@v4
+        with:
           name: qualification-release
           path: build/qualification
 
       - name: Compare pin and lock across release builds
+        shell: bash
         run: |
           python scripts/qualify_parser.py --check-release build/qualification/qualified.json \
             build/qualification/wasm.json build/receipts/receipt-*/native.json
+          python - <<'EOF'
+          import json
+          from pathlib import Path
+          qualified = json.loads(Path("build/qualification/qualified.json").read_text(encoding="utf-8"))
+          receipts = sorted(Path("build/cli-receipts").rglob("*.json"))
+          assert receipts, "Missing standalone native CLI receipts"
+          for path in receipts:
+              rec = json.loads(path.read_text(encoding="utf-8"))
+              assert rec.get("strict_build") is True, f"Non-strict CLI receipt: {path}"
+              assert rec.get("parser_revision") == qualified["parser_revision"], f"Pin mismatch in {path}"
+              assert rec.get("lock_sha256") == qualified["lock_sha256"], f"Lock mismatch in {path}"
+          EOF
 
   publish-github-release:
     needs: [verify-release, build-sdist]

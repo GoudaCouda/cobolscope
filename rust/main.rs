@@ -39,6 +39,7 @@ enum DictionaryFormat {
 
 /// Export a COBOL dictionary or a team portal. HTML and portal exports include source code.
 #[derive(Parser)]
+#[command(version)]
 struct Cli {
     source: PathBuf,
     #[arg(short, long)]
@@ -468,6 +469,15 @@ fn file_url_formats_clickable_uri_with_encoded_spaces() {
     assert!(url.starts_with("file:///"));
     assert!(url.ends_with("/dir%20with%20spaces/MYPROG.html"));
     assert!(!url.contains('\\'));
+}
+
+#[test]
+fn cli_exposes_package_version() {
+    let err = Cli::try_parse_from(["cobolscope", "--version"])
+        .err()
+        .unwrap();
+    assert_eq!(err.kind(), clap::error::ErrorKind::DisplayVersion);
+    assert!(err.to_string().contains(env!("CARGO_PKG_VERSION")));
 }
 
 #[test]
