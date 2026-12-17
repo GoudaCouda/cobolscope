@@ -1,6 +1,7 @@
 """Python vs. Rust call-graph parity checks across Bank of Z and edge-case fixtures."""
 
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -13,7 +14,7 @@ from cobolscope.parser import parse
 ROOT = Path(__file__).resolve().parent.parent
 BANK_COBOL_DIR = ROOT / "tests" / "fixtures" / "bank_of_z" / "cobol"
 BANK_COPY_DIR = ROOT / "tests" / "fixtures" / "bank_of_z" / "copy"
-RUST_BIN = ROOT / "target" / "debug" / "cobolscope.exe"
+RUST_BIN = ROOT / "target" / "debug" / ("cobolscope.exe" if os.name == "nt" else "cobolscope")
 
 BANK_PROGRAMS = sorted(BANK_COBOL_DIR.glob("*.cbl"))
 EXTRA_FIXTURES = [

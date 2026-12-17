@@ -1450,6 +1450,15 @@
   },
   {
     "kind": "module",
+    "key": "tests/test_graph_parity.py",
+    "owner": "CobolScope verification",
+    "consumer": "Python and Rust call graph parity checks",
+    "disposition": "Preserve reproducible evidence and migrate durable assertions before retiring the Python reference.",
+    "evidence": "tests/test_graph_parity.py",
+    "status": "verification"
+  },
+  {
+    "kind": "module",
     "key": "tests/test_graph_utils.py",
     "owner": "CobolScope verification",
     "consumer": "Reference verification of graph utils",
