@@ -116,9 +116,18 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.rust_target }}
+          targets: ${{ matrix.rust_target }}, wasm32-unknown-unknown
 
       - uses: Swatinem/rust-cache@v2
+
+      - name: Cache wasm-bindgen-cli
+        uses: actions/cache@v4
+        with:
+          path: build/wasm-bindgen/strict/*/bin/wasm-bindgen*
+          key: ${{ runner.os }}-${{ runner.arch }}-parser-bindgen-v1-${{ hashFiles('scripts/cobol-rs.rev', 'scripts/build_wasm.py', 'scripts/parser_build.py') }}
+
+      - name: Build cobol-rs WASM bundle
+        run: python scripts/build_wasm.py --strict
 
       - name: Install musl linker
         if: runner.os == 'Linux'
