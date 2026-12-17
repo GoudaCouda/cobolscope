@@ -14,7 +14,7 @@ import {
 } from "../wasm/portalExporter";
 import type { WasmWorkerPool } from "../wasm/workerPool";
 
-export type CobolFormat = "fixed" | "variable" | "tandem";
+export type CobolFormat = "auto" | "fixed" | "variable" | "tandem";
 
 export interface WorkspaceDataset {
   programs: ProgramEntry[];
@@ -31,7 +31,7 @@ export interface LiveWorkspaceStateOptions {
   getBaseManifest: () => ManifestData;
   applyWorkspaceDataset: (dataset: WorkspaceDataset) => void;
   onStatus: (text: string, isError?: boolean) => void;
-  onProgress: (text: string) => void;
+  onProgress: (text: string, percent?: number | null) => void;
   onJclNotice: (text: string) => void;
   onLog: (message: string, level: "info" | "ok" | "err") => void;
   onStateChange: () => void;
@@ -124,7 +124,7 @@ export function createLiveWorkspaceState(options: LiveWorkspaceStateOptions) {
 
   let sandboxActive = false;
   let initialized = false;
-  let editorFormat: CobolFormat = "fixed";
+  let editorFormat: CobolFormat = "auto";
   let ignoreSyntaxErrors = false;
   let activeEditorSourceName = DEFAULT_EDITOR_SOURCE_NAME;
   let activeFileKind: "cobol" | "copybook" = "cobol";
@@ -305,7 +305,8 @@ export function createLiveWorkspaceState(options: LiveWorkspaceStateOptions) {
 
   async function runBatchOverMap(batchInput: Map<string, string>): Promise<void> {
     if (batchInput.size === 0) return;
-    onProgress(`0 / ${batchInput.size} files queued...`);
+    onStatus(`Parsing ${batchInput.size} file(s)...`);
+    onProgress(`0 / ${batchInput.size} files queued...`, null);
     onJclNotice("");
 
     onLog(`Processing ${batchInput.size} file(s)...`, "info");
@@ -314,7 +315,8 @@ export function createLiveWorkspaceState(options: LiveWorkspaceStateOptions) {
       batchInput,
       editorFormat,
       (done, total, currentFile) => {
-        onProgress(`${done} / ${total} programs parsed (${currentFile})`);
+        const pct = total > 0 ? Math.round((done / total) * 100) : 100;
+        onProgress(`${done} / ${total} programs parsed (${currentFile})`, pct);
       },
       mergedExistingCopybooks,
       ignoreSyntaxErrors,
@@ -379,10 +381,17 @@ export function createLiveWorkspaceState(options: LiveWorkspaceStateOptions) {
         copyCount > 0
           ? `Copybook(s) saved (${copyCount} total). Add a .cbl file to parse.`
           : "0 / 0 COBOL programs found in selection.",
+        copyCount > 0 ? 100 : undefined,
       );
       if (copyCount > 0) {
         onLog(`Loaded ${copyCount} copybook(s); ready for .cbl files.`, "info");
       }
+    } else {
+      const totalHandled = batchResult.results.size + batchResult.errors.size;
+      onProgress(
+        `${totalHandled} / ${totalHandled} program(s) complete (${batchResult.results.size} parsed, ${batchResult.errors.size} failed)`,
+        100,
+      );
     }
 
     onStateChange();
@@ -486,6 +495,7 @@ export function createLiveWorkspaceState(options: LiveWorkspaceStateOptions) {
     sandboxActive = true;
     onStateChange();
     onStatus("Preparing analyzer...");
+    onProgress("Loading WASM analyzer...", null);
 
     try {
       await workerPool.ensureReady();
@@ -493,11 +503,13 @@ export function createLiveWorkspaceState(options: LiveWorkspaceStateOptions) {
       if (!sandboxActive) return;
       const msg = formatAnalyzerInitError(err);
       onStatus(msg, true);
+      onProgress("", undefined);
       onJclNotice(msg);
       return;
     }
 
     if (!sandboxActive) return;
+    onProgress("", undefined);
     onJclNotice("");
 
     if (!initialized) {

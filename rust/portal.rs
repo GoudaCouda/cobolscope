@@ -132,7 +132,11 @@ impl<'a> Output<'a> {
     ) -> io::Result<T> {
         match self {
             Self::Directory(root) => {
-                let mut file = BufWriter::new(fs::File::create_new(root.join(name))?);
+                let dest = root.join(name);
+                if let Some(parent) = dest.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                let mut file = BufWriter::new(fs::File::create_new(dest)?);
                 let result = write(&mut file)?;
                 file.flush()?;
                 Ok(result)
@@ -174,6 +178,8 @@ pub struct Options<'a> {
     pub prune_cache: bool,
     pub rules: Option<&'a crate::rules::Rules>,
     pub jcl_paths: &'a [PathBuf],
+    pub enable_wasm: bool,
+    pub demo_mode: bool,
 }
 
 // Keep roster facts separate from the per-run ordinal, URLs and portfolio bindings.
@@ -460,7 +466,8 @@ pub fn generate(input: &Path, output: &Path, options: Options<'_>) -> io::Result
     let mut jcl_roots = vec![input.to_path_buf()];
     jcl_roots.extend_from_slice(options.jcl_paths);
     let parsed_jcl = crate::jcl::collect_jobs(&jcl_roots)?;
-    if paths.is_empty() && parsed_jcl.is_empty() {
+    let wasm_enabled = options.enable_wasm || options.demo_mode;
+    if paths.is_empty() && parsed_jcl.is_empty() && !wasm_enabled {
         return Err(io::Error::other(format!(
             "no COBOL programs or JCL jobs in {}",
             input.display()
@@ -701,13 +708,26 @@ pub fn generate(input: &Path, output: &Path, options: Options<'_>) -> io::Result
             paths.len() - hits - failures
         );
     }
+    let copybooks_js = if wasm_enabled {
+        collect_copybooks_js(options.parser)?
+    } else {
+        None
+    };
+    let mut batch_summary = json!({
+        "wasm_enabled": wasm_enabled,
+        "demo_mode": options.demo_mode,
+    });
+    if copybooks_js.is_some() {
+        batch_summary["copybooks_js"] = json!("data/copybooks.js");
+    }
     let manifest = serde_json::to_string(&json!({
         "programs": programs,
         "jobs": job_entries,
         "portfolio": {
             "call_bindings": bindings,
             "copybook_usage": copybook_usage
-        }
+        },
+        "batch_summary": batch_summary
     }))?;
     output.bytes("manifest.json", manifest.as_bytes())?;
     output.bytes(
@@ -718,12 +738,28 @@ pub fn generate(input: &Path, output: &Path, options: Options<'_>) -> io::Result
         "assets/portal.bundle.js",
         include_bytes!("../cobolscope/templates/assets/portal.bundle.js"),
     )?;
-    let vendor = if options.graphs || !job_entries.is_empty() {
+    let vendor = if options.graphs || !job_entries.is_empty() || wasm_enabled {
         output.bytes(
             "assets/vendor.bundle.js",
             include_bytes!("../cobolscope/templates/assets/vendor.bundle.js"),
         )?;
         r#"<script src="assets/vendor.bundle.js"></script>"#
+    } else {
+        ""
+    };
+    if wasm_enabled {
+        output.bytes(
+            "assets/wasm/cobol_rs.js",
+            include_bytes!("../cobolscope/templates/assets/wasm/cobol_rs.js"),
+        )?;
+        output.bytes(
+            "assets/wasm/cobol_rs_bg.wasm",
+            include_bytes!("../cobolscope/templates/assets/wasm/cobol_rs_bg.wasm"),
+        )?;
+    }
+    let copybooks_tag = if let Some(js) = copybooks_js {
+        output.bytes("data/copybooks.js", js.as_bytes())?;
+        r#"<script src="data/copybooks.js"></script>"#
     } else {
         ""
     };
@@ -758,9 +794,40 @@ pub fn generate(input: &Path, output: &Path, options: Options<'_>) -> io::Result
 <body><main class="portal-main"><div id="viewer-container" style="display:flex;width:100%;height:100%">
 {header}{scope_selector}{list}{viewer}</div></main>
 <script id="cobolscope-manifest" type="application/json">{manifest}</script>
-{vendor}<script src="assets/portal.bundle.js"></script></body></html>"#
+{copybooks_tag}{vendor}<script src="assets/portal.bundle.js"></script></body></html>"#
     );
     output.bytes("index.html", index.as_bytes())?;
+    if wasm_enabled && !options.demo_mode {
+        let mut builder_summary = json!({
+            "wasm_enabled": true,
+            "demo_mode": false,
+            "builder_mode": true,
+        });
+        if !copybooks_tag.is_empty() {
+            builder_summary["copybooks_js"] = json!("data/copybooks.js");
+        }
+        let builder_manifest = serde_json::to_string(&json!({
+            "programs": [],
+            "jobs": [],
+            "portfolio": { "call_bindings": [], "copybook_usage": {} },
+            "batch_summary": builder_summary,
+        }))?
+        .replace('<', r"\u003c");
+        let builder_html = format!(
+            r#"<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CobolScope — Build Your Own Portal</title>
+<link rel="stylesheet" href="assets/portal.css"></head>
+<body data-builder-page="true"><main class="portal-main"><section class="portal-content" style="width:100%;">
+<div class="content-toolbar"><div class="prog-header-details"><span class="portal-brand-badge">COBOLSCOPE</span><span style="font-size:13px;font-weight:600;color:var(--text-secondary);margin-left:8px;">Build Your Own Portal</span></div><div id="portal-demo-controls" class="portal-demo-controls"></div></div>
+<div class="viewer-frame-container"><div class="pane-view" id="single-pane-view"><div id="live-workspace-drawer" class="live-workspace-drawer" style="display:flex;"></div></div></div>
+</section></main>
+<script id="cobolscope-manifest" type="application/json">{builder_manifest}</script>
+{copybooks_tag}{vendor}<script src="assets/portal.bundle.js"></script></body></html>"#
+        );
+        output.bytes("builder.html", builder_html.as_bytes())?;
+    }
     output.finish()?;
     if options.verbose {
         eprintln!(
@@ -858,6 +925,52 @@ fn register<'a>(seen: &mut HashMap<String, &'a Path>, id: &str, path: &'a Path) 
         )));
     }
     Ok(())
+}
+
+fn collect_copybooks_js(parser: &ParseOptions) -> io::Result<Option<String>> {
+    if parser.copybook_dirs.is_empty() {
+        return Ok(None);
+    }
+    let allowed_exts: Vec<String> = parser
+        .copybook_extensions
+        .iter()
+        .map(|ext| ext.trim_start_matches('.').to_ascii_lowercase())
+        .collect();
+    let mut copybooks = BTreeMap::new();
+    for dir in &parser.copybook_dirs {
+        let Ok(entries) = fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(str::to_ascii_lowercase)
+                .unwrap_or_default();
+            if !allowed_exts.is_empty() && !allowed_exts.iter().any(|allowed| allowed == &ext) {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if let Ok(text) = fs::read_to_string(&path) {
+                copybooks.entry(name.to_owned()).or_insert(text);
+            }
+        }
+    }
+    if copybooks.is_empty() {
+        return Ok(None);
+    }
+    let payload = serde_json::to_string(&copybooks)
+        .map_err(io::Error::other)?
+        .replace('<', r"\u003c");
+    Ok(Some(format!(
+        "window.__COBOLSCOPE_LOAD_COPYBOOKS__({payload});"
+    )))
 }
 
 #[cfg(test)]
@@ -985,6 +1098,8 @@ mod tests {
             prune_cache: false,
             rules: None,
             jcl_paths: &[],
+            enable_wasm: false,
+            demo_mode: false,
         };
         let outcome = build_unit(&src.join("A.cbl"), Path::new("A.cbl"), &options, &[], None);
         match outcome {
@@ -1078,6 +1193,8 @@ mod tests {
                     prune_cache: false,
                     rules: None,
                     jcl_paths: &[],
+                    enable_wasm: false,
+                    demo_mode: false,
                 },
             );
             (out, res)
@@ -1130,6 +1247,8 @@ mod tests {
                 prune_cache: false,
                 rules: None,
                 jcl_paths: &[],
+                enable_wasm: false,
+                demo_mode: false,
             },
         );
         let _ = generate(
@@ -1148,6 +1267,8 @@ mod tests {
                 prune_cache: false,
                 rules: None,
                 jcl_paths: &[],
+                enable_wasm: false,
+                demo_mode: false,
             },
         );
         assert_eq!(fs::read(&seq_zip).unwrap(), fs::read(&par_zip).unwrap());
@@ -1194,6 +1315,8 @@ mod tests {
                 prune_cache: false,
                 rules: None,
                 jcl_paths: &[],
+                enable_wasm: false,
+                demo_mode: false,
             },
         )
         .unwrap();
@@ -1239,6 +1362,8 @@ mod tests {
                 prune_cache: false,
                 rules: None,
                 jcl_paths: &[],
+                enable_wasm: false,
+                demo_mode: false,
             },
         );
         assert!(err.is_err());
@@ -1276,6 +1401,8 @@ mod tests {
                     prune_cache: false,
                     rules: None,
                     jcl_paths: &[],
+                    enable_wasm: false,
+                    demo_mode: false,
                 },
             )
             .unwrap();
@@ -1300,6 +1427,8 @@ mod tests {
                     prune_cache: true,
                     rules: None,
                     jcl_paths: &[],
+                    enable_wasm: false,
+                    demo_mode: false,
                 },
             )
             .unwrap();
@@ -1341,6 +1470,8 @@ mod tests {
                 prune_cache: false,
                 rules: None,
                 jcl_paths: &[],
+                enable_wasm: false,
+                demo_mode: false,
             },
         )
         .unwrap();
@@ -1367,6 +1498,8 @@ mod tests {
                 prune_cache: true,
                 rules: None,
                 jcl_paths: &[],
+                enable_wasm: false,
+                demo_mode: false,
             },
         );
         assert!(err.is_err());
@@ -1454,6 +1587,8 @@ mod tests {
                 prune_cache: false,
                 rules: None,
                 jcl_paths: &[],
+                enable_wasm: false,
+                demo_mode: false,
             },
         )
         .unwrap();
@@ -1513,6 +1648,8 @@ mod tests {
             prune_cache: false,
             rules: None,
             jcl_paths: &jcl_arg,
+            enable_wasm: false,
+            demo_mode: false,
         };
 
         let unit_count = || {
@@ -1548,6 +1685,133 @@ mod tests {
         let err = generate(&src, &out3, opts(None)).unwrap_err();
         assert!(err.to_string().contains("duplicate JCL job name"));
         assert!(!out3.exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn demo_mode_allows_empty_dir_and_emits_wasm_and_copybooks() {
+        let root = test_temp_dir("demo-empty");
+        let empty_src = root.join("empty");
+        let copy = root.join("copy");
+        let out = root.join("out");
+        fs::create_dir_all(&empty_src).unwrap();
+        fs::create_dir_all(&copy).unwrap();
+        fs::write(copy.join("ACCT.cpy"), "       01 ACCT-ID PIC X(8).\n").unwrap();
+
+        let parser = ParseOptions {
+            copybook_dirs: vec![copy],
+            ..Default::default()
+        };
+        generate(
+            &empty_src,
+            &out,
+            Options {
+                parser: &parser,
+                hide_fillers: false,
+                graphs: false,
+                archive: false,
+                include_xlsx: false,
+                cache_dir: None,
+                jobs: 1,
+                verbose: false,
+                clear_cache: false,
+                prune_cache: false,
+                rules: None,
+                jcl_paths: &[],
+                enable_wasm: true,
+                demo_mode: true,
+            },
+        )
+        .unwrap();
+
+        assert!(out.join("assets/wasm/cobol_rs.js").is_file());
+        assert!(out.join("assets/wasm/cobol_rs_bg.wasm").is_file());
+        assert!(out.join("assets/vendor.bundle.js").is_file());
+        assert!(!out.join("builder.html").exists());
+        let copybooks_js = fs::read_to_string(out.join("data/copybooks.js")).unwrap();
+        assert!(copybooks_js.contains("window.__COBOLSCOPE_LOAD_COPYBOOKS__("));
+        assert!(copybooks_js.contains("ACCT.cpy"));
+
+        let manifest: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(out.join("manifest.json")).unwrap()).unwrap();
+        assert_eq!(manifest["programs"].as_array().unwrap().len(), 0);
+        assert_eq!(manifest["batch_summary"]["wasm_enabled"], true);
+        assert_eq!(manifest["batch_summary"]["demo_mode"], true);
+        assert_eq!(manifest["batch_summary"]["copybooks_js"], "data/copybooks.js");
+
+        let index_html = fs::read_to_string(out.join("index.html")).unwrap();
+        assert!(index_html.contains(r#"<script src="data/copybooks.js"></script>"#));
+        assert!(index_html.contains(r#"<script src="assets/vendor.bundle.js"></script>"#));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn default_portal_omits_wasm_assets_and_rejects_empty_dir() {
+        let root = test_temp_dir("default-empty");
+        let empty_src = root.join("empty");
+        let out = root.join("out");
+        fs::create_dir_all(&empty_src).unwrap();
+        let parser = ParseOptions::default();
+        let err = generate(
+            &empty_src,
+            &out,
+            Options {
+                parser: &parser,
+                hide_fillers: false,
+                graphs: false,
+                archive: false,
+                include_xlsx: false,
+                cache_dir: None,
+                jobs: 1,
+                verbose: false,
+                clear_cache: false,
+                prune_cache: false,
+                rules: None,
+                jcl_paths: &[],
+                enable_wasm: false,
+                demo_mode: false,
+            },
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("no COBOL programs or JCL jobs"));
+        assert!(!out.exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn enable_wasm_without_demo_emits_dedicated_builder_html() {
+        let root = test_temp_dir("enable-wasm-builder");
+        let empty_src = root.join("empty");
+        let out = root.join("out");
+        fs::create_dir_all(&empty_src).unwrap();
+        let parser = ParseOptions::default();
+        generate(
+            &empty_src,
+            &out,
+            Options {
+                parser: &parser,
+                hide_fillers: false,
+                graphs: false,
+                archive: false,
+                include_xlsx: false,
+                cache_dir: None,
+                jobs: 1,
+                verbose: false,
+                clear_cache: false,
+                prune_cache: false,
+                rules: None,
+                jcl_paths: &[],
+                enable_wasm: true,
+                demo_mode: false,
+            },
+        )
+        .unwrap();
+
+        let builder = fs::read_to_string(out.join("builder.html")).unwrap();
+        assert!(builder.contains(r#""builder_mode":true"#));
+        assert!(builder.contains(r#""wasm_enabled":true"#));
+        assert!(builder.contains(r#""demo_mode":false"#));
         let _ = fs::remove_dir_all(&root);
     }
 }

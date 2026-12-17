@@ -471,8 +471,8 @@ describe("LiveWorkspace Sandbox & UnitLoader hooks", () => {
     const formatSelect = drawerHostEl.querySelector<HTMLSelectElement>('select[aria-label="COBOL Source Format"]');
     expect(formatSelect).not.toBeNull();
     const values = Array.from(formatSelect!.options).map((opt) => opt.value);
-    expect(values).toEqual(["fixed", "variable", "tandem"]);
-    expect(formatSelect!.value).toBe("fixed");
+    expect(values).toEqual(["auto", "fixed", "variable", "tandem"]);
+    expect(formatSelect!.value).toBe("auto");
   });
 
   it("defaults Tolerant syntax (ignoreSyntaxErrors) to false and hides singular copybook download controls", async () => {

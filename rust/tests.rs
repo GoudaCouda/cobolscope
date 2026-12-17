@@ -203,7 +203,6 @@ fn dispatch_targets_first_paragraph_and_keeps_out_of_range_fallthrough() {
             ("MAIN-PARA", Perform, "WORK-PARA"),
             ("MAIN-PARA", GoTo, "CHOICE-A"),
             ("MAIN-PARA", GoTo, "CHOICE-B"),
-            ("MAIN-PARA", Fallthrough, "FALLBACK"),
             ("WORK-PARA", Fallthrough, "CHOICE-A"),
         ]
     );
@@ -221,6 +220,36 @@ fn dispatch_targets_first_paragraph_and_keeps_out_of_range_fallthrough() {
     );
     assert!(graph.analysis.returns.is_empty());
     assert_eq!(json!(graph.nodes[2].reachability), "unreachable");
+}
+
+#[test]
+fn reachable_computed_goto_keeps_out_of_range_fallthrough() {
+    use graph::Kind::*;
+    let graph = graph_for(
+        "       IDENTIFICATION DIVISION.
+       PROGRAM-ID. GOTODP.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01 WS-X PIC 9.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           GO TO TARGET-A DEPENDING ON WS-X.
+       FALLBACK.
+           GOBACK.
+       TARGET-A.
+           GOBACK.",
+    );
+    assert!(
+        graph.analysis.fallthrough.contains(&(0, 1)),
+        "pushdown solver should record out-of-range fallthrough on reachable GO TO DEPENDING ON"
+    );
+    assert!(
+        graph
+            .edges
+            .iter()
+            .any(|e| e.transfer.edge_type == Fallthrough && e.transfer.operand == "FALLBACK"),
+        "graph edges should include validated out-of-range fallthrough"
+    );
 }
 
 #[test]
@@ -286,7 +315,7 @@ fn declaratives_are_not_program_entry_or_ordinary_fallthrough() {
     assert_eq!(entry.name, "0000-START");
     assert_eq!(
         entry.successors,
-        ["2000-FIRST-PARA", "4000-DISPATCH", "3000-ROUTINE"]
+        ["2000-CALC-SECTION", "4000-DISPATCH", "3000-ROUTINE"]
     );
     let handler = g.nodes.iter().find(|n| n.name == "ERROR-LOG-PARA").unwrap();
     assert!(handler.is_declarative && handler.called_by.is_empty());
@@ -347,6 +376,38 @@ fn performed_sections_return_only_from_their_end() {
         [(1, 2)]
     );
     assert_eq!(json!(g.nodes.last().unwrap().reachability), "unreachable");
+}
+
+#[test]
+fn exit_paragraph_in_perform_thru_does_not_fall_through_and_inherits_section_label() {
+    let g = graph_for(
+        "       IDENTIFICATION DIVISION.
+       PROGRAM-ID. SECTEST.
+       PROCEDURE DIVISION.
+       MAIN.
+           PERFORM GMOFH000 THRU GMOFH999
+           PERFORM POPULATE-TIME-DATE
+           GOBACK.
+       GMOFH000.
+           DISPLAY 'A'.
+       GMOFH999.
+           EXIT.
+       POPULATE-TIME-DATE SECTION.
+       PTD010.
+           DISPLAY 'B'.
+       PTD999.
+           EXIT.",
+    );
+    assert!(g.nodes.iter().any(|n| n.label == "POPULATE-TIME-DATE"));
+    assert!(
+        !g.edges
+            .iter()
+            .any(|e| {
+                e.transfer.source == "GMOFH999"
+                    && e.transfer.edge_type == crate::graph::Kind::Fallthrough
+            }),
+        "PERFORM THRU exit paragraph must not emit a Fallthrough edge to the next section"
+    );
 }
 
 #[test]

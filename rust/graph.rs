@@ -263,25 +263,6 @@ fn terminal(stmt: &StatementAsg, rules: &crate::rules::EffectiveRules<'_>) -> bo
     }
 }
 
-fn falls_through(body: &[StatementAsg], rules: &crate::rules::EffectiveRules<'_>) -> bool {
-    body.iter().all(|s| match s.stmt_type.as_str() {
-        _ if terminal(s, rules) => false,
-        "GO_TO" => s.details.depending_on.is_some(),
-        "IF" => {
-            falls_through(&s.details.then_statements, rules)
-                || falls_through(&s.details.else_statements, rules)
-        }
-        "EVALUATE" => {
-            falls_through(&s.details.when_other_statements, rules)
-                || s.details
-                    .when_branches
-                    .iter()
-                    .any(|branch| falls_through(&branch.statements, rules))
-        }
-        _ => true,
-    })
-}
-
 struct Symbols {
     names: HashMap<String, Vec<usize>>,
     section_ends: HashMap<String, usize>,
@@ -377,7 +358,9 @@ pub fn with_access_and_rules(
             }
         }
         let name = r.name.to_ascii_uppercase();
-        let label = if symbols.resolve(&name).is_some() {
+        let label = if let Some(alias) = r.alias {
+            alias.to_ascii_uppercase()
+        } else if symbols.resolve(&name).is_some() {
             name.clone()
         } else {
             format!("{} > {name}", r.section.unwrap_or_default())
@@ -421,11 +404,7 @@ pub fn with_access_and_rules(
             }
         }
         if let Some(next) = routines.get(i + 1) {
-            if !r.declarative
-                && !next.declarative
-                && !effective.is_terminal_routine(r.name)
-                && falls_through(r.body, &effective)
-            {
+            if !r.declarative && !next.declarative && analysis.fallthrough.contains(&(i, i + 1)) {
                 links.push((
                     i,
                     i + 1,

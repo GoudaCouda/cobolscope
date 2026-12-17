@@ -45,6 +45,14 @@ interface CyNodeData {
   [key: string]: unknown;
 }
 
+function formatRoleTitle(role: string): string {
+  return role
+    .toLowerCase()
+    .replaceAll("_", " ")
+    .replace(/\b\w/g, (ch) => ch.toUpperCase())
+    .replace(/\bIo\b/g, "IO");
+}
+
 // Native graphs only send semantic facts. Build layout elements once in the browser.
 function procedureElements(nodes: CyNodeData[], graph: NonNullable<CallGraphPayload["graph"]>) {
   const sites = new Map<string, string[]>();
@@ -55,10 +63,10 @@ function procedureElements(nodes: CyNodeData[], graph: NonNullable<CallGraphPayl
     entries.push(`L${t.line_number} ${verb} ${t.operand}${range}${unresolved ? " (unresolved)" : ""}`);
     sites.set(t.source, entries);
   }
-  const edges = (graph.edges ?? []).map((raw, i) => {
+  const rawEdges = (graph.edges ?? []).map((raw, i) => {
     const transfer = raw as ProcedureTransfer & { target: string };
     describe(transfer);
-    return { data: { ...transfer, id: "e" + i } };
+    return { transfer, id: "e" + i };
   });
   for (const item of graph.unresolved ?? []) describe(item, true);
   for (const ret of graph.analysis?.returns ?? []) {
@@ -69,20 +77,53 @@ function procedureElements(nodes: CyNodeData[], graph: NonNullable<CallGraphPayl
     entries.push(`L${ret.call_line} returns from ${nodes[ret.end]?.label} to ${resume}`);
     sites.set(caller, entries);
   }
+  const hasOutgoingTransfer = new Set(
+    rawEdges.filter(({ transfer }) => transfer.edge_type !== "FALLTHROUGH").map(({ transfer }) => transfer.source),
+  );
+  const collapsedExits = new Set(
+    nodes
+      .filter(
+        (n) =>
+          !n.is_entry &&
+          String(n.node_type || "").toUpperCase() === "ROUTINE_EXIT" &&
+          !hasOutgoingTransfer.has(n.id ?? "") &&
+          (!n.calls || n.calls.length === 0),
+      )
+      .map((n) => n.id ?? ""),
+  );
+  const dedupedEdges = new Map<string, { data: Record<string, unknown> }>();
+  for (const { transfer, id } of rawEdges) {
+    if (collapsedExits.has(transfer.source) || collapsedExits.has(transfer.target)) continue;
+    const key = `${transfer.source}\0${transfer.target}\0${transfer.edge_type}`;
+    const existing = dedupedEdges.get(key);
+    if (!existing) {
+      dedupedEdges.set(key, { data: { ...transfer, id, site_count: 1 } });
+    } else {
+      const nextCount = Number(existing.data.site_count ?? 1) + 1;
+      existing.data.site_count = nextCount;
+      existing.data.label = `×${nextCount}`;
+    }
+  }
   return [
-    ...nodes.map(node => {
-      const transfers = sites.get(node.id ?? "") ?? [];
-      for (const call of node.calls ?? []) {
-        transfers.push(`L${call.line_number} CALL ${call.program}${call.dynamic ? " (dynamic)" : ""}`);
-      }
-      const io = Object.entries(node.io_summary ?? {}).map(([verb, count]) => `${verb}: ${count}`);
-      return { data: {
-        ...node, transfers, is_dead: node.reachability === "unreachable",
-        type_label: node.node_type?.replaceAll("_", " "),
-        io_badge: io.join(" | "),
-      } };
-    }),
-    ...edges,
+    ...nodes
+      .filter((node) => !collapsedExits.has(node.id ?? ""))
+      .map((node) => {
+        const transfers = sites.get(node.id ?? "") ?? [];
+        for (const call of node.calls ?? []) {
+          transfers.push(`L${call.line_number} CALL ${call.program}${call.dynamic ? " (dynamic)" : ""}`);
+        }
+        const io = Object.entries(node.io_summary ?? {}).map(([verb, count]) => `${verb}: ${count}`);
+        const roleLower = node.node_type ? String(node.node_type).toLowerCase() : "";
+        return {
+          data: {
+            ...node, transfers, is_dead: node.reachability === "unreachable",
+            type_label: roleLower ? formatRoleTitle(roleLower) : undefined,
+            io_badge: io.join(" | "),
+          },
+          classes: roleLower ? `type-${roleLower}` : undefined,
+        };
+      }),
+    ...dedupedEdges.values(),
   ];
 }
 
@@ -163,6 +204,8 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
   let cy: CyInstance | null = null;
   let graphCodeHost: TabbedCodeHost | null = null;
   let currentEngine = "dagre";
+  let showFallthrough = false;
+  let allElements: Array<{ data?: Record<string, unknown>; classes?: string }> = [];
   let sourceLines: string[] = [];
   let copies: Record<string, string> = {};
 
@@ -196,7 +239,10 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
             <option value="elk">ELK (Layered)</option>
             <option value="breadthfirst">Breadthfirst</option>
           </select>
-          <button type="button" id="ngraph-zoom-out" class="btn-secondary" style="padding:4px 8px;font-size:12px;" title="Zoom Out">Ã¢Ë†â€™</button>
+          <label style="display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--text-secondary);cursor:pointer;padding:0 4px;" title="Show validated sequential fallthrough edges">
+            <input type="checkbox" id="ngraph-fallthrough" /> Fallthroughs
+          </label>
+          <button type="button" id="ngraph-zoom-out" class="btn-secondary" style="padding:4px 8px;font-size:12px;" title="Zoom Out">&minus;</button>
           <button type="button" id="ngraph-zoom-in" class="btn-secondary" style="padding:4px 8px;font-size:12px;" title="Zoom In">+</button>
           <button type="button" id="ngraph-fit" class="btn-secondary" style="padding:4px 10px;font-size:12px;">Fit</button>
           <button type="button" id="ngraph-zoom-reset" class="btn-secondary" style="padding:4px 8px;font-size:12px;" title="Reset 1:1">1:1</button>
@@ -214,7 +260,9 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
             <span class="ngraph-legend-item"><span class="ngraph-legend-swatch" style="background:#0056B3;border-color:#0056B3;"></span>Business Logic</span>
             <span class="ngraph-legend-item"><span class="ngraph-legend-swatch" style="background:#1A365D;border-color:#1A365D;"></span>Main Driver</span>
             <span class="ngraph-legend-item"><span class="ngraph-legend-swatch" style="background:#334155;border-color:#334155;"></span>Table Lookup</span>
-            <span class="ngraph-legend-item"><span class="ngraph-legend-swatch" style="background:#DC2626;border-color:#DC2626;"></span>Error Handling</span>
+            <span class="ngraph-legend-item"><span class="ngraph-legend-swatch" style="background:#DC2626;border-color:#DC2626;"></span>Termination / Error</span>
+            <span class="ngraph-legend-item" title="PERFORM / GO TO">Solid &rarr; Call/Jump</span>
+            <span class="ngraph-legend-item" title="Sequential fallthrough or dynamic CALL">Dashed &rarr; Fallthrough</span>
           </div>
         </div>
         <div class="ngraph-splitter" id="ngraph-code-splitter" style="display:none;" title="Drag to resize code pane"></div>
@@ -247,6 +295,20 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
     document.getElementById("ngraph-engine")?.addEventListener("change", (e) => {
       currentEngine = (e.target as HTMLSelectElement).value || "dagre";
       runLayout();
+    });
+    document.getElementById("ngraph-fallthrough")?.addEventListener("change", (e) => {
+      showFallthrough = (e.target as HTMLInputElement).checked;
+      if (cy) {
+        const visible = showFallthrough
+          ? allElements
+          : allElements.filter((el) => el.data?.edge_type !== "FALLTHROUGH");
+        cy.batch(() => {
+          cy?.elements().remove();
+          cy?.add(visible);
+        });
+        cy.resize();
+        runLayout();
+      }
     });
     document.getElementById("ngraph-toggle-code")?.addEventListener("click", toggleCodePane);
     document.getElementById("ngraph-code-close")?.addEventListener("click", () => {
@@ -397,7 +459,7 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
       { selector: "node.type-main_driver", style: { "border-color": "#1A365D", "background-color": "#EBF4FF", color: "#1A365D" } },
       { selector: "node.type-table_lookup", style: { "border-color": "#334155", "background-color": "#F1F5F9", color: "#0F172A" } },
       { selector: "node.type-initialization", style: { "border-color": "#2C5282", "background-color": "#EBF8FF", color: "#0F172A" } },
-      { selector: "node.type-termination, node.terminal-node", style: { "border-color": "#4A5568", "background-color": "#F4F6F8", color: "#1E293B" } },
+      { selector: "node.type-termination, node.terminal-node", style: { "border-color": "#DC2626", "border-width": 2.5, "background-color": "#FEF2F2", color: "#991B1B" } },
       { selector: "node.type-error_handling, node[?is_dead]", style: { "border-color": "#DC2626", "border-width": 2.5, "background-color": "#FEF2F2", color: "#991B1B" } },
       {
         selector: "node.entry-point, node[?is_entry], node[?is_entry_point]",
@@ -530,7 +592,7 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
               ${d.type_label ? `<span class="ngraph-badge-type">${escapeHtml(d.type_label)}</span>` : ""}
             </div>
           </div>
-          <button type="button" id="ngraph-insp-close" class="btn-secondary" style="padding:2px 6px;font-size:11px;">Ãƒâ€”</button>
+          <button type="button" id="ngraph-insp-close" class="btn-secondary" style="padding:2px 6px;font-size:11px;">&times;</button>
         </div>
         <div class="ngraph-insp-meta">
           ${d.reachability ? `<span>Control flow: <b>${escapeHtml(d.reachability)}</b></span>` : ""}
@@ -720,9 +782,13 @@ export function createCallGraphView(options: CallGraphViewOptions): CallGraphVie
 
       const instance = ensureCy();
       if (!instance) return false;
+      allElements = payload.cytoElements ?? procedureElements(normalizedNodes, g);
+      const visible = showFallthrough
+        ? allElements
+        : allElements.filter((el) => el.data?.edge_type !== "FALLTHROUGH");
       instance.batch(() => {
         instance.elements().remove();
-        instance.add(payload.cytoElements ?? procedureElements(normalizedNodes, g));
+        instance.add(visible);
       });
       instance.resize();
       runLayout();

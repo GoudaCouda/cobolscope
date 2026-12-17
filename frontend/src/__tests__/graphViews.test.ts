@@ -120,7 +120,7 @@ describe("CallGraphView & JclPipelineView", () => {
   });
 });
 
-it("projects native transfers without inventing resolved targets or merging repeated sites", () => {
+it("projects native transfers without inventing resolved targets and deduplicates repeated visual edges", () => {
   const mock = createMockCytoscapeFactory();
   window.cytoscape = mock.factory;
   const cg = createCallGraphView({ getProgramIds: () => new Set(), onSelectProgram: vi.fn() });
@@ -135,8 +135,44 @@ it("projects native transfers without inventing resolved targets or merging repe
   document.body.replaceChildren(container);
   expect(cg.mount(container, { graph }, "")).toBe(true);
   const elements = mock.addFn.mock.calls[0][0];
-  expect(elements).toHaveLength(4);
-  expect(elements[2].data.id).not.toBe(elements[3].data.id);
+  expect(elements).toHaveLength(3);
+  expect(elements[2].data.label).toBe("×2");
   expect(elements[0].data.transfers).toEqual(["L5 PERFORM WORK", "L6 PERFORM WORK", "L7 GO TO MISSING (unresolved)"]);
   expect(document.getElementById("ngraph-stats")?.textContent).toContain("1 unresolved");
+});
+
+it("applies lowercase node_type classes, collapses ROUTINE_EXIT nodes, clean minus button, and hides FALLTHROUGH edges until toggled", () => {
+  const mock = createMockCytoscapeFactory();
+  window.cytoscape = mock.factory;
+  const cg = createCallGraphView({ getProgramIds: () => new Set(), onSelectProgram: vi.fn() });
+  const graph = {
+    program_id: "STYLE",
+    nodes: [
+      { id: "r0", label: "MAIN", node_type: "MAIN_DRIVER" },
+      { id: "r1", label: "DB-READ", node_type: "DATABASE_IO" },
+      { id: "r2", label: "DADB999", node_type: "ROUTINE_EXIT" },
+    ],
+    edges: [
+      { source: "r0", target: "r1", edge_type: "PERFORM", line_number: 5, operand: "DB-READ" },
+      { source: "r1", target: "r2", edge_type: "GO_TO", line_number: 8, operand: "DADB999" },
+      { source: "r0", target: "r1", edge_type: "FALLTHROUGH", line_number: 6, operand: "DB-READ" },
+    ],
+  };
+  const container = document.createElement("div");
+  document.body.replaceChildren(container);
+  expect(cg.mount(container, { graph }, "")).toBe(true);
+  expect(document.getElementById("ngraph-zoom-out")?.textContent).toBe("−");
+  const initialElements = mock.addFn.mock.calls[0][0];
+  expect(initialElements.some((el: { data?: { id?: string } }) => el.data?.id === "r2")).toBe(false);
+  expect(initialElements[0].classes).toBe("type-main_driver");
+  expect(initialElements[0].data.type_label).toBe("Main Driver");
+  expect(initialElements[1].classes).toBe("type-database_io");
+  expect(initialElements[1].data.type_label).toBe("Database IO");
+  expect(initialElements.some((el: { data?: { edge_type?: string } }) => el.data?.edge_type === "FALLTHROUGH")).toBe(false);
+
+  const toggle = document.getElementById("ngraph-fallthrough") as HTMLInputElement;
+  toggle.checked = true;
+  toggle.dispatchEvent(new Event("change"));
+  const toggledElements = mock.addFn.mock.calls[1][0];
+  expect(toggledElements.some((el: { data?: { edge_type?: string } }) => el.data?.edge_type === "FALLTHROUGH")).toBe(true);
 });

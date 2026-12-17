@@ -1958,10 +1958,48 @@ tr:hover .tree-guide-col.line::before {
   padding-bottom: 8px;
 }
 
+.live-progress-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.live-progress-wrap[hidden] {
+  display: none;
+}
+
 .live-progress-text {
   font-size: 12px;
+  font-weight: 500;
   color: var(--text-secondary, #4a5568);
   min-height: 16px;
+}
+
+.live-progress-track {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--border-subtle, #e8ecef);
+  overflow: hidden;
+  position: relative;
+}
+
+.live-progress-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: var(--primary, #0056b3);
+  transition: width 0.2s ease;
+}
+
+.live-progress-fill.is-indeterminate {
+  width: 35%;
+  animation: live-progress-slide 1.2s ease-in-out infinite;
+}
+
+@keyframes live-progress-slide {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(300%); }
 }
 
 .live-jcl-notice {
@@ -2062,4 +2100,67 @@ tr:hover .tree-guide-col.line::before {
     flex: none;
     width: 100%;
   }
+}
+
+/* Dedicated standalone Builder page (builder.html) */
+body[data-builder-page="true"] .pane-view {
+  background: var(--bg-primary, #f4f6f8);
+  overflow: auto;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 28px 20px;
+}
+
+body[data-builder-page="true"] .live-workspace-drawer {
+  flex: 0 1 840px;
+  width: 100%;
+  max-width: 840px;
+  height: auto;
+  border: 1px solid var(--border-color, #d3d9e0);
+  border-radius: 10px;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+  padding: 24px 28px;
+  overflow: visible;
+}
+
+body[data-builder-page="true"] .live-drawer-body {
+  flex-direction: column;
+  gap: 18px;
+}
+
+body[data-builder-page="true"] .live-dropzone {
+  min-height: 150px;
+  padding: 20px;
+}
+
+body[data-builder-page="true"] .live-activity-pane {
+  flex: none;
+  width: 100%;
+  min-width: 0;
+}
+
+body[data-builder-page="true"] .live-drawer-actions .btn-primary,
+body[data-builder-page="true"] .live-ready-callout .live-continue-btn {
+  padding: 10px 20px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+body[data-builder-page="true"] .live-ready-callout {
+  padding: 18px 20px;
+}
+
+body[data-builder-page="true"] .live-workspace-drawer.has-ready .live-dropzone {
+  min-height: 76px;
+  padding: 12px 16px;
+  flex-direction: row;
+  justify-content: space-between;
+}
+
+body[data-builder-page="true"] .live-workspace-drawer.has-ready .live-dropzone-title {
+  font-size: 14px;
+}
+
+body[data-builder-page="true"] .live-workspace-drawer.has-ready .live-dropzone-subtitle {
+  display: none;
 }

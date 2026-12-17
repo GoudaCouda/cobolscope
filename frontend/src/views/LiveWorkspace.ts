@@ -48,6 +48,7 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
 
   const baseManifest = getBaseManifest();
   const demoMode = Boolean(baseManifest.batch_summary?.demo_mode);
+  const builderMode = Boolean(baseManifest.batch_summary?.builder_mode);
   const wasmEnabled = Boolean(baseManifest.batch_summary?.wasm_enabled);
 
   if (!demoMode && !wasmEnabled) {
@@ -69,10 +70,11 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
 
   let demoBtn: HTMLButtonElement | null = null;
   let tryBtn: HTMLButtonElement | null = null;
-  let compactToggleBtn: HTMLButtonElement | null = null;
 
   let editorViewer: CodeViewer | null = null;
   let statusEl: HTMLElement | null = null;
+  let progressWrapEl: HTMLElement | null = null;
+  let progressFillEl: HTMLElement | null = null;
   let progressEl: HTMLElement | null = null;
   let jclNoticeEl: HTMLElement | null = null;
   let logListEl: HTMLElement | null = null;
@@ -127,7 +129,6 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
   function updateToggleState(active: boolean): void {
     if (demoBtn) demoBtn.hidden = !active;
     if (tryBtn) tryBtn.hidden = active;
-    if (compactToggleBtn) compactToggleBtn.classList.toggle("active", active);
   }
 
   function renderFilesBar(): void {
@@ -170,6 +171,7 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
     if (downloadZipBtn) downloadZipBtn.disabled = !hasPrograms;
     if (runAllBtn) runAllBtn.hidden = state.getCobolSources().size === 0;
     if (readyCalloutEl) readyCalloutEl.hidden = parsedCount === 0;
+    drawerHostEl.classList.toggle("has-ready", builderMode && parsedCount > 0);
     if (continueBtn) continueBtn.disabled = parsedCount === 0;
     if (readySummaryEl && parsedCount > 0) {
       readySummaryEl.textContent =
@@ -218,8 +220,21 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
     getBaseManifest,
     applyWorkspaceDataset,
     onStatus: setStatus,
-    onProgress: (text) => {
+    onProgress: (text, percent) => {
       if (progressEl) progressEl.textContent = text;
+      if (progressWrapEl) {
+        progressWrapEl.hidden = !text && percent === undefined;
+      }
+      if (progressFillEl) {
+        if (percent === null) {
+          progressFillEl.classList.add("is-indeterminate");
+          progressFillEl.style.width = "35%";
+        } else {
+          progressFillEl.classList.remove("is-indeterminate");
+          const clamped = Math.max(0, Math.min(100, percent ?? 0));
+          progressFillEl.style.width = `${clamped}%`;
+        }
+      }
     },
     onJclNotice: (text) => {
       if (!jclNoticeEl) return;
@@ -289,19 +304,21 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
       };
 
       toggleHostEl.append(tryBtn, demoBtn);
+    } else if (builderMode) {
+      const backLink = document.createElement("a");
+      backLink.href = "index.html";
+      backLink.className = "tab-btn live-back-btn";
+      backLink.style.textDecoration = "none";
+      backLink.textContent = "← Back to Team Portal";
+      toggleHostEl.appendChild(backLink);
     } else {
-      compactToggleBtn = document.createElement("button");
-      compactToggleBtn.type = "button";
-      compactToggleBtn.className = "tab-btn live-compact-btn";
-      compactToggleBtn.textContent = "Local WASM Sandbox";
-      compactToggleBtn.onclick = () => {
-        if (state.isSandboxActive()) {
-          exitSandbox();
-        } else {
-          void enterSandbox();
-        }
-      };
-      toggleHostEl.appendChild(compactToggleBtn);
+      const builderLink = document.createElement("a");
+      builderLink.href = "builder.html";
+      builderLink.className = "live-try-cta";
+      builderLink.style.textDecoration = "none";
+      builderLink.textContent = "Build Your Own Portal";
+      builderLink.title = "Open the standalone self-service portal builder";
+      toggleHostEl.appendChild(builderLink);
     }
   }
 
@@ -312,7 +329,7 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
     const titleWrap = document.createElement("div");
     titleWrap.className = "live-drawer-title-wrap";
     const title = document.createElement("strong");
-    title.textContent = "Workspace Files";
+    title.textContent = builderMode ? "Import COBOL & Export Portal (.zip)" : "Workspace Files";
     statusEl = document.createElement("span");
     statusEl.className = "live-status-pill";
     statusEl.textContent = "Ready";
@@ -325,13 +342,16 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
     formatSelect.className = "live-select";
     formatSelect.setAttribute("aria-label", "COBOL Source Format");
     formatSelect.innerHTML =
+      `<option value="auto">Auto-detect Format</option>` +
       `<option value="fixed">Fixed Format</option>` +
       `<option value="variable">Variable / Free Format</option>` +
       `<option value="tandem">Tandem Format</option>`;
     formatSelect.value = state.getFormat();
     formatSelect.onchange = () => {
       const val = formatSelect.value;
-      state.setFormat(val === "variable" || val === "tandem" ? val : "fixed");
+      state.setFormat(
+        val === "auto" || val === "variable" || val === "tandem" ? val : "fixed",
+      );
       reparseCurrentFiles();
     };
 
@@ -508,6 +528,8 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
       }
     };
 
+    if (builderMode) toggleEditorBtn.hidden = true;
+
     uploadBtns.append(pickFilesBtn, pickFolderBtn, toggleEditorBtn, fileInputEl, folderInputEl);
     dropzone.append(heading, subtitle, uploadBtns);
 
@@ -537,9 +559,20 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
     paneHeader.className = "live-activity-header";
     paneHeader.textContent = "Processing Status";
 
+    progressWrapEl = document.createElement("div");
+    progressWrapEl.className = "live-progress-wrap";
+    progressWrapEl.hidden = true;
+
     progressEl = document.createElement("div");
     progressEl.className = "live-progress-text";
     progressEl.setAttribute("data-live-progress", "");
+
+    const progressTrack = document.createElement("div");
+    progressTrack.className = "live-progress-track";
+    progressFillEl = document.createElement("div");
+    progressFillEl.className = "live-progress-fill";
+    progressTrack.appendChild(progressFillEl);
+    progressWrapEl.append(progressEl, progressTrack);
 
     jclNoticeEl = document.createElement("div");
     jclNoticeEl.className = "live-jcl-notice";
@@ -551,7 +584,9 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
     logListEl.setAttribute("data-live-log", "");
     const emptyLine = document.createElement("div");
     emptyLine.className = "live-log-entry is-info";
-    emptyLine.textContent = "Ready — upload your COBOL or copybook files, or paste code to begin.";
+    emptyLine.textContent = builderMode
+      ? "Ready — drop or select your COBOL, copybook, and JCL files to generate an offline portal (.zip)."
+      : "Ready — upload your COBOL or copybook files, or paste code to begin.";
     logListEl.appendChild(emptyLine);
 
     readyCalloutEl = document.createElement("div");
@@ -559,19 +594,29 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
     readyCalloutEl.hidden = true;
 
     const readyTitle = document.createElement("strong");
-    readyTitle.textContent = "Your docs are ready!";
+    readyTitle.textContent = builderMode ? "Your portal ZIP is ready!" : "Your docs are ready!";
     readySummaryEl = document.createElement("p");
     readySummaryEl.className = "live-ready-summary";
 
     continueBtn = document.createElement("button");
     continueBtn.type = "button";
     continueBtn.className = "live-try-cta live-continue-btn";
-    continueBtn.textContent = "View Portal Results →";
+    continueBtn.textContent = builderMode ? "Download Portal (.zip)" : "View Portal Results →";
     continueBtn.disabled = true;
-    continueBtn.onclick = () => state.openPortalResults();
+    continueBtn.onclick = () => {
+      if (builderMode) {
+        void state.exportPortalZip();
+      } else {
+        state.openPortalResults();
+      }
+    };
 
     readyCalloutEl.append(readyTitle, readySummaryEl, continueBtn);
-    aside.append(paneHeader, progressEl, jclNoticeEl, logListEl, readyCalloutEl);
+    if (!builderMode) {
+      aside.append(paneHeader, progressWrapEl, jclNoticeEl, logListEl, readyCalloutEl);
+    } else {
+      aside.append(paneHeader, jclNoticeEl, logListEl);
+    }
     return aside;
   }
 
@@ -587,10 +632,22 @@ export function createLiveWorkspace(options: LiveWorkspaceOptions): LiveWorkspac
     body.className = "live-drawer-body";
     body.append(buildEditorPane(), buildUploadPane(), buildActivityPane());
 
-    drawerHostEl.append(buildHeader(), filesBarEl, body);
+    if (builderMode && readyCalloutEl && progressWrapEl) {
+      drawerHostEl.append(buildHeader(), progressWrapEl, readyCalloutEl, filesBarEl, body);
+    } else {
+      drawerHostEl.append(buildHeader(), filesBarEl, body);
+    }
   }
 
   async function enterSandbox(): Promise<void> {
+    const parent = drawerHostEl.parentElement;
+    if (parent) {
+      for (const child of Array.from(parent.children)) {
+        if (child !== drawerHostEl && child instanceof HTMLElement) {
+          child.style.display = "none";
+        }
+      }
+    }
     drawerHostEl.style.display = "flex";
     await state.enterSandbox();
   }

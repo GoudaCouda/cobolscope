@@ -443,12 +443,14 @@ export function bootstrapPortal(): void {
       showBlankState();
     }
 
-    const nextHash = store.buildUrlHash();
-    if (nextHash && window.location.hash !== nextHash) {
-      try {
-        history.replaceState(null, "", nextHash);
-      } catch {
-        // Ignore history restrictions
+    if (!manifestData.batch_summary?.builder_mode) {
+      const nextHash = store.buildUrlHash();
+      if (nextHash && window.location.hash !== nextHash) {
+        try {
+          history.replaceState(null, "", nextHash);
+        } catch {
+          // Ignore history restrictions
+        }
       }
     }
   }
@@ -609,6 +611,8 @@ export function bootstrapPortal(): void {
     }
   } else if (st.programs.length > 0) {
     showBlankState();
+  } else if (liveWorkspace && (manifestData.batch_summary?.builder_mode || manifestData.batch_summary?.wasm_enabled)) {
+    void liveWorkspace.enterSandbox();
   } else {
     shell.showErrorMessage(
       "No Programs Found",

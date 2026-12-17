@@ -70,6 +70,7 @@ export interface BatchSummary {
   portal?: string;
   wasm_enabled?: boolean;
   demo_mode?: boolean;
+  builder_mode?: boolean;
   copybooks_js?: string;
 }
 

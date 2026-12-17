@@ -102,6 +102,12 @@ struct Cli {
     /// JCL file or directory for dataset (DSN) bindings in record exports and portals (repeatable).
     #[arg(short = 'J', long = "jcl", value_name = "PATH")]
     jcl_paths: Vec<PathBuf>,
+    /// Bundle opt-in browser WASM live workspace assets into generated portals.
+    #[arg(long, requires = "portal", conflicts_with = "dict")]
+    enable_wasm: bool,
+    /// Enable interactive public demo toolbar in generated portals (implies --enable-wasm).
+    #[arg(long, requires = "portal", conflicts_with = "dict")]
+    demo: bool,
 }
 
 fn file_url(path: &Path) -> String {
@@ -152,6 +158,8 @@ fn run(cli: Cli) -> Result<(), String> {
                 prune_cache: cli.prune_cache,
                 rules: loaded_rules.as_ref(),
                 jcl_paths: &cli.jcl_paths,
+                enable_wasm: cli.enable_wasm || cli.demo,
+                demo_mode: cli.demo,
             },
         )
         .map_err(|e| format!("{}: {e}", cli.output.display()))?;
