@@ -1737,7 +1737,10 @@ mod tests {
         assert_eq!(manifest["programs"].as_array().unwrap().len(), 0);
         assert_eq!(manifest["batch_summary"]["wasm_enabled"], true);
         assert_eq!(manifest["batch_summary"]["demo_mode"], true);
-        assert_eq!(manifest["batch_summary"]["copybooks_js"], "data/copybooks.js");
+        assert_eq!(
+            manifest["batch_summary"]["copybooks_js"],
+            "data/copybooks.js"
+        );
 
         let index_html = fs::read_to_string(out.join("index.html")).unwrap();
         assert!(index_html.contains(r#"<script src="data/copybooks.js"></script>"#));

@@ -400,12 +400,10 @@ fn exit_paragraph_in_perform_thru_does_not_fall_through_and_inherits_section_lab
     );
     assert!(g.nodes.iter().any(|n| n.label == "POPULATE-TIME-DATE"));
     assert!(
-        !g.edges
-            .iter()
-            .any(|e| {
-                e.transfer.source == "GMOFH999"
-                    && e.transfer.edge_type == crate::graph::Kind::Fallthrough
-            }),
+        !g.edges.iter().any(|e| {
+            e.transfer.source == "GMOFH999"
+                && e.transfer.edge_type == crate::graph::Kind::Fallthrough
+        }),
         "PERFORM THRU exit paragraph must not emit a Fallthrough edge to the next section"
     );
 }
