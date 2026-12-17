@@ -1,6 +1,6 @@
 # Migration handoff · 2026-12-16
 
-Stopped after STAGE2-024 (Option C) on `2026-12-14-migration-stage-1a` (pushed to `origin`). See [the ledger](ledger.md#stage2-024--standalone-native-cli-release-packaging-ci-matrix--clean-checkout-qualification-option-c) for evidence, measurements and scope decisions. Native and WASM pin `cobol-rs` `75a79b4`, pushed to `cobol-rs` `origin/master`.
+Stopped after STAGE2-025 on `main` (pushed to `origin`). See [the ledger](ledger.md#stage2-025--grammar-source-inclusion--tablecall-sll-disambiguation-cobol-rs-348cd4a) for evidence, measurements and scope decisions. Native and WASM pin `cobol-rs` `348cd4a` (including `Cobol.g4` / `CobolPreprocessor.g4` and `tableCall` SLL disambiguation), pushed to `cobol-rs` `origin/master`.
 
 Completed in native Rust and installed to `C:\Users\austi\.cargo\bin\cobolscope.exe`: standalone release packaging and CI/release workflows (`scripts/package_native.py`, `native-cli` and `build-native-cli` matrices for Linux/Windows/macOS), dictionaries (`json`, `html`, `csv`, `markdown`, `record-csv`, `copybook`, Slate/Tailwind-themed `xlsx` across record, `Full_Dictionary`, and `IO_Diff` sheets with inline `REDEFINES` overlays, distinct `Overview` summary header, and no autofilter buttons), procedure graphs (`json`, `dot`, zero `raw_text`/`raw_payload` inspection), JCL parser and single-file `--graph` JSON (`rust/jcl.rs`), `-J/--jcl` `DSN` bindings in `record-csv` and `xlsx`, local flowcharts, team portals (`--portal`, `--zip`, `--include-xlsx`, `portfolio.copybook_usage`, JCL job views and scope selector), incremental cache (`--cache-dir`, `--clear-cache`, `--prune-cache`), bounded parallel generation (`-j, --jobs`), ordered telemetry (`-v, --verbose`), clickable output summaries, `--version`, and opt-in YAML rules (`-r, --rules`).
 
@@ -9,4 +9,4 @@ Status:
 
 Leave the unrelated modified design spec and five untracked plans alone.
 
-Verification passed on clean checkout `81e546a` (`cobol-rs` `75a79b4`, Chromium + native strict receipts + standalone CLI archive) and final repo checks for 27 `cobol-rs`, 66 Rust application, 58 frontend and 430 Python tests including all 81 parser qualification cases and differential JCL fixture parity (`4` multi-step fixtures). The private TT35522 fixture was unavailable.
+Verification passed on clean checkout `9e6209c` (`cobol-rs` `348cd4a`, Chromium + native strict receipts) and final repo checks for 28 `cobol-rs`, 66 Rust application, 58 frontend and 430 Python tests including all 81 parser qualification cases and differential JCL fixture parity (`4` multi-step fixtures). The private TT35522 fixture was unavailable.
