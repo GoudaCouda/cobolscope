@@ -12,7 +12,7 @@ try {
     cwd: repoRoot,
     stdio: 'inherit'
   });
-  console.log('[Frontend Build] Assets successfully compiled to cobolscope/templates/assets/');
+  console.log('[Frontend Build] Assets successfully compiled to templates/assets/');
 } catch (error) {
   console.error('[Frontend Build] Error compiling assets:', error);
   process.exit(1);

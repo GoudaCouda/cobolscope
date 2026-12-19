@@ -732,16 +732,16 @@ pub fn generate(input: &Path, output: &Path, options: Options<'_>) -> io::Result
     output.bytes("manifest.json", manifest.as_bytes())?;
     output.bytes(
         "assets/portal.css",
-        include_bytes!("../cobolscope/templates/assets/portal.css"),
+        include_bytes!("../templates/assets/portal.css"),
     )?;
     output.bytes(
         "assets/portal.bundle.js",
-        include_bytes!("../cobolscope/templates/assets/portal.bundle.js"),
+        include_bytes!("../templates/assets/portal.bundle.js"),
     )?;
     let vendor = if options.graphs || !job_entries.is_empty() || wasm_enabled {
         output.bytes(
             "assets/vendor.bundle.js",
-            include_bytes!("../cobolscope/templates/assets/vendor.bundle.js"),
+            include_bytes!("../templates/assets/vendor.bundle.js"),
         )?;
         r#"<script src="assets/vendor.bundle.js"></script>"#
     } else {
@@ -750,11 +750,11 @@ pub fn generate(input: &Path, output: &Path, options: Options<'_>) -> io::Result
     if wasm_enabled {
         output.bytes(
             "assets/wasm/cobol_rs.js",
-            include_bytes!("../cobolscope/templates/assets/wasm/cobol_rs.js"),
+            include_bytes!("../templates/assets/wasm/cobol_rs.js"),
         )?;
         output.bytes(
             "assets/wasm/cobol_rs_bg.wasm",
-            include_bytes!("../cobolscope/templates/assets/wasm/cobol_rs_bg.wasm"),
+            include_bytes!("../templates/assets/wasm/cobol_rs_bg.wasm"),
         )?;
     }
     let copybooks_tag = if let Some(js) = copybooks_js {
@@ -763,7 +763,7 @@ pub fn generate(input: &Path, output: &Path, options: Options<'_>) -> io::Result
     } else {
         ""
     };
-    let header = include_str!("../cobolscope/templates/portal/sidebar_header.html.j2");
+    let header = include_str!("../templates/portal/sidebar_header.html.j2");
     let scope_selector = if job_entries.is_empty() {
         String::new()
     } else {
@@ -782,8 +782,8 @@ pub fn generate(input: &Path, output: &Path, options: Options<'_>) -> io::Result
             job_entries.len()
         )
     };
-    let list = include_str!("../cobolscope/templates/portal/sidebar_list.html.j2");
-    let viewer = include_str!("../cobolscope/templates/portal/viewer.html.j2");
+    let list = include_str!("../templates/portal/sidebar_list.html.j2");
+    let viewer = include_str!("../templates/portal/viewer.html.j2");
     let manifest = manifest.replace('<', r"\u003c");
     let index = format!(
         r#"<!doctype html>

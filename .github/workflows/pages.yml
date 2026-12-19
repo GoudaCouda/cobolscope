@@ -4,15 +4,13 @@ on:
   push:
     branches: [main]
     paths:
-      - "cobolscope/**"
+      - "rust/**"
+      - "templates/**"
       - "frontend/**"
       - "scripts/**"
-      - "tests/**"
-      - "setup.py"
-      - "pyproject.toml"
-      - "poetry.lock"
-      - "MANIFEST.in"
-      - ".gitattributes"
+      - "tests/fixtures/bank_of_z/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -34,7 +32,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-          cache: "pip"
 
       - uses: actions/setup-node@v4
         with:
@@ -61,38 +58,14 @@ jobs:
           npm --prefix frontend ci
           npm --prefix frontend run build
 
-      - name: Stage native cobol-rs parser binary
-        run: python scripts/build_native.py --strict
-
       - name: Build cobol-rs WASM bundle
         run: python scripts/build_wasm.py --strict
 
-      - name: Install qualification dependencies
-        run: |
-          python -m pip install --upgrade pip setuptools wheel
-          python -m pip install -e . pytest pytest-xdist build playwright
-          python -m playwright install chromium
-
-      - name: Install Playwright Linux dependencies
-        if: runner.os == 'Linux'
-        run: python -m playwright install-deps chromium
-
-      - name: Qualify native and WASM runtimes
-        run: python scripts/qualify_parser.py
-
-      - name: Upload parser qualification evidence
-        uses: actions/upload-artifact@v4
-        with:
-          name: qualification-pages
-          if-no-files-found: error
-          path: |
-            build/provenance/native.json
-            build/provenance/wasm.json
-            build/provenance/parser.xml
-            build/provenance/qualified.json
+      - name: Build native cobolscope CLI
+        run: cargo build --release --locked
 
       - name: Build Bank of Z demo portal
-        run: cobolscope tests/fixtures/bank_of_z/cobol -I tests/fixtures/bank_of_z/copy --graph --dict --demo --wasm-dir cobolscope/templates/assets/wasm --yes -o _site/
+        run: target/release/cobolscope tests/fixtures/bank_of_z/cobol --portal --graph --enable-wasm -I tests/fixtures/bank_of_z/copy -o _site/
 
       - name: Setup Pages
         uses: actions/configure-pages@v5

@@ -1,4 +1,4 @@
-"""Build the cobol-rs WebAssembly bundle into cobolscope/templates/assets/wasm/."""
+"""Build the cobol-rs WebAssembly bundle into templates/assets/wasm/."""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ else:
     from parser_receipt import WASM_TARGET, verify, write_receipt
 
 ROOT = Path(__file__).resolve().parent.parent
-WASM_OUT_DIR = ROOT / "cobolscope" / "templates" / "assets" / "wasm"
+WASM_OUT_DIR = ROOT / "templates" / "assets" / "wasm"
 WASM_ARTIFACTS = ("cobol_rs.js", "cobol_rs_bg.wasm")
 
 
@@ -209,7 +209,7 @@ def build_wasm(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Build cobol-rs WebAssembly bundle into cobolscope/templates/assets/wasm/"
+        description="Build cobol-rs WebAssembly bundle into templates/assets/wasm/"
     )
     parser.add_argument(
         "--source",
@@ -221,7 +221,7 @@ def main(argv: list[str] | None = None) -> int:
         "--out-dir",
         type=Path,
         default=WASM_OUT_DIR,
-        help="Output directory for wasm-bindgen assets (default: cobolscope/templates/assets/wasm/).",
+        help="Output directory for wasm-bindgen assets (default: templates/assets/wasm/).",
     )
     parser.add_argument(
         "--archive",

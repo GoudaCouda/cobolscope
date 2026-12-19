@@ -27,7 +27,6 @@ new_site/
 .cache/
 .scratch/
 *.db
-cobolscope/bin/
 node_modules/
-cobolscope/templates/assets/wasm/
+templates/assets/wasm/
 /target/

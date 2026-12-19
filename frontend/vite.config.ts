@@ -6,7 +6,7 @@ export default defineConfig({
     format: "es",
   },
   build: {
-    outDir: resolve(__dirname, "../cobolscope/templates/assets"),
+    outDir: resolve(__dirname, "../templates/assets"),
     emptyOutDir: false,
     cssCodeSplit: false,
     lib: {

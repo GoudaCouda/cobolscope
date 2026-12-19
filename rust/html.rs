@@ -39,8 +39,8 @@ pub fn write(
     };
     // HTML parses script end tags even in a non-executable JSON block.
     let json = serde_json::to_string(&page)?.replace('<', r"\u003c");
-    let css = include_str!("../cobolscope/templates/assets/portal.css");
-    let script = include_str!("../cobolscope/templates/assets/portal.bundle.js");
+    let css = include_str!("../templates/assets/portal.css");
+    let script = include_str!("../templates/assets/portal.bundle.js");
     write!(
         out,
         r#"<!doctype html>
